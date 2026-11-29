@@ -20,6 +20,7 @@ import { type Usage, UsageCell, useUsage } from "@/components/Usage";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCollapsed } from "@/lib/collapsed";
 import { usePageTitle } from "@/lib/pageTitle";
+import { cn } from "@/lib/utils";
 
 export function AppsPage() {
   usePageTitle("Apps");
@@ -67,9 +68,12 @@ export function AppsPage() {
   );
 }
 
-// A column that a phone does not show (the container page has its value), so that the
-// name, the health and the update fit with no side scroll.
-const PHONE_HIDDEN = "max-sm:hidden";
+// The name column stays at the left when the table scrolls to the side (on a phone).
+// A sticky cell must have a solid color, else the other cells show through it. The cell
+// puts the row tint (stripe, hover) as a gradient layer on the card color.
+const STICKY_NAME = "sticky left-0 z-10 bg-card";
+const STICKY_ROW_TINT =
+  "bg-linear-to-r group-even:from-muted/30 group-even:to-muted/30 group-hover:from-muted/50 group-hover:to-muted/50";
 
 function GroupTable({
   group,
@@ -98,20 +102,20 @@ function GroupTable({
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead className={PHONE_HIDDEN}>State</TableHead>
+            <TableHead className={STICKY_NAME}>Name</TableHead>
+            <TableHead>State</TableHead>
             <TableHead>Health</TableHead>
-            <TableHead className={PHONE_HIDDEN}>CPU</TableHead>
-            <TableHead className={PHONE_HIDDEN}>Memory</TableHead>
-            <TableHead className={PHONE_HIDDEN}>Version</TableHead>
+            <TableHead>CPU</TableHead>
+            <TableHead>Memory</TableHead>
+            <TableHead>Version</TableHead>
             <TableHead>Update</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {group.containers.map((item) => (
-            <TableRow key={item.name} className="even:bg-muted/30">
-              <TableCell className="max-sm:whitespace-normal">
-                <div className="flex items-center gap-1">
+            <TableRow key={item.name} className="group even:bg-muted/30">
+              <TableCell className={cn(STICKY_NAME, STICKY_ROW_TINT, "max-sm:whitespace-normal")}>
+                <div className="flex items-center gap-1 max-sm:w-36">
                   <Link className="font-medium underline underline-offset-4 max-sm:break-all" to={`/containers/${item.name}`}>
                     {item.name}
                   </Link>
@@ -122,27 +126,27 @@ function GroupTable({
                   </Button>
                 </div>
               </TableCell>
-              <TableCell className={PHONE_HIDDEN}>
+              <TableCell>
                 <StateLabel state={item.state} />
               </TableCell>
               <TableCell>
                 <HealthBadge health={item.health} label={item.health_label} />
               </TableCell>
-              <TableCell className={PHONE_HIDDEN}>
+              <TableCell>
                 <UsageCell
                   label={usage.container(item.name)?.cpu_label}
                   values={usage.containerLine(item.name)?.cpu}
                   title={`CPU of ${item.name}, last hour`}
                 />
               </TableCell>
-              <TableCell className={PHONE_HIDDEN}>
+              <TableCell>
                 <UsageCell
                   label={usage.container(item.name)?.mem_used_label}
                   values={usage.containerLine(item.name)?.mem}
                   title={`Memory of ${item.name}, last hour`}
                 />
               </TableCell>
-              <TableCell className={PHONE_HIDDEN}>
+              <TableCell>
                 <Version item={item} />
               </TableCell>
               <TableCell>

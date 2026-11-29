@@ -186,16 +186,22 @@ test("the table has clear column names", async () => {
   ]);
 });
 
-test("on a phone, the table shows only the name, the health and the update", async () => {
+test("on a phone, the table shows all columns and scrolls to the side with the name in view", async () => {
   answer([{ project: "web", label: "web", update: "none", containers: [container({ name: "app" })] }]);
   renderRoute("/apps");
 
   const region = await screen.findByRole("region", { name: "web" });
-  // jsdom has no CSS: the max-sm:hidden class hides a column below the sm width.
-  const shown = (cells: HTMLElement[]) =>
-    cells.filter((cell) => !cell.classList.contains("max-sm:hidden")).map((cell) => cell.textContent);
-  expect(shown(within(region).getAllByRole("columnheader"))).toEqual(["Name", "Health", "Update"]);
-  expect(shown(within(region).getAllByRole("cell"))).toHaveLength(3);
+  // jsdom has no CSS: the test checks the classes. No column is hidden on a phone.
+  const headers = within(region).getAllByRole("columnheader");
+  const cells = within(region).getAllByRole("cell");
+  expect([...headers, ...cells].some((cell) => cell.className.includes("max-sm:hidden"))).toBe(false);
+  expect(cells).toHaveLength(7);
+  // The cells do not wrap, so the table is wider than a phone and scrolls to the side.
+  expect(within(region).getByRole("table").parentElement).toHaveClass("overflow-x-auto");
+  // The name column stays at the left during the scroll. It has a fixed width on a phone.
+  expect(headers[0]).toHaveClass("sticky", "left-0");
+  expect(cells[0]).toHaveClass("sticky", "left-0");
+  expect(cells[0]?.firstElementChild).toHaveClass("max-sm:w-36");
   // A long name wraps, and the group header wraps (the Check now button stays in the box).
   const name = within(region).getByRole("link", { name: "app" });
   expect(name).toHaveClass("max-sm:break-all");

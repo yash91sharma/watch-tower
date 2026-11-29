@@ -44,6 +44,27 @@ test.describe("logged in", () => {
     await expect(page.getByRole("button", { name: "Check now", exact: true })).toBeVisible();
   });
 
+  test("on a phone, the app table scrolls to the side and the name stays in view", async ({ page }) => {
+    test.skip((page.viewportSize()?.width ?? 0) >= 640, "Only a phone is narrower than the table");
+    await page.goto("/apps");
+
+    const group = page.getByRole("region", { name: "wt_test_e2e" });
+    const name = group.getByRole("link", { name: "wt_test_e2e_healthy", exact: true });
+    await expect(name).toBeVisible();
+    const scroller = group.locator('[data-slot="table-container"]');
+    await scroller.evaluate((element) => {
+      element.scrollLeft = element.scrollWidth;
+    });
+
+    await expect(group.getByRole("columnheader", { name: "Update" })).toBeInViewport();
+    await expect(group.getByRole("columnheader", { name: "Version" })).toBeVisible();
+    // The table scrolled, and the sticky name cell stays at the left edge of the scroll box.
+    expect(await scroller.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+    const nameBox = await name.boundingBox();
+    const scrollerBox = await scroller.boundingBox();
+    expect(Math.abs((nameBox?.x ?? -1) - (scrollerBox?.x ?? 0))).toBeLessThan(60);
+  });
+
   test("a container page shows its parts", async ({ page }) => {
     await page.goto("/apps");
     await page.getByRole("main").getByRole("link", { name: "wt_test_e2e_old_a", exact: true }).click();
