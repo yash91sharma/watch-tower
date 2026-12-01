@@ -5,6 +5,9 @@ a restart of WT clears it.
 """
 
 import math
+import threading
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from wt import clock
@@ -15,26 +18,42 @@ BLOCK_TIME = timedelta(minutes=15)
 
 class LoginLimit:
     def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._attempt_lock = threading.Lock()
         self._failures = 0
         self._blocked_until: datetime | None = None
 
+    @contextmanager
+    def attempt(self) -> Generator[bool]:
+        """Allow one auth check at a time so concurrent Argon2id calls cannot exhaust RAM."""
+        acquired = self._attempt_lock.acquire(blocking=False)
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                self._attempt_lock.release()
+
     def retry_after(self) -> int | None:
         """Seconds until the block ends (rounded up), or None if not blocked."""
-        if self._blocked_until is None:
-            return None
-        left = (self._blocked_until - clock.now()).total_seconds()
-        if left <= 0:
-            self.success()
-            return None
-        return math.ceil(left)
+        with self._lock:
+            if self._blocked_until is None:
+                return None
+            left = (self._blocked_until - clock.now()).total_seconds()
+            if left <= 0:
+                self._failures = 0
+                self._blocked_until = None
+                return None
+            return math.ceil(left)
 
     def failure(self) -> None:
         """Count a failed attempt. The fifth one starts the block."""
-        self._failures += 1
-        if self._failures >= MAX_FAILURES:
-            self._blocked_until = clock.now() + BLOCK_TIME
+        with self._lock:
+            self._failures += 1
+            if self._failures >= MAX_FAILURES:
+                self._blocked_until = clock.now() + BLOCK_TIME
 
     def success(self) -> None:
         """Clear the count and the block."""
-        self._failures = 0
-        self._blocked_until = None
+        with self._lock:
+            self._failures = 0
+            self._blocked_until = None

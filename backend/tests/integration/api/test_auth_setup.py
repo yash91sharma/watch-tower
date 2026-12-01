@@ -179,3 +179,18 @@ async def test_admin_saved_by_another_request_gives_409(
 
     assert response.status_code == 409
     assert "set-cookie" not in response.headers
+
+
+@pytest.mark.anyio
+async def test_concurrent_setup_gets_429(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    with ctx_of(app).login_limit.attempt() as acquired:
+        assert acquired is True
+        begin_res = await begin(client, token_of(app))
+        finish_res = await finish(client, token_of(app), "123456")
+
+    assert begin_res.status_code == 429
+    assert begin_res.headers["retry-after"] == "1"
+    assert finish_res.status_code == 429
+    assert finish_res.headers["retry-after"] == "1"

@@ -50,7 +50,7 @@ http:
           - url: http://wt:8000
 ```
 
-WT does not read the `X-Forwarded-*` headers, so the WT log shows the IP of Traefik, not the IP of the client.
+WT does not read the `X-Forwarded-*` headers, so the WT log shows the IP of Traefik, not the IP of the client. If WT is reachable from the internet, add a Traefik `rateLimit` middleware (or IP allowlist) on `/api/auth/` so one client cannot trigger the global login limit.
 
 ## Reset the admin
 

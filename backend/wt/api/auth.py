@@ -1,5 +1,8 @@
 """Auth routes: state, first setup, login and logout. No session is needed for them."""
 
+from collections.abc import Generator
+from contextlib import contextmanager
+
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
@@ -35,6 +38,19 @@ class SetupFinishIn(BaseModel):
     totp_code: str = Field(max_length=16)
 
 
+@contextmanager
+def auth_attempt(ctx: AppContext) -> Generator[None]:
+    """Run one setup or login check at a time. 429 if another check is in progress."""
+    with ctx.login_limit.attempt() as acquired:
+        if not acquired:
+            raise HTTPException(
+                429,
+                "Too many failed attempts. Try again later.",
+                headers={"Retry-After": "1"},
+            )
+        yield
+
+
 def check_limit(ctx: AppContext) -> None:
     """While the login limit blocks: 429 with Retry-After."""
     retry_after = ctx.login_limit.retry_after()
@@ -67,31 +83,35 @@ def state(ctx: Ctx, wt_session: SessionCookie = None) -> AuthState:
 @router.post("/setup/begin")
 def setup_begin(body: SetupBeginIn, ctx: Ctx) -> SetupBeginOut:
     """Make a new TOTP secret for the setup. WT keeps it in memory until setup finish."""
-    check_setup_token(ctx, body.token)
-    secret = totp.new_secret()
-    ctx.setup_token.pending_secret = secret
-    uri = totp.provisioning_uri(secret)
-    return SetupBeginOut(totp_secret=secret, otpauth_uri=uri, qr_svg=totp.qr_svg(uri))
+    with auth_attempt(ctx):
+        check_setup_token(ctx, body.token)
+        secret = totp.new_secret()
+        ctx.setup_token.pending_secret = secret
+        uri = totp.provisioning_uri(secret)
+        return SetupBeginOut(
+            totp_secret=secret, otpauth_uri=uri, qr_svg=totp.qr_svg(uri)
+        )
 
 
 @router.post("/setup/finish")
 def setup_finish(body: SetupFinishIn, ctx: Ctx, response: Response) -> AuthState:
     """Save the admin, end the setup token and log in."""
-    check_setup_token(ctx, body.token)
-    secret = ctx.setup_token.pending_secret
-    if secret is None:
-        raise HTTPException(400, "Start the setup first")
-    step = totp.verify(secret, body.totp_code, last_step=None)
-    if step is None:
-        ctx.login_limit.failure()
-        raise HTTPException(400, "The TOTP code is not correct")
+    with auth_attempt(ctx):
+        check_setup_token(ctx, body.token)
+        secret = ctx.setup_token.pending_secret
+        if secret is None:
+            raise HTTPException(400, "Start the setup first")
+        step = totp.verify(secret, body.totp_code, last_step=None)
+        if step is None:
+            ctx.login_limit.failure()
+            raise HTTPException(400, "The TOTP code is not correct")
 
-    if not create_admin(ctx.engine, hash_password(body.password), secret, step):
-        raise HTTPException(409, "The admin is already set up")
-    ctx.setup_token.use()
-    ctx.login_limit.success()
-    set_cookie(response, sessions.create_session(ctx.engine))
-    return AuthState(setup_required=False, logged_in=True)
+        if not create_admin(ctx.engine, hash_password(body.password), secret, step):
+            raise HTTPException(409, "The admin is already set up")
+        ctx.setup_token.use()
+        ctx.login_limit.success()
+        set_cookie(response, sessions.create_session(ctx.engine))
+        return AuthState(setup_required=False, logged_in=True)
 
 
 class LoginIn(BaseModel):
@@ -105,21 +125,22 @@ LOGIN_FAILED = "The password or the TOTP code is not correct"
 @router.post("/login")
 def login(body: LoginIn, ctx: Ctx, response: Response) -> AuthState:
     """Log in with the password and a TOTP code. All failures give the same message."""
-    check_limit(ctx)
-    admin = load_admin(ctx.engine)
-    if admin is None:
-        raise HTTPException(409, "Set up the admin first")
+    with auth_attempt(ctx):
+        check_limit(ctx)
+        admin = load_admin(ctx.engine)
+        if admin is None:
+            raise HTTPException(409, "Set up the admin first")
 
-    # Check both, so that the time does not show which one failed.
-    password_ok = verify_password(admin.password_hash, body.password)
-    step = totp.verify(admin.totp_secret, body.totp_code, admin.last_totp_step)
-    if not password_ok or step is None or not use_totp_step(ctx.engine, step):
-        ctx.login_limit.failure()
-        raise HTTPException(401, LOGIN_FAILED)
+        # Check both, so that the time does not show which one failed.
+        password_ok = verify_password(admin.password_hash, body.password)
+        step = totp.verify(admin.totp_secret, body.totp_code, admin.last_totp_step)
+        if not password_ok or step is None or not use_totp_step(ctx.engine, step):
+            ctx.login_limit.failure()
+            raise HTTPException(401, LOGIN_FAILED)
 
-    ctx.login_limit.success()
-    set_cookie(response, sessions.create_session(ctx.engine))
-    return AuthState(setup_required=False, logged_in=True)
+        ctx.login_limit.success()
+        set_cookie(response, sessions.create_session(ctx.engine))
+        return AuthState(setup_required=False, logged_in=True)
 
 
 @router.post("/logout", status_code=204)

@@ -142,3 +142,17 @@ async def test_the_setup_code_fails_at_login(
     assert finish.status_code == 200
 
     assert (await login(client, PASSWORD, code)).status_code == 401
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("admin")
+async def test_concurrent_login_gets_429(
+    app: FastAPI, client: httpx.AsyncClient, clock: FakeClock
+) -> None:
+    ctx: AppContext = app.state.ctx
+    with ctx.login_limit.attempt() as acquired:
+        assert acquired is True
+        response = await login(client, PASSWORD, code_now(clock))
+
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "1"

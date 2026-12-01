@@ -66,3 +66,15 @@ def test_reset_clears_a_block(clock: FakeClock) -> None:
     limit.success()
 
     assert limit.retry_after() is None
+
+
+def test_attempt_allows_only_one_at_a_time() -> None:
+    limit = LoginLimit()
+
+    with limit.attempt() as first:
+        assert first is True
+        with limit.attempt() as second:
+            assert second is False
+
+    with limit.attempt() as after:
+        assert after is True
