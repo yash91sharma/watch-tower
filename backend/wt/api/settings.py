@@ -10,7 +10,7 @@ from wt.api.deps import Ctx
 from wt.bus import Topic
 from wt.config import (
     METRICS_INTERVALS,
-    SECRET_FIELDS,
+    UI_SECRET_FIELDS,
     Env,
     Settings,
     load_settings,
@@ -43,7 +43,7 @@ class SettingsOut(BaseModel):
 def settings_out(env: Env, values: Settings) -> SettingsOut:
     secrets = {
         name: "not set" if getattr(env, name) is None else "set"
-        for name in SECRET_FIELDS
+        for name in UI_SECRET_FIELDS
     }
     return SettingsOut(
         values=values,

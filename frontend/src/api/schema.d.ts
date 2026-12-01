@@ -112,7 +112,7 @@ export interface paths {
         put?: never;
         /**
          * Logout
-         * @description Delete the session and the cookie.
+         * @description Delete the current session (or all sessions with ?all=true) and the cookie.
          */
         post: operations["logout_api_auth_logout_post"];
         delete?: never;
@@ -1119,7 +1119,9 @@ export interface operations {
     };
     logout_api_auth_logout_post: {
         parameters: {
-            query?: never;
+            query?: {
+                all?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: {

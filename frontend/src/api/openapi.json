@@ -265,9 +265,19 @@
           "auth"
         ],
         "summary": "Logout",
-        "description": "Delete the session and the cookie.",
+        "description": "Delete the current session (or all sessions with ?all=true) and the cookie.",
         "operationId": "logout_api_auth_logout_post",
         "parameters": [
+          {
+            "name": "all",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "All"
+            }
+          },
           {
             "name": "wt_session",
             "in": "cookie",

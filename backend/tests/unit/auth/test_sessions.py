@@ -51,14 +51,43 @@ def test_session_expires_after_30_days_with_no_use(
 def test_each_use_moves_the_expiry(db_engine: Engine, clock: FakeClock) -> None:
     token = sessions.create_session(db_engine)
 
-    for _ in range(3):
-        clock.advance(timedelta(days=29).total_seconds())
+    for _ in range(2):
+        clock.advance(timedelta(days=20).total_seconds())
         assert sessions.touch_session(db_engine, token) is True
 
     with Session(db_engine) as session:
         row = session.exec(select(AuthSession)).one()
     assert row.last_seen == clock.now()
     assert row.expires == clock.now() + timedelta(days=30)
+
+
+def test_session_cannot_live_past_max_lifetime(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    token = sessions.create_session(db_engine)
+    with Session(db_engine) as session:
+        created = session.exec(select(AuthSession)).one().created
+
+    for _ in range(3):
+        clock.advance(timedelta(days=29).total_seconds())
+        assert sessions.touch_session(db_engine, token) is True
+
+    with Session(db_engine) as session:
+        row = session.exec(select(AuthSession)).one()
+    assert row.expires == created + sessions.MAX_LIFETIME
+
+    clock.advance(timedelta(days=3).total_seconds())
+    assert sessions.touch_session(db_engine, token) is False
+
+
+def test_delete_all_sessions(db_engine: Engine, clock: FakeClock) -> None:
+    first = sessions.create_session(db_engine)
+    second = sessions.create_session(db_engine)
+
+    sessions.delete_all_sessions(db_engine)
+
+    assert sessions.touch_session(db_engine, first) is False
+    assert sessions.touch_session(db_engine, second) is False
 
 
 def test_delete_session(db_engine: Engine, clock: FakeClock) -> None:

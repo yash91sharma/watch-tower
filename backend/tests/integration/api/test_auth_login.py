@@ -1,16 +1,20 @@
 """Tests for POST /api/auth/login (clock)."""
 
+from dataclasses import replace
+from datetime import timedelta
+
 import httpx
 import pytest
 from fastapi import FastAPI
+from pydantic import SecretStr
 from pyotp.totp import TOTP
-from sqlmodel import Session
+from sqlmodel import Session, select
 
-from wt.auth import totp
+from wt.auth import sessions, totp
 from wt.auth.password import hash_password
 from wt.clock import FakeClock
 from wt.context import AppContext
-from wt.db.models import ADMIN_ID, Admin
+from wt.db.models import ADMIN_ID, Admin, AuthSession
 
 PASSWORD = "a long admin password"
 SECRET = totp.new_secret()
@@ -156,3 +160,65 @@ async def test_concurrent_login_gets_429(
 
     assert response.status_code == 429
     assert response.headers["retry-after"] == "1"
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("admin")
+async def test_auth_state_does_not_extend_session(
+    app: FastAPI, client: httpx.AsyncClient, clock: FakeClock
+) -> None:
+    ctx: AppContext = app.state.ctx
+    token = sessions.create_session(ctx.engine)
+    client.cookies.set(sessions.COOKIE, token)
+    with Session(ctx.engine) as session:
+        before = session.exec(select(AuthSession)).one().expires
+
+    clock.advance(timedelta(days=5).total_seconds())
+    state = await client.get("/api/auth/state")
+
+    assert state.json()["logged_in"] is True
+    with Session(ctx.engine) as session:
+        assert session.exec(select(AuthSession)).one().expires == before
+
+
+@pytest.mark.anyio
+async def test_setup_and_login_encrypt_totp_secret_with_secret_key(
+    app: FastAPI, client: httpx.AsyncClient, clock: FakeClock
+) -> None:
+    ctx: AppContext = app.state.ctx
+    key = SecretStr("my-totp-key")
+    app.state.ctx = replace(ctx, env=ctx.env.model_copy(update={"secret_key": key}))
+    token = ctx.setup_token.value
+    assert token is not None
+
+    secret = (await client.post("/api/auth/setup/begin", json={"token": token})).json()[
+        "totp_secret"
+    ]
+    finish = await client.post(
+        "/api/auth/setup/finish",
+        json={
+            "token": token,
+            "password": PASSWORD,
+            "totp_code": TOTP(secret).at(clock.now()),
+        },
+    )
+    assert finish.status_code == 200
+    with Session(ctx.engine) as session:
+        stored = session.exec(select(Admin)).one().totp_secret
+    assert stored.startswith(totp.ENCRYPTED_PREFIX)
+    assert secret not in stored
+
+    clock.advance(30)
+    assert (
+        await login(client, PASSWORD, TOTP(secret).at(clock.now()))
+    ).status_code == 200
+
+    # Wrong key fails cleanly with 500 instead of leaking or silently authenticating.
+    app.state.ctx = replace(
+        app.state.ctx,
+        env=app.state.ctx.env.model_copy(update={"secret_key": SecretStr("wrong")}),
+    )
+    clock.advance(30)
+    assert (
+        await login(client, PASSWORD, TOTP(secret).at(clock.now()))
+    ).status_code == 500

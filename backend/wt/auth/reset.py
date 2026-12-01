@@ -17,3 +17,10 @@ def reset_admin(engine: Engine) -> None:
         session.exec(delete(Admin))
         session.exec(delete(AuthSession))
         session.commit()
+
+
+def revoke_sessions(engine: Engine) -> None:
+    """Delete all sessions while keeping the admin password and TOTP secret."""
+    with Session(engine) as session:
+        session.exec(delete(AuthSession))
+        session.commit()

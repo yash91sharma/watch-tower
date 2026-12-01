@@ -16,14 +16,17 @@ ENV_NAMES = [
     "WT_GITHUB_TOKEN",
     "WT_NTFY_TOKEN",
     "WT_LLM_API_KEY",
+    "WT_SECRET_KEY",
     "WT_GITHUB_TOKEN_FILE",
     "WT_NTFY_TOKEN_FILE",
     "WT_LLM_API_KEY_FILE",
+    "WT_SECRET_KEY_FILE",
 ]
 SECRETS = [
     ("WT_GITHUB_TOKEN", "github_token"),
     ("WT_NTFY_TOKEN", "ntfy_token"),
     ("WT_LLM_API_KEY", "llm_api_key"),
+    ("WT_SECRET_KEY", "secret_key"),
 ]
 
 

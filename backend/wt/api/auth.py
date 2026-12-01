@@ -1,5 +1,6 @@
 """Auth routes: state, first setup, login and logout. No session is needed for them."""
 
+import logging
 from collections.abc import Generator
 from contextlib import contextmanager
 
@@ -14,6 +15,7 @@ from wt.bus import Topic
 from wt.context import AppContext
 from wt.db import has_admin
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
@@ -75,8 +77,8 @@ def check_setup_token(ctx: AppContext, token: str) -> None:
 
 @router.get("/state")
 def state(ctx: Ctx, wt_session: SessionCookie = None) -> AuthState:
-    logged_in = wt_session is not None and sessions.touch_session(
-        ctx.engine, wt_session
+    logged_in = wt_session is not None and sessions.is_session_valid(
+        ctx.engine, sessions.hash_token(wt_session)
     )
     return AuthState(setup_required=not has_admin(ctx.engine), logged_in=logged_in)
 
@@ -107,7 +109,10 @@ def setup_finish(body: SetupFinishIn, ctx: Ctx, response: Response) -> AuthState
             ctx.login_limit.failure()
             raise HTTPException(400, "The TOTP code is not correct")
 
-        if not create_admin(ctx.engine, hash_password(body.password), secret, step):
+        stored_secret = totp.seal_secret(secret, ctx.env.secret_key)
+        if not create_admin(
+            ctx.engine, hash_password(body.password), stored_secret, step
+        ):
             raise HTTPException(409, "The admin is already set up")
         ctx.setup_token.use()
         ctx.login_limit.success()
@@ -132,9 +137,17 @@ def login(body: LoginIn, ctx: Ctx, response: Response) -> AuthState:
         if admin is None:
             raise HTTPException(409, "Set up the admin first")
 
+        try:
+            totp_secret = totp.open_secret(admin.totp_secret, ctx.env.secret_key)
+        except totp.TotpKeyError as error:
+            log.error("Cannot open the TOTP secret: %s", error)
+            raise HTTPException(
+                500, "Cannot read the TOTP secret. Check WT_SECRET_KEY."
+            ) from None
+
         # Check both, so that the time does not show which one failed.
         password_ok = verify_password(admin.password_hash, body.password)
-        step = totp.verify(admin.totp_secret, body.totp_code, admin.last_totp_step)
+        step = totp.verify(totp_secret, body.totp_code, admin.last_totp_step)
         if not password_ok or step is None or not use_totp_step(ctx.engine, step):
             ctx.login_limit.failure()
             raise HTTPException(401, LOGIN_FAILED)
@@ -145,9 +158,19 @@ def login(body: LoginIn, ctx: Ctx, response: Response) -> AuthState:
 
 
 @router.post("/logout", status_code=204)
-def logout(ctx: Ctx, response: Response, wt_session: SessionCookie = None) -> None:
-    """Delete the session and the cookie."""
+def logout(
+    ctx: Ctx,
+    response: Response,
+    all: bool = False,
+    wt_session: SessionCookie = None,
+) -> None:
+    """Delete the current session (or all sessions with ?all=true) and the cookie."""
     if wt_session is not None:
-        sessions.delete_session(ctx.engine, wt_session)
-        ctx.bus.publish(Topic.AUTH, {"token_hash": sessions.hash_token(wt_session)})
+        token_hash = sessions.hash_token(wt_session)
+        if all and sessions.is_session_valid(ctx.engine, token_hash):
+            sessions.delete_all_sessions(ctx.engine)
+            ctx.bus.publish(Topic.AUTH, {"token_hash": None})
+        else:
+            sessions.delete_session(ctx.engine, wt_session)
+            ctx.bus.publish(Topic.AUTH, {"token_hash": token_hash})
     clear_cookie(response)

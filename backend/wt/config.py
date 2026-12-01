@@ -44,8 +44,10 @@ def http_url(value: str) -> str:
     return value.rstrip("/")
 
 
-# Secret fields. Each one reads WT_<NAME> or WT_<NAME>_FILE.
-SECRET_FIELDS = ("github_token", "ntfy_token", "llm_api_key")
+# Secret fields shown on the Settings page.
+UI_SECRET_FIELDS = ("github_token", "ntfy_token", "llm_api_key")
+# All secret fields. Each one reads WT_<NAME> or WT_<NAME>_FILE.
+SECRET_FIELDS = (*UI_SECRET_FIELDS, "secret_key")
 
 
 class Env(BaseSettings):
@@ -64,6 +66,7 @@ class Env(BaseSettings):
     github_token: SecretStr | None = None
     ntfy_token: SecretStr | None = None
     llm_api_key: SecretStr | None = None
+    secret_key: SecretStr | None = None
 
     @field_validator("log_level", mode="before")
     @classmethod

@@ -42,6 +42,16 @@ def reset_admin() -> None:
     print(f"The admin is reset. {reset.NEXT_STEP}")
 
 
+def revoke_sessions() -> None:
+    """Delete all login sessions. Keeps the admin password and TOTP secret."""
+    engine = open_db(Env().data_dir)
+    try:
+        reset.revoke_sessions(engine)
+    finally:
+        engine.dispose()
+    print("All sessions are revoked.")
+
+
 def openapi() -> None:
     """Write the OpenAPI schema (JSON) to stdout. `pnpm gen:api` makes the TS types from it."""
     schema = create_app(Env()).openapi()
@@ -52,6 +62,7 @@ def openapi() -> None:
 COMMANDS: dict[str, tuple[str, Callable[[], None]]] = {
     "serve": ("Start the API and the workers.", serve),
     "reset-admin": ("Delete the admin password, TOTP and sessions.", reset_admin),
+    "revoke-sessions": ("Delete all login sessions.", revoke_sessions),
     "openapi": ("Write the OpenAPI schema to stdout.", openapi),
 }
 

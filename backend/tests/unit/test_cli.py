@@ -12,7 +12,7 @@ from fastapi import FastAPI
 
 from wt.cli import main
 
-SUBCOMMANDS = ["serve", "reset-admin", "openapi"]
+SUBCOMMANDS = ["serve", "reset-admin", "revoke-sessions", "openapi"]
 
 
 def test_help_lists_subcommands(capsys: pytest.CaptureFixture[str]) -> None:
@@ -78,3 +78,32 @@ def test_serve_runs_uvicorn(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> 
         "log_config": None,
     }
     assert logging.getLogger().level == logging.WARNING
+
+
+def test_revoke_sessions_deletes_sessions_and_keeps_admin(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from sqlmodel import Session, select
+
+    from wt.auth import sessions
+    from wt.auth.admin import create_admin
+    from wt.db import open_db
+    from wt.db.models import Admin, AuthSession
+
+    monkeypatch.setenv("WT_DATA_DIR", str(tmp_path))
+    engine = open_db(tmp_path)
+    create_admin(engine, "hash", "SECRET", 1)
+    sessions.create_session(engine)
+    engine.dispose()
+
+    main(["revoke-sessions"])
+
+    out = capsys.readouterr().out
+    assert "revoked" in out.lower()
+    engine = open_db(tmp_path)
+    try:
+        with Session(engine) as session:
+            assert session.exec(select(Admin)).first() is not None
+            assert session.exec(select(AuthSession)).first() is None
+    finally:
+        engine.dispose()

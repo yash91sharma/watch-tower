@@ -64,6 +64,12 @@ docker logs wt
 
 The reset deletes the password, the TOTP key and all sessions. After the restart, the log has a new setup token. Do the first setup again. The settings and the container data stay.
 
+To revoke all login sessions without resetting the admin:
+
+```sh
+docker exec wt wt revoke-sessions
+```
+
 ## Backup
 
 1. Stop WT: `docker compose stop wt`
@@ -75,7 +81,7 @@ The reset deletes the password, the TOTP key and all sessions. After the restart
 
 3. Start WT: `docker compose start wt`
 
-Do not copy `wt.db` while WT runs. The copy can lose data that is still in the WAL file.
+Do not copy `wt.db` while WT runs. The copy can lose data that is still in the WAL file. Encrypt `wt-data.tgz` before you store it off the host, and set `WT_SECRET_KEY` to encrypt the TOTP secret inside `wt.db`.
 
 To move only the settings and the release sources, use Export and Import on the Settings page. The export has no secrets.
 
@@ -103,6 +109,7 @@ The Overview page (`/`) shows the resources of the Docker VM (on OrbStack, the L
 | `WT_GITHUB_TOKEN` | none | Secret. GitHub token for a higher API rate limit. |
 | `WT_NTFY_TOKEN` | none | Secret. ntfy access token. |
 | `WT_LLM_API_KEY` | none | Secret. API key of the LLM server. |
+| `WT_SECRET_KEY` | none | Secret. Encrypts the TOTP secret in `wt.db`. |
 
 `.env.example` does not have `DOCKER_HOST`, `WT_DATA_DIR`, `WT_GITHUB_API_URL` and `WT_DOCKERHUB_API_URL`. `compose.yaml` sets `DOCKER_HOST`, and the defaults of the others are correct for a deploy.
 

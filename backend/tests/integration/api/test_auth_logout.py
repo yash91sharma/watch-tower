@@ -35,3 +35,33 @@ async def test_logout_with_no_cookie_is_ok(client: httpx.AsyncClient) -> None:
     response = await client.post("/api/auth/logout")
 
     assert response.status_code == 204
+
+
+@pytest.mark.anyio
+async def test_logout_all_deletes_every_session_for_valid_cookie(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    ctx: AppContext = app.state.ctx
+    first = sessions.create_session(ctx.engine)
+    second = sessions.create_session(ctx.engine)
+    client.cookies.set(sessions.COOKIE, first)
+
+    response = await client.post("/api/auth/logout?all=true")
+
+    assert response.status_code == 204
+    assert sessions.is_session_valid(ctx.engine, sessions.hash_token(first)) is False
+    assert sessions.is_session_valid(ctx.engine, sessions.hash_token(second)) is False
+
+
+@pytest.mark.anyio
+async def test_logout_all_without_valid_cookie_keeps_other_sessions(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    ctx: AppContext = app.state.ctx
+    active = sessions.create_session(ctx.engine)
+
+    assert (await client.post("/api/auth/logout?all=true")).status_code == 204
+    client.cookies.set(sessions.COOKIE, "bad-token")
+    assert (await client.post("/api/auth/logout?all=true")).status_code == 204
+
+    assert sessions.is_session_valid(ctx.engine, sessions.hash_token(active)) is True

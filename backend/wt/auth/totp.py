@@ -4,12 +4,16 @@ pyotp `verify` gives only a bool. WT needs the matched step to stop a replay, so
 `verify` checks each step in the window itself.
 """
 
+import base64
+import hashlib
 import hmac
 import io
 from datetime import timedelta
 
 import pyotp
 import segno
+from cryptography.fernet import Fernet, InvalidToken
+from pydantic import SecretStr
 from pyotp.totp import TOTP
 
 from wt import clock
@@ -17,6 +21,37 @@ from wt import clock
 ISSUER = "Watch Tower"
 STEP = timedelta(seconds=30)
 DIGITS = 6
+ENCRYPTED_PREFIX = "enc:v1:"
+
+
+class TotpKeyError(Exception):
+    """The stored TOTP secret cannot be decrypted with WT_SECRET_KEY."""
+
+
+def _fernet(key: SecretStr) -> Fernet:
+    digest = hashlib.sha256(key.get_secret_value().encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def seal_secret(secret: str, key: SecretStr | None) -> str:
+    """Encrypt `secret` for DB storage when `key` is set, else return it unchanged."""
+    if key is None:
+        return secret
+    token = _fernet(key).encrypt(secret.encode()).decode()
+    return f"{ENCRYPTED_PREFIX}{token}"
+
+
+def open_secret(stored: str, key: SecretStr | None) -> str:
+    """Decrypt an encrypted TOTP secret. Legacy plaintext values pass through unchanged."""
+    if not stored.startswith(ENCRYPTED_PREFIX):
+        return stored
+    if key is None:
+        raise TotpKeyError("WT_SECRET_KEY is required to read the TOTP secret")
+    token = stored.removeprefix(ENCRYPTED_PREFIX).encode()
+    try:
+        return _fernet(key).decrypt(token).decode()
+    except InvalidToken:
+        raise TotpKeyError("WT_SECRET_KEY cannot decrypt the TOTP secret") from None
 
 
 def new_secret() -> str:
