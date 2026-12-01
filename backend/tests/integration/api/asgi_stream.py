@@ -17,6 +17,7 @@ class Stream:
     status: int = 0
     headers: dict[str, str] = field(default_factory=dict[str, str])
     _chunks: asyncio.Queue[bytes] = field(default_factory=asyncio.Queue[bytes])
+    closed: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def next_chunk(self, timeout: float = 2) -> str:
         return (await asyncio.wait_for(self._chunks.get(), timeout)).decode()
@@ -60,8 +61,11 @@ async def open_stream(
                 key.decode(): value.decode() for key, value in message["headers"]
             }
             started.set()
-        elif message["type"] == "http.response.body" and message.get("body"):
-            stream._chunks.put_nowait(message["body"])  # pyright: ignore[reportPrivateUsage]
+        elif message["type"] == "http.response.body":
+            if message.get("body"):
+                stream._chunks.put_nowait(message["body"])  # pyright: ignore[reportPrivateUsage]
+            if not message.get("more_body", False):
+                stream.closed.set()
 
     task = asyncio.create_task(app(scope, receive, send))
     try:

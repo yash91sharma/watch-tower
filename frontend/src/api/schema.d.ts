@@ -321,7 +321,7 @@ export interface paths {
          * Container Logs
          * @description The log as SSE: one event per line, {time, stream, text}.
          *
-         *     When the client goes, WT stops the Docker log stream.
+         *     When the client goes or the session ends, WT stops the Docker log stream.
          */
         get: operations["container_logs_api_containers__name__logs_get"];
         put?: never;

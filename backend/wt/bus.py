@@ -19,6 +19,7 @@ class Topic(StrEnum):
     DOCKER = "docker"
     SETTINGS = "settings"
     METRICS = "metrics"
+    AUTH = "auth"
 
 
 @dataclass(frozen=True)

@@ -10,6 +10,7 @@ from wt.api.deps import Ctx, SessionCookie, clear_cookie, set_cookie
 from wt.auth import sessions, totp
 from wt.auth.admin import create_admin, load_admin, use_totp_step
 from wt.auth.password import MIN_LENGTH, hash_password, verify_password
+from wt.bus import Topic
 from wt.context import AppContext
 from wt.db import has_admin
 
@@ -148,4 +149,5 @@ def logout(ctx: Ctx, response: Response, wt_session: SessionCookie = None) -> No
     """Delete the session and the cookie."""
     if wt_session is not None:
         sessions.delete_session(ctx.engine, wt_session)
+        ctx.bus.publish(Topic.AUTH, {"token_hash": sessions.hash_token(wt_session)})
     clear_cookie(response)

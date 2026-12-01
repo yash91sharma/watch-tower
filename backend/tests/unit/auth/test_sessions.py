@@ -79,3 +79,21 @@ def test_delete_unknown_session_does_nothing(
     sessions.delete_session(db_engine, "not-a-token")
 
     assert sessions.touch_session(db_engine, token) is True
+
+
+def test_is_session_valid_checks_without_extending(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    token = sessions.create_session(db_engine)
+    token_hash = sessions.hash_token(token)
+    with Session(db_engine) as session:
+        before = session.exec(select(AuthSession)).one().expires
+
+    clock.advance(timedelta(days=5).total_seconds())
+    assert sessions.is_session_valid(db_engine, token_hash) is True
+    with Session(db_engine) as session:
+        assert session.exec(select(AuthSession)).one().expires == before
+
+    clock.advance(timedelta(days=25).total_seconds())
+    assert sessions.is_session_valid(db_engine, token_hash) is False
+    assert sessions.is_session_valid(db_engine, "missing") is False

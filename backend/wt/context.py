@@ -35,6 +35,7 @@ class AppContext:
     sampler: Sampler
     docker_state: DockerState = field(default_factory=DockerState)
     login_limit: LoginLimit = field(default_factory=LoginLimit)
+    active_log_streams: set[object] = field(default_factory=set[object])
 
 
 # A worker runs until WT stops it (task cancel).

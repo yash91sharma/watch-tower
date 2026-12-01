@@ -172,3 +172,71 @@ async def test_docker_error_gives_an_error_event(
     assert response.text.startswith("event: error\ndata: ")
     assert "Docker is not there" in response.text
     assert fake.closed is True
+
+
+async def test_logout_closes_only_the_revoked_log_stream(
+    app: FastAPI, fake: FakeDocker, client: httpx.AsyncClient
+) -> None:
+    ctx: AppContext = app.state.ctx
+    token = sessions.create_session(ctx.engine)
+    other = sessions.create_session(ctx.engine)
+    cookie = f"{sessions.COOKIE}={token}"
+
+    async with open_stream(app, "/api/containers/web/logs", cookie) as stream:
+        assert "line 0" in await stream.next_chunk()
+
+        client.cookies.set(sessions.COOKIE, other)
+        assert (await client.post("/api/auth/logout")).status_code == 204
+        assert not stream.closed.is_set()
+
+        client.cookies.set(sessions.COOKIE, token)
+        assert (await client.post("/api/auth/logout")).status_code == 204
+        await asyncio.wait_for(stream.closed.wait(), timeout=2)
+
+    assert fake.closed is True
+
+
+async def test_deleted_session_closes_log_stream_on_check(
+    app: FastAPI, fake: FakeDocker, clock: FakeClock
+) -> None:
+    ctx: AppContext = app.state.ctx
+    token = sessions.create_session(ctx.engine)
+    cookie = f"{sessions.COOKIE}={token}"
+
+    async with open_stream(app, "/api/containers/web/logs", cookie) as stream:
+        for _ in range(4):
+            await stream.next_chunk()
+        sessions.delete_session(ctx.engine, token)
+
+        await asyncio.wait_for(stream.closed.wait(), timeout=2)
+
+    assert fake.closed is True
+
+
+async def test_log_stream_keeps_running_while_session_stays_valid(
+    app: FastAPI, fake: FakeDocker, clock: FakeClock
+) -> None:
+    ctx: AppContext = app.state.ctx
+    token = sessions.create_session(ctx.engine)
+    cookie = f"{sessions.COOKIE}={token}"
+
+    async with open_stream(app, "/api/containers/web/logs", cookie) as stream:
+        for _ in range(4):
+            await stream.next_chunk()
+        await asyncio.sleep(0.02)  # noqa: TID251  (let the fake clock tick run)
+        assert not stream.closed.is_set()
+
+
+async def test_too_many_log_streams_gives_429(
+    app: FastAPI, fake: FakeDocker, user_client: httpx.AsyncClient
+) -> None:
+    from wt.api.logs import MAX_LOG_STREAMS
+
+    ctx: AppContext = app.state.ctx
+    ctx.active_log_streams.update(object() for _ in range(MAX_LOG_STREAMS))
+    try:
+        response = await user_client.get("/api/containers/web/logs?follow=false")
+    finally:
+        ctx.active_log_streams.clear()
+
+    assert response.status_code == 429

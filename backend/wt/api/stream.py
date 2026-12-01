@@ -11,15 +11,23 @@ from collections.abc import AsyncGenerator
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
+from sqlalchemy import Engine
 
 from wt import clock
-from wt.api.deps import Ctx
+from wt.api.deps import Ctx, SessionCookie
+from wt.auth import sessions
 from wt.bus import Message, Subscription, Topic
 
 router = APIRouter(tags=["stream"])
 
 KEEP_ALIVE_SECONDS = 15
 TOPICS = (Topic.CONTAINER, Topic.CHECK, Topic.DOCKER, Topic.METRICS)
+
+
+def is_revoked(message: Message, token_hash: str) -> bool:
+    """True if an auth revocation event applies to `token_hash` (or all sessions)."""
+    revoked = message.data.get("token_hash")
+    return revoked is None or revoked == token_hash
 
 
 def sse(message: Message) -> str:
@@ -36,14 +44,17 @@ def sse_response(events: AsyncGenerator[str]) -> StreamingResponse:
 
 
 @router.get("/stream", response_class=StreamingResponse)
-async def stream(ctx: Ctx) -> StreamingResponse:
-    subscription = ctx.bus.subscribe(TOPICS)
+async def stream(ctx: Ctx, wt_session: SessionCookie = None) -> StreamingResponse:
+    subscription = ctx.bus.subscribe((*TOPICS, Topic.AUTH))
     first = Message(Topic.DOCKER, {"connected": ctx.docker_state.connected})
-    return sse_response(_events(subscription, first))
+    token_hash = sessions.hash_token(wt_session or "")
+    return sse_response(_events(subscription, first, ctx.engine, token_hash))
 
 
-async def _events(subscription: Subscription, first: Message) -> AsyncGenerator[str]:
-    """Run until the client goes (Starlette cancels it). Then close the subscription."""
+async def _events(
+    subscription: Subscription, first: Message, engine: Engine, token_hash: str
+) -> AsyncGenerator[str]:
+    """Run until the client goes (Starlette cancels it) or the session ends."""
     with subscription:
         yield sse(first)
         next_message = asyncio.ensure_future(subscription.get())
@@ -55,9 +66,18 @@ async def _events(subscription: Subscription, first: Message) -> AsyncGenerator[
                 )
                 keep_alive.cancel()
                 if next_message in done:
-                    yield sse(next_message.result())
+                    message = next_message.result()
                     next_message = asyncio.ensure_future(subscription.get())
+                    if message.topic is Topic.AUTH:
+                        if is_revoked(message, token_hash):
+                            return
+                        continue
+                    yield sse(message)
                 else:
+                    if not await asyncio.to_thread(
+                        sessions.is_session_valid, engine, token_hash
+                    ):
+                        return
                     yield ": keep-alive\n\n"
         finally:
             next_message.cancel()

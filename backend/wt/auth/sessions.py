@@ -40,6 +40,14 @@ def create_session(engine: Engine) -> str:
     return token
 
 
+def is_session_valid(engine: Engine, token_hash: str) -> bool:
+    """True if the session exists and is not expired. Does not extend expiry."""
+    now = clock.now()
+    with Session(engine) as session:
+        row = session.get(AuthSession, token_hash)
+        return row is not None and row.expires > now
+
+
 def touch_session(engine: Engine, token: str) -> bool:
     """True if the session is valid. Then move its expiry to 30 days from now."""
     now = clock.now()

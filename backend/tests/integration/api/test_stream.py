@@ -3,6 +3,7 @@
 import asyncio
 import json
 
+import httpx
 import pytest
 from fastapi import FastAPI
 
@@ -78,3 +79,38 @@ async def wait_for_count(ctx: AppContext, count: int) -> bool:
 async def test_no_session_gives_401(app: FastAPI) -> None:
     async with open_stream(app, "/api/stream") as stream:
         assert stream.status == 401
+
+
+async def test_logout_closes_only_the_revoked_stream(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    ctx: AppContext = app.state.ctx
+    token = sessions.create_session(ctx.engine)
+    other = sessions.create_session(ctx.engine)
+    async with open_stream(app, "/api/stream", f"{sessions.COOKIE}={token}") as stream:
+        await stream.next_chunk()
+
+        client.cookies.set(sessions.COOKIE, other)
+        assert (await client.post("/api/auth/logout")).status_code == 204
+        ctx.bus.publish(Topic.CONTAINER, {"name": "web"})
+        assert parse(await stream.next_chunk()) == ("container", {"name": "web"})
+
+        client.cookies.set(sessions.COOKIE, token)
+        assert (await client.post("/api/auth/logout")).status_code == 204
+        await asyncio.wait_for(stream.closed.wait(), timeout=2)
+
+    assert await wait_for_count(ctx, 0)
+
+
+async def test_deleted_session_closes_stream_on_keep_alive(
+    app: FastAPI, clock: FakeClock
+) -> None:
+    ctx: AppContext = app.state.ctx
+    token = sessions.create_session(ctx.engine)
+    async with open_stream(app, "/api/stream", f"{sessions.COOKIE}={token}") as stream:
+        await stream.next_chunk()
+        sessions.delete_session(ctx.engine, token)
+
+        await asyncio.wait_for(stream.closed.wait(), timeout=2)
+
+    assert await wait_for_count(ctx, 0)
