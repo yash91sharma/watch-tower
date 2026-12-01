@@ -8,13 +8,16 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 CSP = (
     b"default-src 'self'; img-src 'self' data:; "
-    b"style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
+    b"style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; "
+    b"base-uri 'none'; form-action 'self'; object-src 'none'"
 )
 SECURITY_HEADERS = [
     (b"content-security-policy", CSP),
     (b"x-content-type-options", b"nosniff"),
     (b"referrer-policy", b"same-origin"),
+    (b"strict-transport-security", b"max-age=31536000"),
 ]
+API_NO_STORE = (b"cache-control", b"no-store, private")
 
 
 class SecurityHeadersMiddleware:
@@ -26,9 +29,17 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
 
+        path = str(scope.get("path", ""))
+        is_api = path == "/api" or path.startswith("/api/")
+
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
-                message["headers"] = [*message.get("headers", []), *SECURITY_HEADERS]
+                headers = [*message.get("headers", []), *SECURITY_HEADERS]
+                if is_api and not any(
+                    name.lower() == b"cache-control" for name, _ in headers
+                ):
+                    headers.append(API_NO_STORE)
+                message["headers"] = headers
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
