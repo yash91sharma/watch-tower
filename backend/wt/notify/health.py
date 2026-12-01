@@ -13,10 +13,16 @@ log = logging.getLogger(__name__)
 
 
 async def notify_health(
-    name: str, kind: EventKind, settings: Settings, token: SecretStr | None
+    name: str,
+    kind: EventKind,
+    settings: Settings,
+    token: SecretStr | None,
+    docker_host: str | None = None,
 ) -> None:
     """Send the message. Log a fail. With no ntfy settings, do nothing."""
     if not settings.ntfy_url or not settings.ntfy_topic:
         return
-    if not await send(health_message(name, kind, settings.public_url), settings, token):
+    if not await send(
+        health_message(name, kind, settings.public_url), settings, token, docker_host
+    ):
         log.warning("The health message for %s is not sent (%s)", name, kind.value)

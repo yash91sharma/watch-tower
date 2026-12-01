@@ -96,3 +96,45 @@ async def test_errors_give_no_result_and_a_warning(
 
     assert result is None
     assert "LLM" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("url", "docker_host"),
+    [
+        ("http://127.0.0.1:11434", None),
+        ("http://169.254.169.254", None),
+        ("http://wt-socket-proxy:2375", "tcp://wt-socket-proxy:2375"),
+    ],
+)
+async def test_blocked_url_sends_nothing(
+    url: str, docker_host: str | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    with respx.mock(assert_all_called=False) as mock:
+        route = mock.post(url__regex=r".*")
+
+        result = await complete(
+            url,
+            "m",
+            MESSAGES,
+            api_key=SecretStr("s3cret-key"),
+            docker_host=docker_host,
+        )
+
+    assert result is None
+    assert not route.called
+    assert "s3cret" not in caplog.text
+    assert "Blocked" in caplog.text
+
+
+async def test_redirect_is_not_followed() -> None:
+    with respx.mock:
+        route = respx.post(ENDPOINT).mock(
+            return_value=httpx.Response(
+                302, headers={"Location": "https://evil.test/steal"}
+            )
+        )
+
+        result = await complete(URL, "m", MESSAGES, api_key=SecretStr("s3cret-key"))
+
+    assert result is None
+    assert route.call_count == 1

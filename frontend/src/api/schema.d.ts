@@ -154,6 +154,9 @@ export interface paths {
         /**
          * Ntfy Test
          * @description Send a test message with the form values (saved or not) and the ntfy token.
+         *
+         *     If an ntfy URL is saved and the form targets a different origin, do not send the
+         *     env token to the unsaved origin.
          */
         post: operations["ntfy_test_api_settings_ntfy_test_post"];
         delete?: never;

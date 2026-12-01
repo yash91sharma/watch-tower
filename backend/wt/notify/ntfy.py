@@ -6,6 +6,7 @@ import httpx
 from pydantic import SecretStr
 
 from wt.config import Settings
+from wt.net import is_safe_outbound_url
 from wt.notify.messages import Message
 
 log = logging.getLogger(__name__)
@@ -13,9 +14,17 @@ log = logging.getLogger(__name__)
 TIMEOUT_SECONDS = 10
 
 
-async def send(message: Message, settings: Settings, token: SecretStr | None) -> bool:
+async def send(
+    message: Message,
+    settings: Settings,
+    token: SecretStr | None,
+    docker_host: str | None = None,
+) -> bool:
     """Send the message. True if ntfy accepted it. False on an error or if ntfy is not set."""
     if not settings.ntfy_url or not settings.ntfy_topic:
+        return False
+    if not is_safe_outbound_url(settings.ntfy_url, docker_host):
+        log.warning("Blocked the ntfy URL: the host is not allowed")
         return False
     headers = {
         "Title": message.title,
@@ -27,7 +36,9 @@ async def send(message: Message, settings: Settings, token: SecretStr | None) ->
     if token is not None:
         headers["Authorization"] = f"Bearer {token.get_secret_value()}"
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(
+            timeout=TIMEOUT_SECONDS, follow_redirects=False
+        ) as client:
             response = await client.post(
                 f"{settings.ntfy_url}/{settings.ntfy_topic}",
                 content=message.body.encode(),

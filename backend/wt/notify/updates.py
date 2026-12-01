@@ -37,7 +37,7 @@ async def notify_updates(engine: Engine, env: Env) -> None:
         message = update_message(infos[0], settings.public_url)
     else:
         message = digest_message(infos, settings.public_url)
-    if await send(message, settings, env.ntfy_token):
+    if await send(message, settings, env.ntfy_token, env.docker_host):
         await asyncio.to_thread(
             _mark_notified, engine, [item.update_id for item in pending]
         )

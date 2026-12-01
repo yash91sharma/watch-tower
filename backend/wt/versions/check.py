@@ -138,7 +138,9 @@ class CheckRunner:
         """Add or change the update row of each container with an update."""
         settings = await asyncio.to_thread(load_settings, self._engine)
         for plan in await asyncio.to_thread(plan_updates, self._engine, rows):
-            summary = await summarize(plan.notes, settings, self._env.llm_api_key)
+            summary = await summarize(
+                plan.notes, settings, self._env.llm_api_key, self._env.docker_host
+            )
             await asyncio.to_thread(save_update, self._engine, plan, summary)
 
 

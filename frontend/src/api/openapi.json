@@ -445,7 +445,7 @@
           "settings"
         ],
         "summary": "Ntfy Test",
-        "description": "Send a test message with the form values (saved or not) and the ntfy token.",
+        "description": "Send a test message with the form values (saved or not) and the ntfy token.\n\nIf an ntfy URL is saved and the form targets a different origin, do not send the\nenv token to the unsaved origin.",
         "operationId": "ntfy_test_api_settings_ntfy_test_post",
         "parameters": [
           {

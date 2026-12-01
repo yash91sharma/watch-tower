@@ -42,7 +42,10 @@ def keyword_severity(notes: str) -> Severity:
 
 
 async def summarize(
-    notes: str, settings: Settings, api_key: SecretStr | None
+    notes: str,
+    settings: Settings,
+    api_key: SecretStr | None,
+    docker_host: str | None = None,
 ) -> LlmResult:
     """Use the LLM if its URL and model are set and it gives a result.
 
@@ -51,7 +54,11 @@ async def summarize(
     # No notes (Docker Hub): the LLM has nothing to read.
     if notes and settings.llm_url and settings.llm_model:
         result = await complete(
-            settings.llm_url, settings.llm_model, build_messages(notes), api_key
+            settings.llm_url,
+            settings.llm_model,
+            build_messages(notes),
+            api_key,
+            docker_host,
         )
         if result is not None:
             return result

@@ -97,7 +97,7 @@ def create_app(
                 engine,
                 load_settings(engine),
                 on_change=lambda name, kind, settings: notify_health(
-                    name, kind, settings, env.ntfy_token
+                    name, kind, settings, env.ntfy_token, env.docker_host
                 ),
             ),
             docker_factory=lambda: DockerClient(env.docker_host),

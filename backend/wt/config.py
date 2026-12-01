@@ -32,14 +32,15 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from wt.db.models import Setting
+from wt.net import parse_http_url
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
 
 def http_url(value: str) -> str:
-    """Check that the URL is http or https. Remove a trailing slash."""
-    if not value.startswith(("http://", "https://")):
-        raise ValueError("The URL must start with http:// or https://")
+    """Check that the URL is a valid http or https base URL. Remove a trailing slash."""
+    if parse_http_url(value) is None:
+        raise ValueError("Give a valid http:// or https:// URL")
     return value.rstrip("/")
 
 

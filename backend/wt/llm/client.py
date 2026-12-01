@@ -11,6 +11,7 @@ import httpx
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from wt.db.models import Severity
+from wt.net import is_safe_outbound_url
 
 log = logging.getLogger(__name__)
 
@@ -43,9 +44,16 @@ class LlmResult(BaseModel):
 
 
 async def complete(
-    url: str, model: str, messages: list[dict[str, str]], api_key: SecretStr | None
+    url: str,
+    model: str,
+    messages: list[dict[str, str]],
+    api_key: SecretStr | None,
+    docker_host: str | None = None,
 ) -> LlmResult | None:
     """Ask the LLM. Give the checked result, or None on any error."""
+    if not is_safe_outbound_url(url, docker_host):
+        log.warning("Blocked the LLM URL: the host is not allowed")
+        return None
     headers = (
         {"Authorization": f"Bearer {api_key.get_secret_value()}"} if api_key else {}
     )
@@ -56,7 +64,9 @@ async def complete(
         "response_format": RESPONSE_FORMAT,
     }
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(
+            timeout=TIMEOUT_SECONDS, follow_redirects=False
+        ) as client:
             response = await client.post(
                 f"{url}/v1/chat/completions", json=body, headers=headers
             )

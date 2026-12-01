@@ -178,3 +178,30 @@ async def test_ntfy_test_bad_values_give_field_errors(
 
     assert response.status_code == 422
     assert [item["field"] for item in response.json()["detail"]] == ["ntfy_url"]
+
+
+@pytest.mark.anyio
+async def test_ntfy_test_does_not_send_token_to_different_unsaved_origin(
+    app: FastAPI, user_client: httpx.AsyncClient
+) -> None:
+    ctx: AppContext = app.state.ctx
+    env = ctx.env.model_copy(update={"ntfy_token": SecretStr("s3cret-ntfy")})
+    app.state.ctx = replace(ctx, env=env)
+    await user_client.put("/api/settings", json=NEW_VALUES)
+
+    other = {**NEW_VALUES, "ntfy_url": "https://other.example.com"}
+    with respx.mock:
+        other_route = respx.post("https://other.example.com/wt").mock(
+            return_value=httpx.Response(200)
+        )
+        same_route = respx.post("https://ntfy.example.com/wt").mock(
+            return_value=httpx.Response(200)
+        )
+
+        assert (await user_client.post(NTFY_TEST, json=other)).status_code == 204
+        assert (await user_client.post(NTFY_TEST, json=NEW_VALUES)).status_code == 204
+
+    assert "Authorization" not in other_route.calls.last.request.headers
+    assert (
+        same_route.calls.last.request.headers["Authorization"] == "Bearer s3cret-ntfy"
+    )

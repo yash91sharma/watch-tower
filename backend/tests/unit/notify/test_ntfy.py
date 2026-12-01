@@ -95,3 +95,42 @@ async def test_not_set_sends_nothing(settings: Settings) -> None:
         assert await send(MESSAGE, settings, token=None) is False
 
     assert not route.called
+
+
+@pytest.mark.parametrize(
+    ("url", "docker_host"),
+    [
+        ("http://127.0.0.1:9", None),
+        ("http://169.254.169.254", None),
+        ("http://wt-socket-proxy:2375", "tcp://wt-socket-proxy:2375"),
+    ],
+)
+async def test_blocked_url_sends_nothing(
+    url: str, docker_host: str | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings = Settings(ntfy_url=url, ntfy_topic="wt")
+    with respx.mock(assert_all_called=False) as mock:
+        route = mock.post(url__regex=r".*")
+
+        ok = await send(
+            MESSAGE, settings, token=SecretStr("s3cret"), docker_host=docker_host
+        )
+
+    assert ok is False
+    assert not route.called
+    assert "s3cret" not in caplog.text
+    assert "Blocked" in caplog.text
+
+
+async def test_redirect_is_not_followed() -> None:
+    with respx.mock:
+        route = respx.post(f"{NTFY}/wt").mock(
+            return_value=httpx.Response(
+                302, headers={"Location": "https://evil.test/steal"}
+            )
+        )
+
+        ok = await send(MESSAGE, SETTINGS, token=SecretStr("s3cret"))
+
+    assert ok is False
+    assert route.call_count == 1
