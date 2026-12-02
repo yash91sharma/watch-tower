@@ -8,7 +8,7 @@ const THEME_COLOR = "#151923";
 
 export const pwaOptions: Partial<VitePWAOptions> = {
   registerType: "autoUpdate",
-  includeAssets: ["icon.svg", "apple-touch-icon.png"],
+  includeAssets: ["icon.svg", "apple-touch-icon.png", "badge-96.png", "push-sw.js"],
   manifest: {
     name: "WT",
     short_name: "WT",
@@ -25,6 +25,7 @@ export const pwaOptions: Partial<VitePWAOptions> = {
   },
   workbox: {
     globPatterns: ["**/*.{html,js,css,svg,png,woff2}"],
+    importScripts: ["/push-sw.js"],
     // App routes (for example /containers/web) open index.html. /api requests go to WT.
     navigateFallback: "index.html",
     navigateFallbackDenylist: [/^\/api\//],

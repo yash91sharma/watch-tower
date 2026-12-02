@@ -1,6 +1,6 @@
 # Watch Tower
 
-Watch Tower (WT) watches the Docker containers of a home-lab server. It shows the state and the health of each container. It finds new versions on GitHub and tells you which updates are important. It sends notifications to ntfy. It shows the live logs. It shows the CPU, memory, disk and network use of the Docker VM and of each container.
+Watch Tower (WT) watches the Docker containers of a home-lab server. It shows the state and the health of each container. It finds new versions on GitHub and Docker Hub and tells you which updates are important. It sends end-to-end encrypted Web Push notifications to browsers and to the Android PWA. It shows the live logs. It shows the CPU, memory, disk and network use of the Docker VM and of each container.
 
 WT is for 1 admin and some tens of containers on one Docker host.
 
@@ -16,7 +16,7 @@ WT is for 1 admin and some tens of containers on one Docker host.
 
 `compose.yaml` needs the external Docker network `traefik_internal` from your Traefik stack. If you do not have it, make it: `docker network create --internal traefik_internal`.
 
-WT reads Docker through a read-only socket proxy on the internal network `wt_docker`. WT gets to the internet (GitHub, ntfy, LLM server) through `wt_egress`. The socket proxy has no internet access. No port is published. Both containers have a read-only root filesystem, no Linux capabilities and `no-new-privileges`. WT runs as a non-root user. The data is in the `wt-data` volume.
+WT reads Docker through a read-only socket proxy on the internal network `wt_docker`. WT gets to the internet (GitHub, Docker Hub, Web Push relays, LLM server) through `wt_egress`. The socket proxy has no internet access. No port is published. Both containers have a read-only root filesystem, no Linux capabilities and `no-new-privileges`. WT runs as a non-root user. The data is in the `wt-data` volume.
 
 ## First setup
 
@@ -62,7 +62,7 @@ docker restart wt
 docker logs wt
 ```
 
-The reset deletes the password, the TOTP key and all sessions. After the restart, the log has a new setup token. Do the first setup again. The settings and the container data stay.
+The reset deletes the password, the TOTP key, all sessions and all push subscriptions. After the restart, the log has a new setup token. Do the first setup again. The settings and the container data stay.
 
 To revoke all login sessions without resetting the admin:
 
@@ -107,17 +107,39 @@ The Overview page (`/`) shows the resources of the Docker VM (on OrbStack, the L
 | `WT_GITHUB_API_URL` | `https://api.github.com` | GitHub API URL. Change it only for tests. |
 | `WT_DOCKERHUB_API_URL` | `https://hub.docker.com` | Docker Hub API URL. Change it only for tests. |
 | `WT_GITHUB_TOKEN` | none | Secret. GitHub token for a higher API rate limit. |
-| `WT_NTFY_TOKEN` | none | Secret. ntfy access token. |
+| `WT_PUSH_TOKEN` | none | Secret. Bearer token for `POST /api/push/send` (notifications from scripts). |
 | `WT_LLM_API_KEY` | none | Secret. API key of the LLM server. |
-| `WT_SECRET_KEY` | none | Secret. Encrypts the TOTP secret in `wt.db`. |
+| `WT_SECRET_KEY` | none | Secret. Encrypts the TOTP secret and Web Push keys in `wt.db`. |
+| `WT_PUSH_TEST_URL` | none | Override the allowed Web Push origin. Change it only for tests. |
 
-`.env.example` does not have `DOCKER_HOST`, `WT_DATA_DIR`, `WT_GITHUB_API_URL` and `WT_DOCKERHUB_API_URL`. `compose.yaml` sets `DOCKER_HOST`, and the defaults of the others are correct for a deploy.
+`.env.example` does not have `DOCKER_HOST`, `WT_DATA_DIR`, `WT_GITHUB_API_URL`, `WT_DOCKERHUB_API_URL` and `WT_PUSH_TEST_URL`. `compose.yaml` sets `DOCKER_HOST`, and the defaults of the others are correct for a deploy.
 
-Each secret can also come from a file: set `WT_<NAME>_FILE` (for example, `WT_NTFY_TOKEN_FILE=/run/secrets/ntfy_token`). Do not set both.
+Each secret can also come from a file: set `WT_<NAME>_FILE` (for example, `WT_PUSH_TOKEN_FILE=/run/secrets/push_token`). Do not set both.
 
-All other settings (check interval, restart loop rule, ntfy, LLM, WT URL) are on the Settings page.
+All other settings (check interval, restart loop rule, metrics interval, LLM) are on the Settings page.
 
-To test ntfy, click **Send test notification** on the Settings page. WT sends a test message with the values in the form and `WT_NTFY_TOKEN`. It does not save the values. Thus you can test before and after you save.
+## Notifications
+
+WT sends end-to-end encrypted Web Push notifications (RFC 8291 `aes128gcm` and RFC 8292 VAPID) with no external notification server or cloud account:
+
+1. On Android (for example Pixel Chrome), install WT as an app from the browser menu, then open **Settings**.
+2. In **Notifications**, enter a device name and click **Enable on this device**.
+3. Click **Send test notification** to check delivery.
+
+Scripts on the Docker host can send notifications through the same push path with no token:
+
+```sh
+docker exec wt wt notify --title "Backup failed" --body "restic exited with code 1" --priority high --path /
+```
+
+Scripts in other containers or on remote hosts can call the HTTP API when `WT_PUSH_TOKEN` is set:
+
+```sh
+curl -fsS -X POST https://wt.example.com/api/push/send \
+  -H "Authorization: Bearer $WT_PUSH_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"title": "Backup failed", "body": "restic exited with code 1", "priority": "high", "path": "/"}'
+```
 
 Container labels:
 

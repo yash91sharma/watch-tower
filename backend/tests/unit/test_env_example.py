@@ -11,6 +11,7 @@ NOT_IN_FILE = {
     "WT_DATA_DIR",
     "WT_GITHUB_API_URL",
     "WT_DOCKERHUB_API_URL",
+    "WT_PUSH_TEST_URL",
 }
 
 

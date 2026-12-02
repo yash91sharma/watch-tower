@@ -121,6 +121,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/push/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Script Push */
+        post: operations["send_script_push_api_push_send_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings": {
         parameters: {
             query?: never;
@@ -142,7 +159,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/settings/ntfy-test": {
+    "/api/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Push State */
+        get: operations["get_push_state_api_push_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/push/subscriptions": {
         parameters: {
             query?: never;
             header?: never;
@@ -151,14 +185,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Ntfy Test
-         * @description Send a test message with the form values (saved or not) and the ntfy token.
-         *
-         *     If an ntfy URL is saved and the form targets a different origin, do not send the
-         *     env token to the unsaved origin.
-         */
-        post: operations["ntfy_test_api_settings_ntfy_test_post"];
+        /** Add Subscription */
+        post: operations["add_subscription_api_push_subscriptions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/push/subscriptions/{subscription_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Subscription */
+        delete: operations["remove_subscription_api_push_subscriptions__subscription_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/push/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Test Push */
+        post: operations["send_test_push_api_push_test_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -710,6 +772,45 @@ export interface components {
             /** Ranges */
             ranges: components["schemas"]["RangeOut"][];
         };
+        /** PushSendIn */
+        PushSendIn: {
+            /** Title */
+            title: string;
+            /** Body */
+            body: string;
+            /**
+             * Priority
+             * @default default
+             * @enum {string}
+             */
+            priority: "high" | "default";
+            /**
+             * Path
+             * @default /
+             */
+            path: string;
+        };
+        /** PushStateOut */
+        PushStateOut: {
+            /** Vapid Public Key */
+            vapid_public_key: string;
+            /** Subscriptions */
+            subscriptions: components["schemas"]["PushSubscriptionOut"][];
+        };
+        /** PushSubscriptionOut */
+        PushSubscriptionOut: {
+            /** Id */
+            id: number;
+            /** Endpoint Hash */
+            endpoint_hash: string;
+            /** Label */
+            label: string;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+        };
         /** RangeOut */
         RangeOut: {
             /**
@@ -747,10 +848,10 @@ export interface components {
              */
             github_token: "set" | "not set";
             /**
-             * Ntfy Token
+             * Push Token
              * @enum {string}
              */
-            ntfy_token: "set" | "not set";
+            push_token: "set" | "not set";
             /**
              * Llm Api Key
              * @enum {string}
@@ -786,16 +887,10 @@ export interface components {
              * @default 10
              */
             restart_window_minutes: number;
-            /** Ntfy Url */
-            ntfy_url?: string | null;
-            /** Ntfy Topic */
-            ntfy_topic?: string | null;
             /** Llm Url */
             llm_url?: string | null;
             /** Llm Model */
             llm_model?: string | null;
-            /** Public Url */
-            public_url?: string | null;
             /**
              * Metrics Interval Seconds
              * @default 10
@@ -860,6 +955,21 @@ export interface components {
          * @enum {string}
          */
         Status: "no check" | "no source" | "not checked" | "up to date" | "update" | "error";
+        /** SubscriptionIn */
+        SubscriptionIn: {
+            /** Endpoint */
+            endpoint: string;
+            keys: components["schemas"]["SubscriptionKeysIn"];
+            /** Label */
+            label: string;
+        };
+        /** SubscriptionKeysIn */
+        SubscriptionKeysIn: {
+            /** P256Dh */
+            p256dh: string;
+            /** Auth */
+            auth: string;
+        };
         /** UpdateOut */
         UpdateOut: {
             /** From Version */
@@ -1157,6 +1267,48 @@ export interface operations {
             };
         };
     };
+    send_script_push_api_push_send_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushSendIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_settings_api_settings_get: {
         parameters: {
             query?: never;
@@ -1241,7 +1393,47 @@ export interface operations {
             };
         };
     };
-    ntfy_test_api_settings_ntfy_test_post: {
+    get_push_state_api_push_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                wt_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushStateOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_subscription_api_push_subscriptions_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -1252,9 +1444,89 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Settings"];
+                "application/json": components["schemas"]["SubscriptionIn"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushSubscriptionOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_subscription_api_push_subscriptions__subscription_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subscription_id: number;
+            };
+            cookie?: {
+                wt_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    send_test_push_api_push_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                wt_session?: string | null;
+            };
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             204: {

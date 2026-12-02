@@ -2,7 +2,7 @@
 // keeps it (and the last used TOTP step), because a worker restarts after a failed test.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { type APIRequestContext, type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
 
 import { setupToken } from "./stack";
 import { totp } from "./totp";
@@ -100,6 +100,24 @@ export function useSession(): void {
     const { cookies } = JSON.parse(readFileSync(SESSION_FILE, "utf8")) as { cookies: Cookies };
     await context.addCookies(cookies);
   });
+}
+
+/** Run `action` with a logged-in APIRequestContext (for beforeAll and afterAll hooks). */
+export async function withSessionRequest(
+  browser: Browser,
+  action: (request: APIRequestContext) => Promise<void>,
+): Promise<void> {
+  await saveSession(browser);
+  const context = await browser.newContext({
+    baseURL: BASE_URL,
+    ignoreHTTPSErrors: true,
+    storageState: SESSION_FILE,
+  });
+  try {
+    await action(context.request);
+  } finally {
+    await context.close();
+  }
 }
 
 /**

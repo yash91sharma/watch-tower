@@ -32,6 +32,11 @@ export const settingsQuery = queryOptions({
   queryFn: async () => unwrap(await api.GET("/api/settings")),
 });
 
+export const pushQuery = queryOptions({
+  queryKey: ["push"],
+  queryFn: async () => unwrap(await api.GET("/api/push")),
+});
+
 // Metrics. The `metrics` event with kind "current" refetches the overview, with kind
 // "history" the sparklines and all history queries (prefix ["metrics", "history"]).
 export const overviewQuery = queryOptions({

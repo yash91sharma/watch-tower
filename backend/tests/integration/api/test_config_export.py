@@ -18,7 +18,11 @@ from wt.db.models import Container
 def add_data(ctx: AppContext) -> None:
     save_settings(
         ctx.engine,
-        Settings(check_interval_hours=6, ntfy_topic="wt", metrics_interval_seconds=30),
+        Settings(
+            check_interval_hours=6,
+            llm_model="qwen3:4b",
+            metrics_interval_seconds=30,
+        ),
     )
     with Session(ctx.engine) as session:
         session.add(
@@ -55,7 +59,9 @@ async def test_export_has_settings_and_container_values(
     assert (
         body["settings"]
         == Settings(
-            check_interval_hours=6, ntfy_topic="wt", metrics_interval_seconds=30
+            check_interval_hours=6,
+            llm_model="qwen3:4b",
+            metrics_interval_seconds=30,
         ).model_dump()
     )
     assert body["containers"] == [
@@ -72,7 +78,7 @@ async def test_export_has_no_secret(
     env = ctx.env.model_copy(
         update={
             "github_token": SecretStr("s3cret-github"),
-            "ntfy_token": SecretStr("s3cret-ntfy"),
+            "push_token": SecretStr("s3cret-push"),
             "llm_api_key": SecretStr("s3cret-llm"),
         }
     )

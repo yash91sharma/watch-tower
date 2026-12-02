@@ -253,5 +253,20 @@ class AuthSession(SQLModel, table=True):
     last_seen: datetime = _time()
 
 
+class PushSubscription(SQLModel, table=True):
+    """A browser or PWA Web Push subscription. Secrets are sealed when WT_SECRET_KEY is set."""
+
+    __tablename__ = "push_subscription"  # pyright: ignore[reportAssignmentType]
+    __table_args__ = (UniqueConstraint("endpoint_hash"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    endpoint_hash: str
+    endpoint: str
+    p256dh: str
+    auth: str
+    label: str
+    created: datetime = _time()
+
+
 # All tables. Alembic and the tests use it.
 metadata = SQLModel.metadata

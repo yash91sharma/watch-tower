@@ -18,11 +18,8 @@ def test_defaults_on_an_empty_db(db_engine: Engine) -> None:
         check_interval_hours=24,
         restart_count=3,
         restart_window_minutes=10,
-        ntfy_url=None,
-        ntfy_topic=None,
         llm_url=None,
         llm_model=None,
-        public_url=None,
         metrics_interval_seconds=10,
     )
 
@@ -32,11 +29,8 @@ def test_save_and_load(db_engine: Engine) -> None:
         check_interval_hours=6,
         restart_count=5,
         restart_window_minutes=15,
-        ntfy_url="https://ntfy.example.com/",
-        ntfy_topic="wt-alerts",
-        llm_url="http://ollama:11434",
+        llm_url="http://ollama:11434/",
         llm_model="qwen3:4b",
-        public_url="https://wt.example.com",
         metrics_interval_seconds=30,
     )
 
@@ -44,7 +38,7 @@ def test_save_and_load(db_engine: Engine) -> None:
 
     loaded = load_settings(db_engine)
     assert loaded == settings
-    assert loaded.ntfy_url == "https://ntfy.example.com"
+    assert loaded.llm_url == "http://ollama:11434"
 
 
 def test_save_twice_keeps_one_row_per_key(db_engine: Engine) -> None:
@@ -59,18 +53,18 @@ def test_save_twice_keeps_one_row_per_key(db_engine: Engine) -> None:
 def test_unknown_keys_in_the_db_are_ignored(db_engine: Engine) -> None:
     with Session(db_engine) as session:
         session.add(Setting(key="old_setting", value=1))
+        session.add(Setting(key="ntfy_url", value="https://ntfy.example.com"))
+        session.add(Setting(key="ntfy_topic", value="wt"))
+        session.add(Setting(key="public_url", value="https://wt.example.com"))
         session.commit()
 
     assert load_settings(db_engine) == Settings()
 
 
 def test_empty_strings_mean_not_set() -> None:
-    settings = Settings.model_validate(
-        {"ntfy_url": "", "ntfy_topic": " ", "llm_model": ""}
-    )
+    settings = Settings.model_validate({"llm_url": " ", "llm_model": ""})
 
-    assert settings.ntfy_url is None
-    assert settings.ntfy_topic is None
+    assert settings.llm_url is None
     assert settings.llm_model is None
 
 
@@ -92,19 +86,20 @@ def test_the_form_text_of_the_interval_is_a_number() -> None:
         {"restart_count": 101},
         {"restart_window_minutes": 1441},
         {"restart_count": 1.7054105166433223e21},
-        {"ntfy_url": "ftp://ntfy.example.com"},
-        {"ntfy_url": "https://"},
-        {"ntfy_url": "https://user:pass@ntfy.example.com"},
-        {"ntfy_url": "https://ntfy.example.com/path?a=1"},
-        {"ntfy_url": "https://ntfy.example.com/path#frag"},
-        {"ntfy_url": "https://ntfy.example.com:99999"},
-        {"ntfy_url": "https://ntfy.example.com/bad url"},
-        {"ntfy_url": "https://ntfy.example.com\r\nX-Injected: 1"},
+        {"llm_url": "ftp://llm.example.com"},
+        {"llm_url": "https://"},
+        {"llm_url": "https://user:pass@llm.example.com"},
+        {"llm_url": "https://llm.example.com/path?a=1"},
+        {"llm_url": "https://llm.example.com/path#frag"},
+        {"llm_url": "https://llm.example.com:99999"},
+        {"llm_url": "https://llm.example.com/bad url"},
+        {"llm_url": "https://llm.example.com\r\nX-Injected: 1"},
         {"llm_url": "ollama:11434"},
         {"llm_url": "http://llm:8000#override"},
-        {"public_url": "javascript:alert(1)"},
-        {"ntfy_topic": "a/b"},
-        {"ntfy_topic": "x" * 65},
+        {"llm_model": "x" * 201},
+        {"ntfy_url": "https://ntfy.example.com"},
+        {"ntfy_topic": "wt"},
+        {"public_url": "https://wt.example.com"},
         {"unknown": 1},
         # The poll interval is one of 5, 10, 15, 30, 60 s.
         {"metrics_interval_seconds": 0},

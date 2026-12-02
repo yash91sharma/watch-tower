@@ -96,9 +96,7 @@ def create_app(
             health=HealthMonitor(
                 engine,
                 load_settings(engine),
-                on_change=lambda name, kind, settings: notify_health(
-                    name, kind, settings, env.ntfy_token, env.docker_host
-                ),
+                on_change=lambda name, kind: notify_health(name, kind, engine, env),
             ),
             docker_factory=lambda: DockerClient(env.docker_host),
             sampler=Sampler(engine, inventory, bus, env.data_dir),

@@ -6,6 +6,7 @@ import type {
   GroupUsage,
   History,
   Overview,
+  PushState,
   SettingsOut,
   Sparklines,
   VmOut,
@@ -36,22 +37,28 @@ export function containerDetail(fields: Partial<ContainerDetail> = {}): Containe
   return { ...container(), update: null, events: [], ...fields };
 }
 
-/** The settings: defaults, ntfy set up, only the ntfy token set. */
+/** The settings: defaults, only the push token set. */
 export function settingsOut(): SettingsOut {
   return {
     values: {
       check_interval_hours: 24,
       restart_count: 3,
       restart_window_minutes: 10,
-      ntfy_url: "https://ntfy.example.com/",
-      ntfy_topic: "wt",
       llm_url: null,
       llm_model: null,
-      public_url: null,
       metrics_interval_seconds: 10,
     },
-    secrets: { github_token: "not set", ntfy_token: "set", llm_api_key: "not set" },
+    secrets: { github_token: "not set", push_token: "set", llm_api_key: "not set" },
     metrics_intervals: [5, 10, 15, 30, 60],
+  };
+}
+
+/** Web Push state: VAPID key and no subscribed devices. */
+export function pushStateOut(fields: Partial<PushState> = {}): PushState {
+  return {
+    vapid_public_key: "SGVsbG8tX34",
+    subscriptions: [],
+    ...fields,
   };
 }
 

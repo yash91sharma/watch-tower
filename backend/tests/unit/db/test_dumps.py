@@ -31,12 +31,18 @@ def row_counts(db_file: Path) -> dict[str, int]:
         }
 
 
+REMOVED_SETTINGS = ("ntfy_url", "ntfy_topic", "public_url")
+
+
 def check_dump(dump: str, data_dir: Path) -> None:
     """Load the dump, upgrade it to head, and check the schema and the rows."""
     data_dir.mkdir()
     db_file = data_dir / "wt.db"
     with closing(sqlite3.connect(db_file)) as conn:
         conn.executescript(dump)
+        removed_settings = conn.execute(
+            "SELECT count(*) FROM setting WHERE key IN ('ntfy_url', 'ntfy_topic', 'public_url')"
+        ).fetchone()[0]
     before = row_counts(db_file)
 
     engine = open_db(data_dir)
@@ -46,6 +52,13 @@ def check_dump(dump: str, data_dir: Path) -> None:
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
             command.check(alembic_config(conn))
+            remaining_old = conn.execute(
+                text(
+                    "SELECT count(*) FROM setting "
+                    "WHERE key IN ('ntfy_url', 'ntfy_topic', 'public_url')"
+                )
+            ).scalar_one()
+            assert remaining_old == 0
         assert (
             version == ScriptDirectory.from_config(alembic_config()).get_current_head()
         )
@@ -56,7 +69,8 @@ def check_dump(dump: str, data_dir: Path) -> None:
     after = row_counts(db_file)
     for table, count in before.items():
         if table in tables_now and table != "alembic_version":
-            assert after[table] >= count, table
+            expected = count - removed_settings if table == "setting" else count
+            assert after[table] >= expected, table
 
 
 @pytest.mark.parametrize("dump", DUMPS, ids=[path.stem for path in DUMPS])

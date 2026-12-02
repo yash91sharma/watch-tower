@@ -56,5 +56,8 @@ test("the service worker caches the app shell only and never /api", () => {
   expect(denied("/api/containers/web/logs.txt")).toBe(true);
   expect(denied("/containers/web")).toBe(false);
   expect(workbox.globPatterns).toEqual(["**/*.{html,js,css,svg,png,woff2}"]);
+  expect(workbox.importScripts).toEqual(["/push-sw.js"]);
   expect(workbox.runtimeCaching).toBeUndefined();
+  expect(existsSync(publicFile("push-sw.js"))).toBe(true);
+  expect(pngSize("badge-96.png")).toBe("96x96");
 });

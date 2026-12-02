@@ -14,6 +14,7 @@ from wt.api import (
     health,
     logs,
     metrics,
+    push,
     settings,
     stream,
 )
@@ -29,9 +30,11 @@ ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
 router = APIRouter(prefix="/api", responses=ERROR_RESPONSES)
 router.include_router(health.router)
 router.include_router(auth.router)
+router.include_router(push.public_router)
 
 protected = APIRouter(dependencies=[Depends(require_session)])
 protected.include_router(settings.router)
+protected.include_router(push.router)
 protected.include_router(config_file.router)
 protected.include_router(checks.router)
 protected.include_router(containers.router)

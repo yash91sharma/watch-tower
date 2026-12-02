@@ -1,18 +1,18 @@
 // Flow 8 (task 16.13): docker exec makes the test containers fail (see
-// fakes/containers/README.md). Unhealthy, restart loop and each recovery send one ntfy
+// fakes/containers/README.md). Unhealthy, restart loop and each recovery send one Web Push
 // message. The restart window M is 1 minute, so the loop recovery comes fast.
 import { expect, test } from "@playwright/test";
 
-import { useSession } from "../../helpers/admin";
+import { useSession, withSessionRequest } from "../../helpers/admin";
 import { changeSettings } from "../../helpers/settings";
-import { docker, NTFY_URL, ntfyMessages } from "../../helpers/stack";
+import { clearPushSubscriptions, docker, pushMessages, usePushChannel } from "../../helpers/stack";
 
 useSession();
 
-const TOPIC = "wt-e2e-flow8";
+const CHANNEL = "flow8";
 
 async function titles(): Promise<string[]> {
-  return (await ntfyMessages(TOPIC)).map((message) => message.title ?? "");
+  return (await pushMessages(CHANNEL)).map((message) => message.title);
 }
 
 test.beforeAll(() => {
@@ -21,11 +21,13 @@ test.beforeAll(() => {
   docker("exec", "wt_test_e2e_restart", "rm", "-f", "/tmp/crash");
 });
 
+test.afterAll(async ({ browser }) => {
+  await withSessionRequest(browser, clearPushSubscriptions);
+});
+
 test("unhealthy and the recovery send one message each", async ({ page }) => {
+  await usePushChannel(page.request, CHANNEL);
   await changeSettings(page.request, {
-    ntfy_url: NTFY_URL,
-    ntfy_topic: TOPIC,
-    public_url: "https://wt.test",
     restart_window_minutes: 1,
   });
 

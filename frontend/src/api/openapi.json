@@ -322,6 +322,68 @@
         }
       }
     },
+    "/api/push/send": {
+      "post": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Send Script Push",
+        "operationId": "send_script_push_api_push_send_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushSendIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/settings": {
       "get": {
         "tags": [
@@ -449,14 +511,72 @@
         }
       }
     },
-    "/api/settings/ntfy-test": {
+    "/api/push": {
+      "get": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Get Push State",
+        "operationId": "get_push_state_api_push_get",
+        "parameters": [
+          {
+            "name": "wt_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushStateOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/push/subscriptions": {
       "post": {
         "tags": [
-          "settings"
+          "push"
         ],
-        "summary": "Ntfy Test",
-        "description": "Send a test message with the form values (saved or not) and the ntfy token.\n\nIf an ntfy URL is saved and the form targets a different origin, do not send the\nenv token to the unsaved origin.",
-        "operationId": "ntfy_test_api_settings_ntfy_test_post",
+        "summary": "Add Subscription",
+        "operationId": "add_subscription_api_push_subscriptions_post",
         "parameters": [
           {
             "name": "wt_session",
@@ -480,11 +600,133 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Settings"
+                "$ref": "#/components/schemas/SubscriptionIn"
               }
             }
           }
         },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSubscriptionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/push/subscriptions/{subscription_id}": {
+      "delete": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Remove Subscription",
+        "operationId": "remove_subscription_api_push_subscriptions__subscription_id__delete",
+        "parameters": [
+          {
+            "name": "subscription_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Subscription Id"
+            }
+          },
+          {
+            "name": "wt_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Session"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/push/test": {
+      "post": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Send Test Push",
+        "operationId": "send_test_push_api_push_test_post",
+        "parameters": [
+          {
+            "name": "wt_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Session"
+            }
+          }
+        ],
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -2294,6 +2536,93 @@
         ],
         "title": "OverviewOut"
       },
+      "PushSendIn": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Body"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "high",
+              "default"
+            ],
+            "title": "Priority",
+            "default": "default"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "default": "/"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "body"
+        ],
+        "title": "PushSendIn"
+      },
+      "PushStateOut": {
+        "properties": {
+          "vapid_public_key": {
+            "type": "string",
+            "title": "Vapid Public Key"
+          },
+          "subscriptions": {
+            "items": {
+              "$ref": "#/components/schemas/PushSubscriptionOut"
+            },
+            "type": "array",
+            "title": "Subscriptions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "vapid_public_key",
+          "subscriptions"
+        ],
+        "title": "PushStateOut"
+      },
+      "PushSubscriptionOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "endpoint_hash": {
+            "type": "string",
+            "title": "Endpoint Hash"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "endpoint_hash",
+          "label",
+          "created"
+        ],
+        "title": "PushSubscriptionOut"
+      },
       "RangeOut": {
         "properties": {
           "key": {
@@ -2385,13 +2714,13 @@
             ],
             "title": "Github Token"
           },
-          "ntfy_token": {
+          "push_token": {
             "type": "string",
             "enum": [
               "set",
               "not set"
             ],
-            "title": "Ntfy Token"
+            "title": "Push Token"
           },
           "llm_api_key": {
             "type": "string",
@@ -2405,7 +2734,7 @@
         "type": "object",
         "required": [
           "github_token",
-          "ntfy_token",
+          "push_token",
           "llm_api_key"
         ],
         "title": "SecretState",
@@ -2467,29 +2796,6 @@
             "title": "Restart Window Minutes",
             "default": 10
           },
-          "ntfy_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ntfy Url"
-          },
-          "ntfy_topic": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[-_A-Za-z0-9]{1,64}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ntfy Topic"
-          },
           "llm_url": {
             "anyOf": [
               {
@@ -2512,17 +2818,6 @@
               }
             ],
             "title": "Llm Model"
-          },
-          "public_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Public Url"
           },
           "metrics_interval_seconds": {
             "type": "integer",
@@ -2704,6 +2999,54 @@
           "error"
         ],
         "title": "Status"
+      },
+      "SubscriptionIn": {
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Endpoint"
+          },
+          "keys": {
+            "$ref": "#/components/schemas/SubscriptionKeysIn"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Label"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "endpoint",
+          "keys",
+          "label"
+        ],
+        "title": "SubscriptionIn"
+      },
+      "SubscriptionKeysIn": {
+        "properties": {
+          "p256dh": {
+            "type": "string",
+            "maxLength": 256,
+            "title": "P256Dh"
+          },
+          "auth": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Auth"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "p256dh",
+          "auth"
+        ],
+        "title": "SubscriptionKeysIn"
       },
       "UpdateOut": {
         "properties": {

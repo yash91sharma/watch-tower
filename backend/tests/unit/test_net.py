@@ -42,12 +42,12 @@ def fake_resolve(mapping: dict[str, list[str]]):
         "http://0.0.0.0:8000",
         "http://[::]:8000",
         "http://224.0.0.1",
-        "ftp://ntfy.example.com",
+        "ftp://push.example.com",
         "http://",
-        "https://user:pass@ntfy.example.com",
-        "https://ntfy.example.com?x=1",
-        "https://ntfy.example.com#frag",
-        "https://ntfy.example.com:99999",
+        "https://user:pass@push.example.com",
+        "https://push.example.com?x=1",
+        "https://push.example.com#frag",
+        "https://push.example.com:99999",
     ],
 )
 def test_blocked_urls_fail(url: str) -> None:
@@ -57,10 +57,10 @@ def test_blocked_urls_fail(url: str) -> None:
 @pytest.mark.parametrize(
     "url",
     [
-        "https://ntfy.example.com",
+        "https://push.example.com",
         "http://192.168.1.20:11434",
         "http://10.0.0.5:8080",
-        "http://ntfy:80",
+        "http://ollama:11434",
         "http://llm:8000",
     ],
 )
@@ -68,7 +68,7 @@ def test_allowed_urls_pass(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         socket,
         "getaddrinfo",
-        fake_resolve({"ntfy": ["172.18.0.4"], "llm": ["172.18.0.5"]}),
+        fake_resolve({"ollama": ["172.18.0.4"], "llm": ["172.18.0.5"]}),
     )
 
     assert is_safe_outbound_url(url) is True
@@ -100,7 +100,7 @@ def test_docker_host_name_and_ip_are_blocked(monkeypatch: pytest.MonkeyPatch) ->
             {
                 "wt-socket-proxy": ["172.20.0.2"],
                 "alias.local": ["172.20.0.2"],
-                "ntfy": ["172.20.0.3"],
+                "ollama": ["172.20.0.3"],
             }
         ),
     )
@@ -109,23 +109,23 @@ def test_docker_host_name_and_ip_are_blocked(monkeypatch: pytest.MonkeyPatch) ->
     assert is_safe_outbound_url("http://wt-socket-proxy:2375", docker_host) is False
     assert is_safe_outbound_url("http://172.20.0.2:2375", docker_host) is False
     assert is_safe_outbound_url("http://alias.local:2375", docker_host) is False
-    assert is_safe_outbound_url("http://ntfy", docker_host) is True
+    assert is_safe_outbound_url("http://ollama", docker_host) is True
 
 
 def test_unix_docker_host_does_not_block_http_targets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(socket, "getaddrinfo", fake_resolve({"ntfy": ["172.20.0.3"]}))
+    monkeypatch.setattr(socket, "getaddrinfo", fake_resolve({"ollama": ["172.20.0.3"]}))
 
-    assert is_safe_outbound_url("http://ntfy", "unix:///var/run/docker.sock") is True
-    assert is_safe_outbound_url("http://ntfy", "tcp://") is True
+    assert is_safe_outbound_url("http://ollama", "unix:///var/run/docker.sock") is True
+    assert is_safe_outbound_url("http://ollama", "tcp://") is True
 
 
 def test_same_origin() -> None:
-    assert same_origin("https://NTFY.example.com/a", "https://ntfy.example.com:443/b")
-    assert same_origin("http://ntfy.local:80", "http://ntfy.local/topic")
-    assert not same_origin("https://ntfy.example.com", "http://ntfy.example.com")
-    assert not same_origin("https://ntfy.example.com", "https://ntfy.example.com:8443")
-    assert not same_origin("https://ntfy.example.com", "https://evil.example.com")
-    assert not same_origin("https://ntfy.example.com", "not-a-url")
-    assert not same_origin("https://ntfy.example.com:99999", "https://ntfy.example.com")
+    assert same_origin("https://PUSH.example.com/a", "https://push.example.com:443/b")
+    assert same_origin("http://push.local:80", "http://push.local/send")
+    assert not same_origin("https://push.example.com", "http://push.example.com")
+    assert not same_origin("https://push.example.com", "https://push.example.com:8443")
+    assert not same_origin("https://push.example.com", "https://evil.example.com")
+    assert not same_origin("https://push.example.com", "not-a-url")
+    assert not same_origin("https://push.example.com:99999", "https://push.example.com")

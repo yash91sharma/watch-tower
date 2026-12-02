@@ -1,23 +1,23 @@
 // Flow 12 (task 16.17): the socket proxy stops, so the Docker stream of WT stops. The banner
-// shows, then the UI recovers when the proxy is back. WT sends no (false) ntfy message.
+// shows, then the UI recovers when the proxy is back. WT sends no (false) push message.
 import { expect, test } from "@playwright/test";
 
-import { useSession } from "../../helpers/admin";
-import { changeSettings } from "../../helpers/settings";
-import { docker, NTFY_URL, ntfyMessages } from "../../helpers/stack";
+import { useSession, withSessionRequest } from "../../helpers/admin";
+import { clearPushSubscriptions, docker, pushMessages, usePushChannel } from "../../helpers/stack";
 
 useSession();
 
-const TOPIC = "wt-e2e-flow12";
+const CHANNEL = "flow12";
 const PROXY = "wt_test_e2e_socket_proxy";
 const BANNER = "Docker is not connected. The data can be old.";
 
-test.afterAll(() => {
+test.afterAll(async ({ browser }) => {
   docker("start", PROXY);
+  await withSessionRequest(browser, clearPushSubscriptions);
 });
 
 test("the banner shows while Docker is not connected, then the UI recovers", async ({ page }) => {
-  await changeSettings(page.request, { ntfy_url: NTFY_URL, ntfy_topic: TOPIC, public_url: "https://wt.test" });
+  await usePushChannel(page.request, CHANNEL);
   await page.goto("/apps");
   const group = page.getByRole("region", { name: "wt_test_e2e" });
   await expect(group.getByRole("link", { name: "wt_test_e2e_healthy", exact: true })).toBeVisible();
@@ -31,5 +31,5 @@ test("the banner shows while Docker is not connected, then the UI recovers", asy
 
   // Give WT time to send a (false) message after the new container list.
   await page.waitForTimeout(5000);
-  expect(await ntfyMessages(TOPIC)).toEqual([]);
+  expect(await pushMessages(CHANNEL)).toEqual([]);
 });

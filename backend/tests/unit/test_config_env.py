@@ -13,18 +13,20 @@ ENV_NAMES = [
     "WT_TRUSTED_PROXIES",
     "WT_LOG_LEVEL",
     "WT_GITHUB_API_URL",
+    "WT_DOCKERHUB_API_URL",
+    "WT_PUSH_TEST_URL",
     "WT_GITHUB_TOKEN",
-    "WT_NTFY_TOKEN",
+    "WT_PUSH_TOKEN",
     "WT_LLM_API_KEY",
     "WT_SECRET_KEY",
     "WT_GITHUB_TOKEN_FILE",
-    "WT_NTFY_TOKEN_FILE",
+    "WT_PUSH_TOKEN_FILE",
     "WT_LLM_API_KEY_FILE",
     "WT_SECRET_KEY_FILE",
 ]
 SECRETS = [
     ("WT_GITHUB_TOKEN", "github_token"),
-    ("WT_NTFY_TOKEN", "ntfy_token"),
+    ("WT_PUSH_TOKEN", "push_token"),
     ("WT_LLM_API_KEY", "llm_api_key"),
     ("WT_SECRET_KEY", "secret_key"),
 ]
@@ -44,8 +46,9 @@ def test_defaults() -> None:
     assert env.log_level == "INFO"
     assert env.github_api_url == "https://api.github.com"
     assert env.dockerhub_api_url == "https://hub.docker.com"
+    assert env.push_test_url is None
     assert env.github_token is None
-    assert env.ntfy_token is None
+    assert env.push_token is None
     assert env.llm_api_key is None
 
 
@@ -55,6 +58,7 @@ def test_values_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WT_LOG_LEVEL", "debug")
     monkeypatch.setenv("WT_GITHUB_API_URL", "http://fake-github:8080/")
     monkeypatch.setenv("WT_DOCKERHUB_API_URL", "http://fake-hub:8080/")
+    monkeypatch.setenv("WT_PUSH_TEST_URL", "http://fake-push:8000/")
 
     env = Env()
 
@@ -63,6 +67,7 @@ def test_values_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert env.log_level == "DEBUG"
     assert env.github_api_url == "http://fake-github:8080"
     assert env.dockerhub_api_url == "http://fake-hub:8080"
+    assert env.push_test_url == "http://fake-push:8000"
 
 
 @pytest.mark.parametrize(
@@ -71,6 +76,7 @@ def test_values_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
         ("WT_LOG_LEVEL", "LOUD"),
         ("WT_GITHUB_API_URL", "ftp://example.com"),
         ("WT_DOCKERHUB_API_URL", "ftp://example.com"),
+        ("WT_PUSH_TEST_URL", "ftp://example.com"),
     ],
 )
 def test_bad_values_fail(

@@ -1,11 +1,14 @@
 // Helpers for the E2E stack (compose.test.yaml). The runner has the Docker CLI and the host
-// Docker socket, and it is on the e2e network (it reaches github:8000, llm:8000, ntfy:80).
+// Docker socket, and it is on the e2e network (it reaches github:8000, llm:8000, push:8000).
 import { execFileSync } from "node:child_process";
+
+import type { APIRequestContext } from "@playwright/test";
 
 export const WT = "wt_test_e2e_wt";
 export const GITHUB_URL = "http://github:8000";
 export const LLM_URL = "http://llm:8000";
-export const NTFY_URL = "http://ntfy";
+export const PUSH_URL = "http://push:8000";
+export const PUSH_TOKEN = "e2e-push-token";
 
 export function docker(...args: string[]): string {
   return execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -67,22 +70,72 @@ export async function setLlmMode(mode: "good" | "slow" | "error"): Promise<void>
   });
 }
 
-export interface NtfyMessage {
-  title?: string;
-  message?: string;
-  priority?: number;
-  click?: string;
+export interface PushChannel {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
 }
 
-/** All messages of an ntfy topic (JSON poll API). */
-export async function ntfyMessages(topic: string): Promise<NtfyMessage[]> {
-  const response = await fetch(`${NTFY_URL}/${topic}/json?poll=1&since=all`);
-  const text = await response.text();
-  return text
-    .split("\n")
-    .filter((line) => line.trim())
-    .map((line) => JSON.parse(line) as NtfyMessage & { event: string })
-    .filter((item) => item.event === "message");
+export interface PushMessage {
+  title: string;
+  body: string;
+  path: string;
+  urgency: string;
+  vapid_public_key: string;
+}
+
+/** Fake Web Push: create a subscriber keypair for `channel` on the push relay. */
+export async function createPushChannel(channel: string): Promise<PushChannel> {
+  const response = await fetch(`${PUSH_URL}/_control/subscriptions/${channel}`, { method: "POST" });
+  if (!response.ok) throw new Error(`Fake Push channel: ${String(response.status)}`);
+  return (await response.json()) as PushChannel;
+}
+
+/** Clear all WT push subscriptions, then subscribe one fake channel on WT. */
+export async function usePushChannel(
+  request: APIRequestContext,
+  channel: string,
+  label = "Pixel 10 Pro",
+): Promise<PushChannel> {
+  await clearPushSubscriptions(request);
+  await resetPush();
+  const sub = await createPushChannel(channel);
+  const response = await request.post("/api/push/subscriptions", {
+    data: { ...sub, label },
+  });
+  if (!response.ok()) throw new Error(`POST /api/push/subscriptions: ${String(response.status())}`);
+  return sub;
+}
+
+/** Delete all WT push subscriptions through the API. */
+export async function clearPushSubscriptions(request: APIRequestContext): Promise<void> {
+  const response = await request.get("/api/push");
+  if (!response.ok()) throw new Error(`GET /api/push: ${String(response.status())}`);
+  const state = (await response.json()) as {
+    subscriptions: { id: number }[];
+  };
+  for (const item of state.subscriptions) {
+    await request.delete(`/api/push/subscriptions/${String(item.id)}`);
+  }
+}
+
+/** Fake Web Push: all decrypted messages received on `channel`. */
+export async function pushMessages(channel: string): Promise<PushMessage[]> {
+  const response = await fetch(`${PUSH_URL}/_control/messages/${channel}`);
+  return (await response.json()) as PushMessage[];
+}
+
+/** Fake Web Push: set relay mode (good, gone or error). */
+export async function setPushMode(mode: "good" | "gone" | "error"): Promise<void> {
+  await fetch(`${PUSH_URL}/_control/mode`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode }),
+  });
+}
+
+/** Fake Web Push: reset mode to good and clear stored messages. */
+export async function resetPush(): Promise<void> {
+  await fetch(`${PUSH_URL}/_control/reset`, { method: "POST" });
 }
 
 /** Stop WT, delete its DB (wt.db and the WAL files) and start WT again: a new install. */

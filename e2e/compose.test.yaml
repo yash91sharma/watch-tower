@@ -43,9 +43,12 @@ services:
     depends_on:
       socket-proxy: { condition: service_started }
       github: { condition: service_healthy }
+      push: { condition: service_healthy }
     environment:
       DOCKER_HOST: tcp://socket-proxy:2375
       WT_GITHUB_API_URL: http://github:8000
+      WT_PUSH_TEST_URL: http://push:8000
+      WT_PUSH_TOKEN: e2e-push-token
       WT_LOG_LEVEL: DEBUG
     volumes: [wt-data:/data]
     read_only: true
@@ -71,11 +74,10 @@ services:
     container_name: wt_test_e2e_llm
     command: [fakes.llm.app:app]
 
-  ntfy:
-    <<: *support
-    image: binwiederhier/ntfy:v2.11.0
-    container_name: wt_test_e2e_ntfy
-    command: [serve]
+  push:
+    <<: *fake
+    container_name: wt_test_e2e_push
+    command: [fakes.push.app:app]
 
   # HTTPS with the Traefik default (self-signed) certificate. A file route, so that
   # Traefik needs no Docker access.

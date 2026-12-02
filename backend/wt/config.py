@@ -44,8 +44,10 @@ def http_url(value: str) -> str:
     return value.rstrip("/")
 
 
+HttpUrl = Annotated[str, AfterValidator(http_url)]
+
 # Secret fields shown on the Settings page.
-UI_SECRET_FIELDS = ("github_token", "ntfy_token", "llm_api_key")
+UI_SECRET_FIELDS = ("github_token", "push_token", "llm_api_key")
 # All secret fields. Each one reads WT_<NAME> or WT_<NAME>_FILE.
 SECRET_FIELDS = (*UI_SECRET_FIELDS, "secret_key")
 
@@ -60,11 +62,12 @@ class Env(BaseSettings):
     docker_host: str | None = Field(default=None, validation_alias="DOCKER_HOST")
     data_dir: Path = Path("/data")
     log_level: LogLevel = "INFO"
-    github_api_url: str = "https://api.github.com"
-    dockerhub_api_url: str = "https://hub.docker.com"
+    github_api_url: HttpUrl = "https://api.github.com"
+    dockerhub_api_url: HttpUrl = "https://hub.docker.com"
+    push_test_url: HttpUrl | None = None
 
     github_token: SecretStr | None = None
-    ntfy_token: SecretStr | None = None
+    push_token: SecretStr | None = None
     llm_api_key: SecretStr | None = None
     secret_key: SecretStr | None = None
 
@@ -72,11 +75,6 @@ class Env(BaseSettings):
     @classmethod
     def _upper_log_level(cls, value: object) -> object:
         return value.upper() if isinstance(value, str) else value
-
-    @field_validator("github_api_url", "dockerhub_api_url")
-    @classmethod
-    def _check_url(cls, value: str) -> str:
-        return http_url(value)
 
     @classmethod
     def settings_customise_sources(
@@ -150,9 +148,6 @@ def _text_to_int(value: object) -> object:
 
 
 EmptyIsNone = BeforeValidator(_empty_to_none)
-HttpUrl = Annotated[str, AfterValidator(http_url)]
-# The topic goes in the URL path. ntfy allows these characters.
-NtfyTopic = Annotated[str, StringConstraints(pattern=r"^[-_A-Za-z0-9]{1,64}$")]
 ModelName = Annotated[str, StringConstraints(max_length=200)]
 # The poll intervals that the admin can select for the resource metrics.
 MetricsIntervalValue = Literal[5, 10, 15, 30, 60]
@@ -171,12 +166,8 @@ class Settings(BaseModel):
     # Restart loop: N or more restarts in M minutes.
     restart_count: int = Field(default=3, ge=2, le=100)
     restart_window_minutes: int = Field(default=10, ge=1, le=1440)
-    ntfy_url: Annotated[HttpUrl | None, EmptyIsNone] = None
-    ntfy_topic: Annotated[NtfyTopic | None, EmptyIsNone] = None
     llm_url: Annotated[HttpUrl | None, EmptyIsNone] = None
     llm_model: Annotated[ModelName | None, EmptyIsNone] = None
-    # The URL of WT. Notifications link to it.
-    public_url: Annotated[HttpUrl | None, EmptyIsNone] = None
     # How often WT gets the CPU, memory, network and disk values (seconds).
     metrics_interval_seconds: MetricsInterval = 10
 

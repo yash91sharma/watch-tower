@@ -3,7 +3,6 @@
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from pydantic import SecretStr
 from pyotp.totp import TOTP
 
 from wt.auth import totp
@@ -94,26 +93,3 @@ def test_qr_svg_is_a_standalone_svg_document() -> None:
 
     assert svg.startswith("<svg")
     assert 'xmlns="http://www.w3.org/2000/svg"' in svg
-
-
-def test_seal_and_open_secret_with_and_without_key() -> None:
-    raw = totp.new_secret()
-    key = SecretStr("my-backup-encryption-key")
-
-    assert totp.seal_secret(raw, None) == raw
-    assert totp.open_secret(raw, None) == raw
-    assert totp.open_secret(raw, key) == raw
-
-    sealed = totp.seal_secret(raw, key)
-    assert sealed.startswith(totp.ENCRYPTED_PREFIX)
-    assert raw not in sealed
-    assert totp.open_secret(sealed, key) == raw
-
-
-def test_open_encrypted_secret_with_missing_or_wrong_key_fails() -> None:
-    sealed = totp.seal_secret(totp.new_secret(), SecretStr("right-key"))
-
-    with pytest.raises(totp.TotpKeyError):
-        totp.open_secret(sealed, None)
-    with pytest.raises(totp.TotpKeyError):
-        totp.open_secret(sealed, SecretStr("wrong-key"))

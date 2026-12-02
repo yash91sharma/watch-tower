@@ -65,7 +65,7 @@ def test_a_log_of_the_config_shows_no_secret(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("WT_GITHUB_TOKEN", "s3cret-github")
-    monkeypatch.setenv("WT_NTFY_TOKEN", "s3cret-ntfy")
+    monkeypatch.setenv("WT_PUSH_TOKEN", "s3cret-push")
     monkeypatch.setenv("WT_LLM_API_KEY", "s3cret-llm")
     configure_logging("DEBUG")
 

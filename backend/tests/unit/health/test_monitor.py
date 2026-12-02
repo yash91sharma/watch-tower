@@ -125,7 +125,10 @@ async def test_worker_ticks_every_30_seconds_and_reloads_on_settings(
         save_settings(db_engine, Settings(restart_window_minutes=1))
         bus.publish(Topic.SETTINGS)
         async with asyncio.timeout(5):
-            while len(event_rows(db_engine)) < 2:
+            while (
+                monitor.settings.restart_window_minutes != 1
+                or len(event_rows(db_engine)) < 2
+            ):
                 await asyncio.sleep(0.01)  # noqa: TID251  (real wait for the worker)
     finally:
         task.cancel()
@@ -149,14 +152,12 @@ async def test_change_for_a_container_with_no_row_is_not_saved(
     assert "No container row for ghost" in caplog.text
 
 
-async def test_on_change_gets_each_change_with_the_settings(
-    db_engine: Engine, clock: FakeClock
-) -> None:
+async def test_on_change_gets_each_change(db_engine: Engine, clock: FakeClock) -> None:
     add_container(db_engine)
-    changes: list[tuple[str, EventKind, int]] = []
+    changes: list[tuple[str, EventKind]] = []
 
-    async def on_change(name: str, kind: EventKind, settings: Settings) -> None:
-        changes.append((name, kind, settings.restart_count))
+    async def on_change(name: str, kind: EventKind) -> None:
+        changes.append((name, kind))
 
     monitor = HealthMonitor(db_engine, Settings(), on_change=on_change)
 
@@ -167,4 +168,4 @@ async def test_on_change_gets_each_change_with_the_settings(
         DockerEvent("health_status", "id-1", "web", clock.now(), "unhealthy")
     )
 
-    assert changes == [("web", EventKind.BECAME_UNHEALTHY, 3)]
+    assert changes == [("web", EventKind.BECAME_UNHEALTHY)]

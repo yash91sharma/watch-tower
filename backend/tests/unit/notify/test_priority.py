@@ -19,7 +19,7 @@ CRITICAL = UpdateInfo("db", "16.3", "16.4", Severity.CRITICAL, "")
     [([NORMAL], "default"), ([CRITICAL], "high")],
 )
 def test_update_priority(updates: list[UpdateInfo], priority: str) -> None:
-    assert update_message(updates[0], None).priority == priority
+    assert update_message(updates[0]).priority == priority
 
 
 @pytest.mark.parametrize(
@@ -27,17 +27,17 @@ def test_update_priority(updates: list[UpdateInfo], priority: str) -> None:
     [([NORMAL, NORMAL], "default"), ([NORMAL, CRITICAL], "high")],
 )
 def test_digest_priority(updates: list[UpdateInfo], priority: str) -> None:
-    assert digest_message(updates, None).priority == priority
+    assert digest_message(updates).priority == priority
 
 
 @pytest.mark.parametrize(
     ("kind", "priority"),
     [
         (EventKind.BECAME_UNHEALTHY, "high"),
-        (EventKind.RESTART_LOOP, "default"),
+        (EventKind.RESTART_LOOP, "high"),
         (EventKind.RECOVERED_HEALTH, "default"),
         (EventKind.RECOVERED_LOOP, "default"),
     ],
 )
 def test_health_priority(kind: EventKind, priority: str) -> None:
-    assert health_message("web", kind, None).priority == priority
+    assert health_message("web", kind).priority == priority

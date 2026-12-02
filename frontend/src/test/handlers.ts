@@ -4,7 +4,7 @@ import { http, HttpResponse, type HttpHandler } from "msw";
 
 import type { History } from "@/api/types";
 
-import { containerDetail, history, overview, settingsOut, sparklines } from "@/test/fixtures";
+import { containerDetail, history, overview, pushStateOut, settingsOut, sparklines } from "@/test/fixtures";
 
 export const handlers: HttpHandler[] = [
   // The admin is logged in, so the auth guard opens the app.
@@ -12,6 +12,7 @@ export const handlers: HttpHandler[] = [
   http.get("*/api/containers", () => HttpResponse.json([])),
   http.get("*/api/containers/:name", ({ params }) => HttpResponse.json(containerDetail({ name: String(params.name) }))),
   http.get("*/api/settings", () => HttpResponse.json(settingsOut())),
+  http.get("*/api/push", () => HttpResponse.json(pushStateOut())),
   http.get("*/api/metrics/overview", () => HttpResponse.json(overview())),
   http.get("*/api/metrics/sparklines", () => HttpResponse.json(sparklines())),
   http.get("*/api/metrics/vm/history", ({ request }) =>

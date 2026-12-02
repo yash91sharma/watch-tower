@@ -1,0 +1,272 @@
+"""Web Push subscription storage, VAPID key persistence and async delivery."""
+
+import asyncio
+import hashlib
+import json
+import logging
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal
+
+import httpx
+from pydantic import SecretStr
+from sqlalchemy import Engine
+from sqlmodel import Session, col, delete, select
+
+from wt import clock
+from wt.config import Env
+from wt.crypto import SecretKeyError, open_secret, seal_secret
+from wt.db.models import PushSubscription, Setting
+from wt.notify.messages import Message
+from wt.notify.webpush import (
+    VapidKeys,
+    encrypt_payload,
+    generate_vapid_keys,
+    is_valid_push_endpoint,
+    vapid_auth_header,
+)
+
+log = logging.getLogger(__name__)
+
+VAPID_SETTING_KEY = "vapid"
+MAX_SUBSCRIPTIONS = 20
+MAX_CALLS = 10
+TIMEOUT_SECONDS = 10
+TTL_SECONDS = 86_400
+
+_Outcome = Literal["sent", "stale", "failed"]
+
+
+class SubscriptionLimitError(Exception):
+    """There are already MAX_SUBSCRIPTIONS subscribed devices."""
+
+
+@dataclass(frozen=True)
+class SubscriptionItem:
+    id: int
+    endpoint_hash: str
+    label: str
+    created: datetime
+
+
+@dataclass(frozen=True)
+class _Target:
+    id: int
+    endpoint: str
+    p256dh: str
+    auth: str
+
+
+def endpoint_hash(endpoint: str) -> str:
+    return hashlib.sha256(endpoint.encode()).hexdigest()
+
+
+def get_or_create_vapid(engine: Engine, secret_key: SecretStr | None) -> VapidKeys:
+    """Load the VAPID keypair, or generate and save one on first use."""
+    with Session(engine) as session:
+        return _vapid_in_session(session, secret_key)
+
+
+def list_subscriptions(engine: Engine) -> list[SubscriptionItem]:
+    with Session(engine) as session:
+        rows = session.exec(
+            select(PushSubscription).order_by(
+                col(PushSubscription.created), col(PushSubscription.id)
+            )
+        ).all()
+        return [_to_item(row) for row in rows]
+
+
+def has_subscriptions(engine: Engine) -> bool:
+    with Session(engine) as session:
+        return session.exec(select(PushSubscription.id).limit(1)).first() is not None
+
+
+def save_subscription(
+    engine: Engine,
+    endpoint: str,
+    p256dh: str,
+    auth: str,
+    label: str,
+    secret_key: SecretStr | None,
+) -> SubscriptionItem:
+    """Create or update a subscription by `endpoint_hash`."""
+    digest = endpoint_hash(endpoint)
+    sealed_endpoint = seal_secret(endpoint, secret_key)
+    sealed_p256dh = seal_secret(p256dh, secret_key)
+    sealed_auth = seal_secret(auth, secret_key)
+
+    with Session(engine) as session:
+        row = session.exec(
+            select(PushSubscription).where(
+                col(PushSubscription.endpoint_hash) == digest
+            )
+        ).first()
+        if row is None:
+            count = len(session.exec(select(PushSubscription.id)).all())
+            if count >= MAX_SUBSCRIPTIONS:
+                raise SubscriptionLimitError
+            row = PushSubscription(
+                endpoint_hash=digest,
+                endpoint=sealed_endpoint,
+                p256dh=sealed_p256dh,
+                auth=sealed_auth,
+                label=label,
+                created=clock.now(),
+            )
+        else:
+            row.endpoint = sealed_endpoint
+            row.p256dh = sealed_p256dh
+            row.auth = sealed_auth
+            row.label = label
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return _to_item(row)
+
+
+def delete_subscription(engine: Engine, subscription_id: int) -> bool:
+    with Session(engine) as session:
+        row = session.get(PushSubscription, subscription_id)
+        if row is None:
+            return False
+        session.delete(row)
+        session.commit()
+        return True
+
+
+async def send_all(message: Message, engine: Engine, env: Env) -> bool:
+    """Encrypt and send `message` to all subscribed devices.
+
+    Deletes 404/410 rows. Returns True if at least one device accepted the message.
+    """
+    try:
+        loaded = await asyncio.to_thread(_load_targets, engine, env.secret_key)
+    except SecretKeyError as error:
+        log.error("Cannot open Web Push secrets: %s", error)
+        return False
+    if loaded is None:
+        return False
+
+    vapid, targets = loaded
+    payload = json.dumps(
+        {"title": message.title, "body": message.body, "path": message.path}
+    ).encode()
+    urgency = "high" if message.priority == "high" else "normal"
+    semaphore = asyncio.Semaphore(MAX_CALLS)
+
+    async with httpx.AsyncClient(
+        timeout=TIMEOUT_SECONDS, follow_redirects=False
+    ) as client:
+        outcomes = await asyncio.gather(
+            *(
+                _send_one(client, semaphore, vapid, target, payload, urgency, env)
+                for target in targets
+            )
+        )
+
+    stale_ids = [
+        target.id
+        for target, outcome in zip(targets, outcomes, strict=True)
+        if outcome == "stale"
+    ]
+    if stale_ids:
+        await asyncio.to_thread(_delete_ids, engine, stale_ids)
+    return any(outcome == "sent" for outcome in outcomes)
+
+
+def _vapid_in_session(session: Session, secret_key: SecretStr | None) -> VapidKeys:
+    row = session.get(Setting, VAPID_SETTING_KEY)
+    if row is None:
+        keys = generate_vapid_keys()
+        session.add(
+            Setting(
+                key=VAPID_SETTING_KEY,
+                value={
+                    "public_key": keys.public_key,
+                    "private_key": seal_secret(keys.private_key, secret_key),
+                },
+            )
+        )
+        session.commit()
+        return keys
+    stored: dict[str, str] = row.value
+    return VapidKeys(
+        public_key=stored["public_key"],
+        private_key=open_secret(stored["private_key"], secret_key),
+    )
+
+
+def _load_targets(
+    engine: Engine, secret_key: SecretStr | None
+) -> tuple[VapidKeys, list[_Target]] | None:
+    with Session(engine) as session:
+        rows = session.exec(
+            select(PushSubscription).order_by(col(PushSubscription.id))
+        ).all()
+        if not rows:
+            return None
+        vapid = _vapid_in_session(session, secret_key)
+        targets: list[_Target] = []
+        for row in rows:
+            assert row.id is not None  # noqa: S101
+            targets.append(
+                _Target(
+                    id=row.id,
+                    endpoint=open_secret(row.endpoint, secret_key),
+                    p256dh=open_secret(row.p256dh, secret_key),
+                    auth=open_secret(row.auth, secret_key),
+                )
+            )
+        return vapid, targets
+
+
+def _delete_ids(engine: Engine, ids: list[int]) -> None:
+    with Session(engine) as session:
+        session.exec(delete(PushSubscription).where(col(PushSubscription.id).in_(ids)))
+        session.commit()
+
+
+def _to_item(row: PushSubscription) -> SubscriptionItem:
+    assert row.id is not None  # noqa: S101
+    return SubscriptionItem(
+        id=row.id,
+        endpoint_hash=row.endpoint_hash,
+        label=row.label,
+        created=row.created,
+    )
+
+
+async def _send_one(
+    client: httpx.AsyncClient,
+    semaphore: asyncio.Semaphore,
+    vapid: VapidKeys,
+    target: _Target,
+    payload: bytes,
+    urgency: str,
+    env: Env,
+) -> _Outcome:
+    if not is_valid_push_endpoint(target.endpoint, env.docker_host, env.push_test_url):
+        log.warning("Blocked Web Push endpoint for subscription %d", target.id)
+        return "failed"
+    now_epoch = int(clock.now().timestamp())
+    headers = {
+        "Authorization": vapid_auth_header(vapid, target.endpoint, now_epoch),
+        "Content-Type": "application/octet-stream",
+        "Content-Encoding": "aes128gcm",
+        "TTL": str(TTL_SECONDS),
+        "Urgency": urgency,
+    }
+    body = encrypt_payload(payload, target.p256dh, target.auth)
+    async with semaphore:
+        try:
+            response = await client.post(target.endpoint, content=body, headers=headers)
+        except httpx.HTTPError as error:
+            log.warning("Cannot send the Web Push message: %s", type(error).__name__)
+            return "failed"
+    if 200 <= response.status_code < 300:
+        return "sent"
+    if response.status_code in (404, 410):
+        return "stale"
+    log.warning("Web Push relay returned HTTP %d", response.status_code)
+    return "failed"

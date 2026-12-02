@@ -8,7 +8,7 @@
 # No port is published.
 #
 # Internet access: only wt, through the network wt_egress. WT needs it for the GitHub API,
-# ntfy and the LLM server. The socket proxy has no route to the internet.
+# Web Push and the LLM server. The socket proxy has no route to the internet.
 name: wt
 
 services:
@@ -62,7 +62,7 @@ networks:
   docker:
     name: wt_docker
     internal: true
-  # wt -> internet (GitHub API, ntfy, LLM server).
+  # wt -> internet (GitHub API, Web Push, LLM server).
   egress:
     name: wt_egress
   # Created by the Traefik stack (also internal). Traefik routes to http://wt:8000 over it.

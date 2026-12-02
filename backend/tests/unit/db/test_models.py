@@ -16,6 +16,7 @@ from wt.db.models import (
     EventKind,
     Host,
     MetricTier,
+    PushSubscription,
     RepoCache,
     Setting,
     Severity,
@@ -255,3 +256,17 @@ def test_a_container_delete_deletes_its_samples(db_engine: Engine) -> None:
         session.commit()
 
         assert session.exec(select(ContainerSample)).all() == []
+
+
+def test_push_subscription_endpoint_hash_is_unique(db_engine: Engine) -> None:
+    def sub() -> PushSubscription:
+        return PushSubscription(
+            endpoint_hash="abc123",
+            endpoint="https://fcm.googleapis.com/fcm/send/token",
+            p256dh="pub",
+            auth="auth",
+            label="Pixel 10 Pro",
+            created=T0,
+        )
+
+    add_twice(db_engine, sub(), sub())

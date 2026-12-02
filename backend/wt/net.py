@@ -1,8 +1,8 @@
 """Outbound URL validation: strict HTTP(S) parsing, origin checks and SSRF guards.
 
-Watch Tower talks to local home-lab services (ntfy, Ollama), so LAN and Docker addresses
-stay allowed. Loopback, link-local (cloud metadata), unspecified, multicast and the
-configured Docker socket proxy host are blocked.
+Watch Tower talks to local home-lab services (for example Ollama), so LAN and Docker
+addresses stay allowed. Loopback, link-local (cloud metadata), unspecified, multicast and
+the configured Docker socket proxy host are blocked.
 """
 
 import socket

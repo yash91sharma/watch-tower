@@ -1,0 +1,153 @@
+// Flow 13: Web Push notifications on Settings (enable device, test push, 502 error, 410
+// auto-removal) and both script push paths (`POST /api/push/send` and `wt notify` CLI).
+import { expect, test } from "@playwright/test";
+
+import { useSession, withSessionRequest } from "../../helpers/admin";
+import {
+  clearPushSubscriptions,
+  createPushChannel,
+  docker,
+  PUSH_TOKEN,
+  pushMessages,
+  resetPush,
+  setPushMode,
+  WT,
+} from "../../helpers/stack";
+
+useSession();
+
+const CHANNEL = "flow13";
+
+test.afterAll(async ({ browser }) => {
+  await resetPush();
+  await withSessionRequest(browser, clearPushSubscriptions);
+});
+
+test("enable and remove device in UI, send test, run script push paths and prune expired 410 device", async ({ page, playwright }) => {
+  await clearPushSubscriptions(page.request);
+  await resetPush();
+  const channel = await createPushChannel(CHANNEL);
+
+  // Headless Chromium in the offline E2E network cannot reach Google FCM: wire PushManager
+  // to the local RFC 8291/8292 push relay channel.
+  await page.addInitScript((sub) => {
+    let subscribed = false;
+    const makeSub = () => ({
+      endpoint: sub.endpoint,
+      unsubscribe: () => {
+        subscribed = false;
+        return Promise.resolve(true);
+      },
+      toJSON: () => sub,
+    });
+    const fakeReg = {
+      pushManager: {
+        getSubscription: () => Promise.resolve(subscribed ? makeSub() : null),
+        subscribe: () => {
+          subscribed = true;
+          return Promise.resolve(makeSub());
+        },
+      },
+    };
+    let permission: NotificationPermission = "default";
+    Object.defineProperty(window, "PushManager", { configurable: true, value: {} });
+    Object.defineProperty(window, "Notification", {
+      configurable: true,
+      value: {
+        get permission() {
+          return permission;
+        },
+        requestPermission: () => {
+          permission = "granted";
+          return Promise.resolve("granted");
+        },
+      },
+    });
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: {
+        getRegistration: () => Promise.resolve(fakeReg),
+        register: () => Promise.resolve(fakeReg),
+        ready: Promise.resolve(fakeReg),
+      },
+    });
+  }, channel);
+
+  await page.goto("/settings");
+  const section = page.getByRole("region", { name: "Notifications" });
+  await section.getByLabel("Device name").fill("Pixel 10 Pro");
+  await section.getByRole("button", { name: "Enable on this device" }).click();
+  await expect(section.getByText("This device")).toBeVisible();
+
+  await section.getByRole("button", { name: "Remove Pixel 10 Pro" }).click();
+  await expect(section.getByText("No devices subscribed.")).toBeVisible();
+
+  await section.getByLabel("Device name").fill("Pixel 10 Pro");
+  await section.getByRole("button", { name: "Enable on this device" }).click();
+  await expect(section.getByText("This device")).toBeVisible();
+
+  await section.getByRole("button", { name: "Send test notification" }).click();
+  await expect(section.getByText("Test notification sent.")).toBeVisible();
+  await expect.poll(() => pushMessages(CHANNEL)).toHaveLength(1);
+  expect((await pushMessages(CHANNEL))[0]).toMatchObject({
+    title: "WT test notification",
+    path: "/settings",
+    urgency: "normal",
+  });
+
+  // Script path 1: HTTP POST /api/push/send with Bearer WT_PUSH_TOKEN (no session cookie).
+  const scriptClient = await playwright.request.newContext({
+    baseURL: "https://wt.test",
+    ignoreHTTPSErrors: true,
+    storageState: { cookies: [], origins: [] },
+  });
+  try {
+    const apiPush = await scriptClient.post("/api/push/send", {
+      headers: { Authorization: `Bearer ${PUSH_TOKEN}` },
+      data: {
+        title: "Backup failed",
+        body: "restic exited with code 1",
+        priority: "high",
+        path: "/apps",
+      },
+    });
+    expect(apiPush.status()).toBe(204);
+  } finally {
+    await scriptClient.dispose();
+  }
+
+  // Script path 2: CLI `docker exec wt wt notify`.
+  const cliOut = docker(
+    "exec",
+    WT,
+    "wt",
+    "notify",
+    "--title",
+    "Nightly scrub",
+    "--body",
+    "ZFS pool healthy",
+    "--priority",
+    "high",
+    "--path",
+    "/",
+  );
+  expect(cliOut).toContain("Notification sent.");
+
+  const received = await pushMessages(CHANNEL);
+  expect(received.map((item) => [item.title, item.urgency, item.path])).toEqual([
+    ["WT test notification", "normal", "/settings"],
+    ["Backup failed", "high", "/apps"],
+    ["Nightly scrub", "high", "/"],
+  ]);
+
+  // Relay 500 -> shows error alert, keeps subscription.
+  await setPushMode("error");
+  await section.getByRole("button", { name: "Send test notification" }).click();
+  await expect(section.getByRole("alert")).toContainText("No device accepted the test notification.");
+
+  // Relay 410 Gone -> prunes stale subscription automatically.
+  await setPushMode("gone");
+  await section.getByRole("button", { name: "Send test notification" }).click();
+  await expect(section.getByText("No devices subscribed.")).toBeVisible();
+  await resetPush();
+});

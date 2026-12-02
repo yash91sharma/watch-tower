@@ -1,1 +1,1 @@
-"""Notifications: message texts and ntfy."""
+"""Notifications: message texts and Web Push."""

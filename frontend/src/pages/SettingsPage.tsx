@@ -1,4 +1,4 @@
-// Settings: the UI settings form, a test ntfy message, the secret state (env vars set the secrets), export and import.
+// Settings: the UI settings form, Web Push device subscriptions, the secret state (env vars set the secrets), export and import.
 // Save is on only when the form has changes. The page asks before the admin leaves with unsaved changes.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type SubmitEvent } from "react";
@@ -10,6 +10,7 @@ import { ConfigFile } from "@/components/ConfigFile";
 import { Field } from "@/components/Field";
 import { FormError } from "@/components/FormError";
 import { LeaveGuard } from "@/components/LeaveGuard";
+import { Notifications } from "@/components/Notifications";
 import { QueryPending } from "@/components/QueryPending";
 import { Section } from "@/components/Section";
 import { Badge } from "@/components/ui/badge";
@@ -22,11 +23,8 @@ const FIELDS: { key: keyof Settings; label: string; numeric?: boolean; select?: 
   { key: "check_interval_hours", label: "Check interval (hours)", numeric: true },
   { key: "restart_count", label: "Restart loop: restarts", numeric: true },
   { key: "restart_window_minutes", label: "Restart loop: window (minutes)", numeric: true },
-  { key: "ntfy_url", label: "ntfy URL" },
-  { key: "ntfy_topic", label: "ntfy topic" },
   { key: "llm_url", label: "LLM URL" },
   { key: "llm_model", label: "LLM model" },
-  { key: "public_url", label: "WT URL (for links in notifications)" },
   { key: "metrics_interval_seconds", label: "Metrics interval (seconds)", select: true },
 ];
 
@@ -36,7 +34,7 @@ const LABELS: Record<string, string> = Object.fromEntries(FIELDS.map(({ key, lab
 // `use`: what WT uses the secret for (static help text).
 const SECRETS: { key: keyof SecretState; label: string; use: string }[] = [
   { key: "github_token", label: "GitHub token", use: "Gives a higher GitHub API rate limit for the update checks." },
-  { key: "ntfy_token", label: "ntfy token", use: "Lets WT send to an ntfy topic that needs a login." },
+  { key: "push_token", label: "Push token", use: "Lets scripts send Web Push notifications through POST /api/push/send." },
   { key: "llm_api_key", label: "LLM API key", use: "Lets WT use the LLM server for the release note summaries." },
 ];
 
@@ -51,6 +49,7 @@ export function SettingsPage() {
       ) : (
         <>
           <SettingsForm values={data.values} intervals={data.metrics_intervals} />
+          <Notifications />
           <Secrets secrets={data.secrets} />
         </>
       )}
@@ -83,12 +82,6 @@ function SettingsForm({ values, intervals }: { values: Settings; intervals: numb
       setForm(next);
     },
   });
-  // Sends a test message with the form values. It does not save them.
-  const sendTest = useMutation({
-    mutationFn: async () => {
-      unwrap(await api.POST("/api/settings/ntfy-test", { body }));
-    },
-  });
 
   function onSubmit(event: SubmitEvent) {
     event.preventDefault();
@@ -101,7 +94,6 @@ function SettingsForm({ values, intervals }: { values: Settings; intervals: numb
         const onChange = (event: { target: { value: string } }) => {
           setForm({ ...form, [key]: event.target.value });
           save.reset();
-          sendTest.reset();
         };
         return select ? (
           <SelectField key={key} label={label} value={form[key]} options={intervals} onChange={onChange} />
@@ -110,7 +102,6 @@ function SettingsForm({ values, intervals }: { values: Settings; intervals: numb
         );
       })}
       <FormError error={save.error} labels={LABELS} />
-      <FormError error={sendTest.error} labels={LABELS} />
       <LeaveGuard when={changed} />
       {/* The buttons stay at the bottom of the window, so that Save is always in view. */}
       <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center gap-3 border-t bg-background/95 px-4 py-3 backdrop-blur">
@@ -124,31 +115,15 @@ function SettingsForm({ values, intervals }: { values: Settings; intervals: numb
             onClick={() => {
               setForm(saved);
               save.reset();
-              sendTest.reset();
             }}
           >
             Discard
           </Button>
         )}
-        <Button
-          type="button"
-          variant="outline"
-          disabled={sendTest.isPending}
-          onClick={() => {
-            sendTest.mutate();
-          }}
-        >
-          Send test notification
-        </Button>
         {changed && <span className="text-sm font-medium text-warning">Unsaved changes</span>}
         {save.isSuccess && (
           <span role="status" className="text-sm text-muted-foreground">
             Saved.
-          </span>
-        )}
-        {sendTest.isSuccess && (
-          <span role="status" className="text-sm text-muted-foreground">
-            Sent. Look for it in ntfy.
           </span>
         )}
       </div>

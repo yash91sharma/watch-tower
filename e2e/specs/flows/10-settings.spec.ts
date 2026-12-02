@@ -9,6 +9,21 @@ import { deleteWtData } from "../../helpers/stack";
 
 useSession();
 
+interface ExportPayload {
+  format_version: number;
+  settings: Record<string, unknown>;
+  containers: { name: string; release_source: string | null; source_confirmed: boolean }[];
+}
+
+// Ignore ephemeral containers that other host Docker projects start or stop mid-test.
+function normalizeExport(text: string): ExportPayload {
+  const parsed = JSON.parse(text) as ExportPayload;
+  return {
+    ...parsed,
+    containers: parsed.containers.filter((item) => item.name.startsWith("wt_test_e2e_")),
+  };
+}
+
 async function exportFile(page: Page): Promise<{ name: string; text: string }> {
   await page.goto("/settings");
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Export" }).click()]);
@@ -18,7 +33,7 @@ async function exportFile(page: Page): Promise<{ name: string; text: string }> {
 test("export, a new install and an import give the same file", async ({ page }) => {
   await page.goto("/settings");
   await page.getByLabel("Check interval (hours)").fill("12");
-  await page.getByLabel("ntfy topic").fill("wt-e2e-flow10");
+  await page.getByLabel("LLM model").fill("fake-e2e");
   // 5 s: the metrics flow (14) then gets its values fast.
   await page.getByLabel("Metrics interval (seconds)").selectOption("5");
   await page.getByRole("button", { name: "Save" }).click();
@@ -43,5 +58,5 @@ test("export, a new install and an import give the same file", async ({ page }) 
   await expect(page.getByLabel("Check interval (hours)")).toHaveValue("12");
 
   const second = await exportFile(page);
-  expect(second.text).toBe(first.text);
+  expect(normalizeExport(second.text)).toEqual(normalizeExport(first.text));
 });

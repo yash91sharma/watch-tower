@@ -1,24 +1,24 @@
 // Flow 6 (task 16.11): new releases for two containers in one run, one with "CVE-" in the
-// notes. ntfy gets one digest with high priority.
+// notes. Web Push gets one digest with high urgency.
 import { expect, test } from "@playwright/test";
 
-import { useSession } from "../../helpers/admin";
+import { useSession, withSessionRequest } from "../../helpers/admin";
 import { changeSettings } from "../../helpers/settings";
-import { addRelease, LLM_URL, NTFY_URL, ntfyMessages } from "../../helpers/stack";
+import { addRelease, clearPushSubscriptions, LLM_URL, pushMessages, usePushChannel } from "../../helpers/stack";
 
 useSession();
 
-const TOPIC = "wt-e2e-flow6";
-// ntfy JSON priority: 4 is "high".
-const HIGH = 4;
+const CHANNEL = "flow6";
 
-test("two updates give one digest with high priority", async ({ page }) => {
+test.afterAll(async ({ browser }) => {
+  await withSessionRequest(browser, clearPushSubscriptions);
+});
+
+test("two updates give one digest with high urgency", async ({ page }) => {
+  await usePushChannel(page.request, CHANNEL);
   await changeSettings(page.request, {
-    ntfy_url: NTFY_URL,
-    ntfy_topic: TOPIC,
     llm_url: LLM_URL,
     llm_model: "fake",
-    public_url: "https://wt.test",
   });
   await addRelease("wt-e2e/old-a", "1.2.0", "## 1.2.0\n- Fix CVE-2026-1234");
   await addRelease("wt-e2e/old-b", "2.1.0", "## 2.1.0\n- New API");
@@ -26,11 +26,11 @@ test("two updates give one digest with high priority", async ({ page }) => {
   await page.goto("/apps");
   await page.getByRole("button", { name: "Check now", exact: true }).click();
 
-  await expect.poll(() => ntfyMessages(TOPIC), { timeout: 60_000 }).toHaveLength(1);
-  const [digest] = await ntfyMessages(TOPIC);
+  await expect.poll(() => pushMessages(CHANNEL), { timeout: 60_000 }).toHaveLength(1);
+  const [digest] = await pushMessages(CHANNEL);
   expect(digest?.title).toBe("2 updates");
-  expect(digest?.priority).toBe(HIGH);
-  expect(digest?.click).toBe("https://wt.test/apps");
+  expect(digest?.urgency).toBe("high");
+  expect(digest?.path).toBe("/apps");
 
   // The list shows both updates, the CVE one as critical.
   await page.reload();

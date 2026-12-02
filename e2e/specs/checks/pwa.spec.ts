@@ -25,6 +25,8 @@ test("the manifest is valid and its icons exist", async ({ request }) => {
     const response = await request.get(`/${icon.src}`);
     expect(response.headers()["content-type"]).toBe("image/png");
   }
+  expect((await request.get("/badge-96.png")).headers()["content-type"]).toBe("image/png");
+  expect((await request.get("/push-sw.js")).status()).toBe(200);
 });
 
 test("the service worker registers, the shell loads offline, /api is not cached", async ({ page, context }) => {

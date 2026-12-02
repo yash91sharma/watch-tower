@@ -13,6 +13,7 @@ from wt.auth.admin import create_admin, load_admin, use_totp_step
 from wt.auth.password import MIN_LENGTH, hash_password, verify_password
 from wt.bus import Topic
 from wt.context import AppContext
+from wt.crypto import SecretKeyError, open_secret, seal_secret
 from wt.db import has_admin
 
 log = logging.getLogger(__name__)
@@ -109,7 +110,7 @@ def setup_finish(body: SetupFinishIn, ctx: Ctx, response: Response) -> AuthState
             ctx.login_limit.failure()
             raise HTTPException(400, "The TOTP code is not correct")
 
-        stored_secret = totp.seal_secret(secret, ctx.env.secret_key)
+        stored_secret = seal_secret(secret, ctx.env.secret_key)
         if not create_admin(
             ctx.engine, hash_password(body.password), stored_secret, step
         ):
@@ -138,8 +139,8 @@ def login(body: LoginIn, ctx: Ctx, response: Response) -> AuthState:
             raise HTTPException(409, "Set up the admin first")
 
         try:
-            totp_secret = totp.open_secret(admin.totp_secret, ctx.env.secret_key)
-        except totp.TotpKeyError as error:
+            totp_secret = open_secret(admin.totp_secret, ctx.env.secret_key)
+        except SecretKeyError as error:
             log.error("Cannot open the TOTP secret: %s", error)
             raise HTTPException(
                 500, "Cannot read the TOTP secret. Check WT_SECRET_KEY."

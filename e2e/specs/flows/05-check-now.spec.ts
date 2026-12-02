@@ -1,15 +1,19 @@
 // Flow 5 (task 16.10): Check now with one new release on the fake GitHub. The UI shows the
-// versions, the notes and the LLM summary. ntfy gets one message with the WT link. A
-// second run sends nothing.
+// versions, the notes and the LLM summary. Web Push gets one encrypted message with the
+// container path. A second run sends nothing.
 import { expect, type Page, test } from "@playwright/test";
 
-import { useSession } from "../../helpers/admin";
+import { useSession, withSessionRequest } from "../../helpers/admin";
 import { changeSettings } from "../../helpers/settings";
-import { addRelease, LLM_URL, NTFY_URL, ntfyMessages } from "../../helpers/stack";
+import { addRelease, clearPushSubscriptions, LLM_URL, pushMessages, usePushChannel } from "../../helpers/stack";
 
 useSession();
 
-const TOPIC = "wt-e2e-flow5";
+const CHANNEL = "flow5";
+
+test.afterAll(async ({ browser }) => {
+  await withSessionRequest(browser, clearPushSubscriptions);
+});
 
 async function checkNow(page: Page) {
   await page.goto("/apps");
@@ -21,21 +25,20 @@ async function checkNow(page: Page) {
   await expect(page.getByText(/^Last check: /)).toBeVisible();
 }
 
-test("Check now shows the update and sends one ntfy message", async ({ page }) => {
+test("Check now shows the update and sends one Web Push message", async ({ page }) => {
+  await usePushChannel(page.request, CHANNEL);
   await changeSettings(page.request, {
-    ntfy_url: NTFY_URL,
-    ntfy_topic: TOPIC,
     llm_url: LLM_URL,
     llm_model: "fake",
-    public_url: "https://wt.test",
   });
   await addRelease("wt-e2e/old-a", "1.1.0", "## 1.1.0\n- New dark mode");
 
   await checkNow(page);
 
-  await expect.poll(() => ntfyMessages(TOPIC), { timeout: 30_000 }).toHaveLength(1);
-  const [message] = await ntfyMessages(TOPIC);
-  expect(message?.click).toBe("https://wt.test/containers/wt_test_e2e_old_a");
+  await expect.poll(() => pushMessages(CHANNEL), { timeout: 30_000 }).toHaveLength(1);
+  const [message] = await pushMessages(CHANNEL);
+  expect(message?.path).toBe("/containers/wt_test_e2e_old_a");
+  expect(message?.urgency).toBe("normal");
 
   await page.goto("/containers/wt_test_e2e_old_a");
   const update = page.getByRole("region", { name: "Update" });
@@ -51,7 +54,7 @@ test("a second run sends nothing", async ({ page }) => {
 
   // Give WT time to send a (wrong) second message.
   await page.waitForTimeout(3000);
-  expect(await ntfyMessages(TOPIC)).toHaveLength(1);
+  expect(await pushMessages(CHANNEL)).toHaveLength(1);
 });
 
 test("the Check now button of one app runs a check", async ({ page }) => {

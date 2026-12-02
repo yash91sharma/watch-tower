@@ -26,8 +26,8 @@ log = logging.getLogger(__name__)
 
 TICK_SECONDS = 30
 
-# (container name, change, current settings)
-OnChange = Callable[[str, EventKind, Settings], Awaitable[None]]
+# (container name, change)
+OnChange = Callable[[str, EventKind], Awaitable[None]]
 
 
 class HealthMonitor:
@@ -68,7 +68,7 @@ class HealthMonitor:
         log.info("Container %s: %s", name, kind.value)
         await asyncio.to_thread(_save_event, self._engine, name, kind, time)
         if self._on_change is not None:
-            await self._on_change(name, kind, self.settings)
+            await self._on_change(name, kind)
 
 
 def _save_event(engine: Engine, name: str, kind: EventKind, time: datetime) -> None:

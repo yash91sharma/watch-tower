@@ -41,7 +41,11 @@ async def fake_docker_worker(ctx: AppContext) -> None:
 
 
 app = create_app(
-    Env(data_dir=DATA_DIR, github_api_url="http://127.0.0.1:9"),
+    Env(
+        data_dir=DATA_DIR,
+        github_api_url="http://127.0.0.1:9",
+        push_test_url="http://127.0.0.1:9",
+    ),
     workers=[fake_docker_worker],
 )
 schema = schemathesis.openapi.from_dict(app.openapi())
@@ -54,8 +58,8 @@ def close_engine() -> Iterator[None]:
     ENGINE.dispose()
 
 
-# ntfy-test sends to the URL in the request: no test may call a random host.
-@schema.exclude(path=["/api/stream", "/api/settings/ntfy-test"]).parametrize()
+# Push test sends to subscribed endpoints: exclude it so a seeded subscription cannot 502.
+@schema.exclude(path=["/api/stream", "/api/push/test"]).parametrize()
 @settings(max_examples=EXAMPLES, deadline=None)
 def test_no_server_errors(case: schemathesis.Case[Any]) -> None:
     response = case.call(cookies={sessions.COOKIE: sessions.create_session(ENGINE)})

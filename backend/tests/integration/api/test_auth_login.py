@@ -14,6 +14,7 @@ from wt.auth import sessions, totp
 from wt.auth.password import hash_password
 from wt.clock import FakeClock
 from wt.context import AppContext
+from wt.crypto import ENCRYPTED_PREFIX
 from wt.db.models import ADMIN_ID, Admin, AuthSession
 
 PASSWORD = "a long admin password"
@@ -205,7 +206,7 @@ async def test_setup_and_login_encrypt_totp_secret_with_secret_key(
     assert finish.status_code == 200
     with Session(ctx.engine) as session:
         stored = session.exec(select(Admin)).one().totp_secret
-    assert stored.startswith(totp.ENCRYPTED_PREFIX)
+    assert stored.startswith(ENCRYPTED_PREFIX)
     assert secret not in stored
 
     clock.advance(30)

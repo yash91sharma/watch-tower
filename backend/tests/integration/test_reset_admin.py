@@ -12,9 +12,10 @@ from sqlmodel import Session, select
 
 from wt.api.deps import require_session
 from wt.cli import main
+from wt.clock import now
 from wt.config import Env
 from wt.context import AppContext
-from wt.db.models import Admin, AuthSession
+from wt.db.models import Admin, AuthSession, PushSubscription
 from wt.main import create_app
 
 PASSWORD = "a long admin password"
@@ -70,6 +71,18 @@ async def test_reset_then_restart_gives_setup(
             )
         ctx: AppContext = app.state.ctx
         assert ctx.login_limit.retry_after() is not None
+        with Session(ctx.engine) as session:
+            session.add(
+                PushSubscription(
+                    endpoint_hash="h1",
+                    endpoint="https://fcm.googleapis.com/fcm/send/1",
+                    p256dh="p",
+                    auth="a",
+                    label="Pixel",
+                    created=now(),
+                )
+            )
+            session.commit()
 
     monkeypatch.setenv("WT_DATA_DIR", str(data_dir))
     main(["reset-admin"])
@@ -91,3 +104,4 @@ async def test_reset_then_restart_gives_setup(
         with Session(ctx.engine) as session:
             assert session.exec(select(Admin)).first() is None
             assert session.exec(select(AuthSession)).first() is None
+            assert session.exec(select(PushSubscription)).first() is None

@@ -2,7 +2,7 @@
 
 WT sends the current updates (9.9) that have no `notified_at`: one message for one update,
 one digest for more. On success it sets `notified_at`, so that it sends each version once.
-On a fail it keeps the rows for the next run.
+On a fail (or with no subscribed devices) it keeps the rows for the next run.
 """
 
 import asyncio
@@ -12,11 +12,11 @@ from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
 from wt import clock
-from wt.config import Env, load_settings
+from wt.config import Env
 from wt.db import local_containers
 from wt.db.models import Update
 from wt.notify.messages import UpdateInfo, digest_message, update_message
-from wt.notify.ntfy import send
+from wt.notify.push import send_all
 from wt.versions.cache import status_caches
 from wt.versions.updates import current_updates
 
@@ -31,13 +31,9 @@ async def notify_updates(engine: Engine, env: Env) -> None:
     pending = await asyncio.to_thread(pending_updates, engine)
     if not pending:
         return
-    settings = await asyncio.to_thread(load_settings, engine)
     infos = [item.info for item in pending]
-    if len(infos) == 1:
-        message = update_message(infos[0], settings.public_url)
-    else:
-        message = digest_message(infos, settings.public_url)
-    if await send(message, settings, env.ntfy_token, env.docker_host):
+    message = update_message(infos[0]) if len(infos) == 1 else digest_message(infos)
+    if await send_all(message, engine, env):
         await asyncio.to_thread(
             _mark_notified, engine, [item.update_id for item in pending]
         )
