@@ -106,6 +106,23 @@ test("a new tail size opens a new stream and closes the old one", () => {
   expect(FakeEventSource.last.url).toBe("/api/containers/web/logs?tail=1000");
 });
 
+test("switching containers clears old lines before the new stream opens", () => {
+  const { result, rerender } = renderHook(({ name }) => useLogStream(name, 500), { initialProps: { name: "web" } });
+  send("old line");
+  runFrames();
+  expect(texts(result.current.lines)).toEqual(["old line"]);
+
+  rerender({ name: "db" });
+  expect(result.current.lines).toEqual([]);
+  expect(result.current.error).toBeNull();
+
+  act(() => {
+    FakeEventSource.last.fail();
+  });
+  expect(result.current.lines).toEqual([]);
+  expect(result.current.error).toBe("The log stream stopped. Reload the page to try again.");
+});
+
 test("a connection error (no data) gives no error text", () => {
   const { result } = renderHook(() => useLogStream("web", 500));
 

@@ -12,19 +12,18 @@ from dataclasses import dataclass
 from sqlalchemy import Engine
 from sqlmodel import Session
 
-from wt.db import LOCAL_HOST_ID, find_container, local_containers
+from wt.db import LOCAL_HOST_ID, local_containers
 from wt.db.models import Container
-from wt.docker.client import ContainerInfo, ContainerNotFoundError, DockerApi
 from wt.docker.parse import (
     SOURCE_LABEL,
     InvalidImageRefError,
     compose_project,
-    dockerhub_source,
     group_label,
     is_excluded,
     parse_image,
-    release_source,
 )
+from wt.docker.types import ContainerInfo, ContainerNotFoundError, DockerApi
+from wt.versions.source import dockerhub_source, release_source
 
 log = logging.getLogger(__name__)
 
@@ -94,6 +93,15 @@ class Inventory:
         ordered = [*projects, None] if None in groups else projects
         return [LiveGroup(project, groups[project]) for project in ordered]
 
+    def group_names(self, session: Session, label: str) -> list[str]:
+        """The live, not excluded container names in the group `label`."""
+        return [
+            row.name
+            for group in self.live_groups(session)
+            if group.label == label
+            for row, _ in group.members
+        ]
+
     async def sync_all(self, docker: DockerApi) -> list[ContainerInfo]:
         """List and inspect all containers. Save them in one transaction, then replace
         the live state at once, so that a reader never sees a part of it. Give the infos.
@@ -140,12 +148,13 @@ def _live(info: ContainerInfo) -> LiveContainer:
 def _save(engine: Engine, infos: list[ContainerInfo]) -> None:
     """Add or change the rows of the containers, in one transaction."""
     with Session(engine) as session:
+        known = {row.name: row for row in local_containers(session)}
         for info in infos:
-            _upsert(session, info)
+            _upsert(session, info, known.get(info.name))
         session.commit()
 
 
-def _upsert(session: Session, info: ContainerInfo) -> None:
+def _upsert(session: Session, info: ContainerInfo, existing: Container | None) -> None:
     try:
         image = parse_image(info.image)
         repo, tag = image.repo or None, image.tag
@@ -154,9 +163,7 @@ def _upsert(session: Session, info: ContainerInfo) -> None:
             "Container %s has an image reference that WT cannot read", info.name
         )
         repo, tag = None, None
-    row = find_container(session, info.name) or Container(
-        host_id=LOCAL_HOST_ID, name=info.name
-    )
+    row = existing or Container(host_id=LOCAL_HOST_ID, name=info.name)
     row.docker_id = info.id
     row.compose_project = compose_project(info.labels)
     row.image, row.tag = repo, tag

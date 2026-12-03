@@ -11,6 +11,14 @@ import { cn, plural } from "@/lib/utils";
 
 const ROW_HEIGHT = 20;
 
+function countAfter(lines: LogLine[], pausedAfter: number): number {
+  let count = 0;
+  for (const line of lines) {
+    if (line.id > pausedAfter) count++;
+  }
+  return count;
+}
+
 export function LogView({
   lines,
   query = "",
@@ -30,7 +38,7 @@ export function LogView({
     if (on) setPausedAfter(null);
     else if (follow) setPausedAfter(lines.at(-1)?.id ?? -1);
   }
-  const newLines = pausedAfter === null ? 0 : lines.filter((line) => line.id > pausedAfter).length;
+  const newLines = pausedAfter === null ? 0 : countAfter(lines, pausedAfter);
   // The build has no React Compiler, so its memoization warning does not apply.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({

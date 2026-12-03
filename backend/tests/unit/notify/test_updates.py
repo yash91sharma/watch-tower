@@ -8,16 +8,16 @@ import httpx
 import pytest
 import respx
 from cryptography.hazmat.primitives.asymmetric import ec
+from fakes.push.crypto import decrypt_aes128gcm, make_subscriber
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
-from tests.unit.notify.test_webpush import decrypt_aes128gcm, make_subscriber
 from wt.clock import FakeClock
 from wt.config import Env
 from wt.db import LOCAL_HOST_ID
 from wt.db.models import Container, RepoCache, Severity, Update
+from wt.notify.dispatch import notify_updates
 from wt.notify.push import save_subscription
-from wt.notify.updates import notify_updates
 
 pytestmark = pytest.mark.anyio
 

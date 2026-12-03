@@ -1,6 +1,5 @@
 """/api/push: VAPID public key, device subscriptions, test push and script push."""
 
-import asyncio
 import hmac
 import logging
 from datetime import datetime
@@ -8,7 +7,6 @@ from typing import Annotated, Self
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path
 from pydantic import (
-    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -19,14 +17,13 @@ from pydantic import (
 
 from wt.api.deps import Ctx
 from wt.crypto import SecretKeyError
-from wt.notify.messages import MAX_BODY, Message, Priority, push_test_message
+from wt.notify.messages import PushSendIn, push_test_message, strip_text
 from wt.notify.push import (
     MAX_SUBSCRIPTIONS,
     SubscriptionItem,
     SubscriptionLimitError,
     delete_subscription,
     get_or_create_vapid,
-    has_subscriptions,
     list_subscriptions,
     save_subscription,
     send_all,
@@ -43,33 +40,9 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/push", tags=["push"])
 public_router = APIRouter(prefix="/push", tags=["push"])
 
-
-def _strip(value: object) -> object:
-    return value.strip() if isinstance(value, str) else value
-
-
-def push_path(value: str) -> str:
-    """Validate a relative WT path for a notification click."""
-    if (
-        not value.startswith("/")
-        or value.startswith("//")
-        or len(value) > 200
-        or any(char.isspace() or ord(char) < 32 for char in value)
-    ):
-        raise ValueError("Give a relative path starting with /")
-    return value
-
-
 DeviceLabel = Annotated[
-    str, BeforeValidator(_strip), StringConstraints(min_length=1, max_length=64)
+    str, BeforeValidator(strip_text), StringConstraints(min_length=1, max_length=64)
 ]
-PushTitle = Annotated[
-    str, BeforeValidator(_strip), StringConstraints(min_length=1, max_length=120)
-]
-PushBody = Annotated[
-    str, BeforeValidator(_strip), StringConstraints(min_length=1, max_length=MAX_BODY)
-]
-PushPath = Annotated[str, AfterValidator(push_path)]
 
 
 class SubscriptionKeysIn(BaseModel):
@@ -107,15 +80,6 @@ class PushStateOut(BaseModel):
     subscriptions: list[PushSubscriptionOut]
 
 
-class PushSendIn(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    title: PushTitle
-    body: PushBody
-    priority: Priority = "default"
-    path: PushPath = "/"
-
-
 def _sub_out(item: SubscriptionItem) -> PushSubscriptionOut:
     return PushSubscriptionOut(
         id=item.id,
@@ -125,7 +89,7 @@ def _sub_out(item: SubscriptionItem) -> PushSubscriptionOut:
     )
 
 
-def require_push_token(
+def _require_push_token(
     ctx: Ctx,
     authorization: Annotated[str | None, Header()] = None,
 ) -> None:
@@ -135,7 +99,8 @@ def require_push_token(
         or authorization is None
         or not authorization.startswith("Bearer ")
         or not hmac.compare_digest(
-            authorization.removeprefix("Bearer "), expected.get_secret_value()
+            authorization.removeprefix("Bearer ").encode(),
+            expected.get_secret_value().encode(),
         )
     ):
         raise HTTPException(401, "Invalid or missing push token")
@@ -190,23 +155,19 @@ def remove_subscription(subscription_id: SubscriptionId, ctx: Ctx) -> None:
 
 @router.post("/test", status_code=204)
 async def send_test_push(ctx: Ctx) -> None:
-    if not await asyncio.to_thread(has_subscriptions, ctx.engine):
+    status = await send_all(push_test_message(), ctx.engine, ctx.env)
+    if status == "no_subscriptions":
         raise HTTPException(400, "Enable notifications on a device first.")
-    if not await send_all(push_test_message(), ctx.engine, ctx.env):
+    if status == "failed":
         raise HTTPException(502, "No device accepted the test notification.")
 
 
 @public_router.post(
-    "/send", status_code=204, dependencies=[Depends(require_push_token)]
+    "/send", status_code=204, dependencies=[Depends(_require_push_token)]
 )
 async def send_script_push(body: PushSendIn, ctx: Ctx) -> None:
-    if not await asyncio.to_thread(has_subscriptions, ctx.engine):
+    status = await send_all(body.to_message(), ctx.engine, ctx.env)
+    if status == "no_subscriptions":
         raise HTTPException(409, "No device is subscribed to notifications.")
-    message = Message(
-        title=body.title,
-        body=body.body,
-        path=body.path,
-        priority=body.priority,
-    )
-    if not await send_all(message, ctx.engine, ctx.env):
+    if status == "failed":
         raise HTTPException(502, "No device accepted the notification.")

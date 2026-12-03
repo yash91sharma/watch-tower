@@ -1,5 +1,5 @@
 // PWA: the web app manifest and the service worker (vite-plugin-pwa). vite.config.ts uses it.
-// The icon PNGs come from public/icon.svg and public/icon-maskable.svg.
+// The icon PNGs come from public/icon.svg and assets/icon-maskable.svg.
 // The service worker caches the app shell (build files) only. It never caches /api: the
 // API data is private and live.
 import type { VitePWAOptions } from "vite-plugin-pwa";
@@ -8,7 +8,6 @@ const THEME_COLOR = "#151923";
 
 export const pwaOptions: Partial<VitePWAOptions> = {
   registerType: "autoUpdate",
-  includeAssets: ["icon.svg", "apple-touch-icon.png", "badge-96.png", "push-sw.js"],
   manifest: {
     name: "WT",
     short_name: "WT",

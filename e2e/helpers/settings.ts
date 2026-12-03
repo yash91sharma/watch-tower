@@ -7,8 +7,3 @@ export async function changeSettings(request: APIRequestContext, values: Record<
   const response = await request.put("/api/settings", { data: { ...current.values, ...values } });
   if (!response.ok()) throw new Error(`PUT /api/settings: ${String(response.status())} ${await response.text()}`);
 }
-
-/** Restart loop window M = `minutes`, so that a flow does not wait 10 minutes. */
-export async function setRestartWindow(request: APIRequestContext, minutes: number): Promise<void> {
-  await changeSettings(request, { restart_window_minutes: minutes });
-}

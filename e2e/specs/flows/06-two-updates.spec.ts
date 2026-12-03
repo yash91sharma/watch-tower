@@ -2,17 +2,14 @@
 // notes. Web Push gets one digest with high urgency.
 import { expect, test } from "@playwright/test";
 
-import { useSession, withSessionRequest } from "../../helpers/admin";
+import { clearPushAfterAll, useSession } from "../../helpers/admin";
 import { changeSettings } from "../../helpers/settings";
-import { addRelease, clearPushSubscriptions, LLM_URL, pushMessages, usePushChannel } from "../../helpers/stack";
+import { addRelease, LLM_URL, pushMessages, usePushChannel } from "../../helpers/stack";
 
 useSession();
+clearPushAfterAll();
 
 const CHANNEL = "flow6";
-
-test.afterAll(async ({ browser }) => {
-  await withSessionRequest(browser, clearPushSubscriptions);
-});
 
 test("two updates give one digest with high urgency", async ({ page }) => {
   await usePushChannel(page.request, CHANNEL);

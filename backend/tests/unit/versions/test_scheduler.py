@@ -10,8 +10,7 @@ from sqlmodel import Session
 from wt.clock import FakeClock
 from wt.config import Settings, save_settings
 from wt.db.models import Setting
-from wt.versions.check import CHECK_STATUS_KEY
-from wt.versions.scheduler import run_scheduler
+from wt.versions.check import CHECK_STATUS_KEY, run_scheduler
 
 pytestmark = pytest.mark.anyio
 
@@ -86,3 +85,28 @@ async def test_a_new_interval_takes_effect(db_engine: Engine, clock: FakeClock) 
     runner.on_run.append(Settings(check_interval_hours=6))
 
     assert await times_of(runner, db_engine) == [timedelta(0), timedelta(hours=6)]
+
+
+async def test_sleeps_when_runner_is_busy(db_engine: Engine, clock: FakeClock) -> None:
+    """When a manual check holds the lock, the scheduler waits instead of spinning."""
+    attempts: list[datetime] = []
+    done = asyncio.Event()
+
+    class BusyOnceRunner:
+        async def run(self) -> bool:
+            attempts.append(clock.now())
+            if len(attempts) == 1:
+                return False
+            save_last_run(db_engine, clock.now())
+            done.set()
+            return True
+
+    task = asyncio.create_task(run_scheduler(BusyOnceRunner(), db_engine))
+    try:
+        await asyncio.wait_for(done.wait(), timeout=2)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    assert len(attempts) == 2
+    assert attempts[1] > attempts[0]

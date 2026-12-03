@@ -5,10 +5,9 @@ import { useState, type SubmitEvent } from "react";
 import { authStateQuery } from "@/api/queries";
 import { api, ApiError, unwrap } from "@/api/client";
 import { AuthCard } from "@/components/AuthCard";
-import { Field, TotpCodeField } from "@/components/Field";
+import { Field, isTotpCode, TOTP_CODE_ERROR, TotpCodeField } from "@/components/Field";
 import { FormError } from "@/components/FormError";
 import { Button } from "@/components/ui/button";
-import { isTotpCode, TOTP_CODE_ERROR } from "@/lib/totp";
 import { plural } from "@/lib/utils";
 import { usePageTitle } from "@/lib/pageTitle";
 

@@ -7,17 +7,18 @@ from pathlib import Path
 
 import pytest
 
+from tests.docker.env import DOCKER
+
 pytestmark = pytest.mark.docker
 
 REPO = Path(__file__).parents[3]
-_DOCKER = shutil.which("docker") or "docker"
 
 
 def test_compose_config_passes_and_has_the_deploy_rules(tmp_path: Path) -> None:
     # A copy in an empty dir: no .env file, as at a first deploy.
     shutil.copy(REPO / "compose.yaml", tmp_path / "compose.yaml")
     result = subprocess.run(
-        [_DOCKER, "compose", "config", "--format", "json"],
+        [DOCKER, "compose", "config", "--format", "json"],
         cwd=tmp_path,
         check=True,
         capture_output=True,

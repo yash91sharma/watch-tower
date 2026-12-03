@@ -5,7 +5,7 @@ export type BrowserPushState =
   | { supported: false }
   | { supported: true; permission: NotificationPermission; endpointHash: string | null };
 
-export interface BrowserSubscriptionPayload {
+interface BrowserSubscriptionPayload {
   endpoint: string;
   keys: {
     p256dh: string;

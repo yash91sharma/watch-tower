@@ -4,7 +4,7 @@ import createClient, { type Middleware } from "openapi-fetch";
 import type { paths } from "@/api/schema";
 
 /** A 422 error for one field. */
-export interface FieldError {
+interface FieldError {
   field: string;
   message: string;
 }

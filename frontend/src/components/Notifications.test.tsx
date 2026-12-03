@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { sha256Hex } from "@/lib/push";
+import { stubBrowserPush } from "@/test/push";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -17,46 +18,13 @@ function mockBrowserPush(options: {
   requestResult?: NotificationPermission;
   endpoint?: string | null;
 }) {
-  if (options.supported === false) return { unsubscribe: vi.fn<() => Promise<boolean>>() };
-  const unsubscribe = vi.fn<() => Promise<boolean>>().mockResolvedValue(true);
-  let activeEndpoint = options.endpoint ?? null;
-  const makeSub = (endpoint: string) => ({
-    endpoint,
-    unsubscribe: () => {
-      activeEndpoint = null;
-      return unsubscribe();
-    },
-    toJSON: () => ({ endpoint, keys: { p256dh: "pub-key", auth: "auth-key" } }),
+  return stubBrowserPush({
+    supported: options.supported,
+    permission: options.permission,
+    requestResult: options.requestResult,
+    existingSub: options.endpoint ? { endpoint: options.endpoint, p256dh: "pub-key", auth: "auth-key" } : null,
+    newSub: { endpoint: "https://fcm.googleapis.com/fcm/send/pixel", p256dh: "pub-key", auth: "auth-key" },
   });
-  const reg = {
-    pushManager: {
-      getSubscription: vi.fn().mockImplementation(() => Promise.resolve(activeEndpoint ? makeSub(activeEndpoint) : null)),
-      subscribe: vi.fn().mockImplementation(() => {
-        activeEndpoint = "https://fcm.googleapis.com/fcm/send/pixel";
-        return Promise.resolve(makeSub(activeEndpoint));
-      }),
-    },
-  };
-  let currentPermission: NotificationPermission = options.permission ?? "default";
-  vi.stubGlobal("PushManager", {});
-  vi.stubGlobal("Notification", {
-    get permission() {
-      return currentPermission;
-    },
-    requestPermission: vi.fn().mockImplementation(() => {
-      currentPermission = options.requestResult ?? "granted";
-      return Promise.resolve(currentPermission);
-    }),
-  });
-  Object.defineProperty(navigator, "serviceWorker", {
-    configurable: true,
-    value: {
-      getRegistration: vi.fn().mockResolvedValue(reg),
-      register: vi.fn().mockResolvedValue(reg),
-      ready: Promise.resolve(reg),
-    },
-  });
-  return { unsubscribe };
 }
 
 test("unsupported browser shows help text and existing devices", async () => {

@@ -3,11 +3,12 @@
 // message. The restart window M is 1 minute, so the loop recovery comes fast.
 import { expect, test } from "@playwright/test";
 
-import { useSession, withSessionRequest } from "../../helpers/admin";
+import { clearPushAfterAll, useSession } from "../../helpers/admin";
 import { changeSettings } from "../../helpers/settings";
-import { clearPushSubscriptions, docker, pushMessages, usePushChannel } from "../../helpers/stack";
+import { docker, pushMessages, usePushChannel } from "../../helpers/stack";
 
 useSession();
+clearPushAfterAll();
 
 const CHANNEL = "flow8";
 
@@ -19,10 +20,6 @@ test.beforeAll(() => {
   // Start healthy, also after a failed run.
   docker("exec", "wt_test_e2e_unhealthy", "touch", "/tmp/ok");
   docker("exec", "wt_test_e2e_restart", "rm", "-f", "/tmp/crash");
-});
-
-test.afterAll(async ({ browser }) => {
-  await withSessionRequest(browser, clearPushSubscriptions);
 });
 
 test("unhealthy and the recovery send one message each", async ({ page }) => {

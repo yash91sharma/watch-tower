@@ -13,7 +13,6 @@ import { plural } from "@/lib/utils";
 
 export function ConfigFile() {
   const queryClient = useQueryClient();
-  const [config, setConfig] = useState<unknown>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   // A new key empties the file input, so that the same file can be chosen again.
   const [inputKey, setInputKey] = useState(0);
@@ -25,14 +24,12 @@ export function ConfigFile() {
     mutationFn: (body: unknown) => importConfig(body, false),
     onSuccess: async () => {
       done();
-      // The settings form shows the new values after a new load.
-      await queryClient.resetQueries({ queryKey: settingsQuery.queryKey });
+      await queryClient.invalidateQueries({ queryKey: settingsQuery.queryKey });
       await queryClient.invalidateQueries({ queryKey: containersQuery.queryKey });
     },
   });
 
   function done() {
-    setConfig(null);
     check.reset();
     setInputKey((key) => key + 1);
   }
@@ -50,7 +47,6 @@ export function ConfigFile() {
       return;
     }
     setFileError(null);
-    setConfig(parsed);
     check.mutate(parsed);
   }
 
@@ -88,7 +84,7 @@ export function ConfigFile() {
               size="sm"
               disabled={save.isPending}
               onClick={() => {
-                save.mutate(config);
+                save.mutate(check.variables);
               }}
             >
               Import

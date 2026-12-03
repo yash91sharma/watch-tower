@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import TypeGuard
 
 from wt.db.models import RepoCache
 
@@ -12,7 +13,7 @@ _VERSION_TAG = re.compile(r"([vV]?)(\d+(?:\.\d+)*)(?:-([0-9A-Za-z._-]+))?")
 _COMMIT = re.compile(r"[0-9a-f]{7,40}")
 
 
-def is_version_tag(tag: str | None) -> bool:
+def is_version_tag(tag: str | None) -> TypeGuard[str]:
     """True for a version tag. Other tags (latest, stable, main, no tag) get no check."""
     return tag is not None and _VERSION_TAG.fullmatch(tag) is not None
 
@@ -63,8 +64,18 @@ def latest_version(tags: list[str], running: str) -> str | None:
 
     For equal versions, the first tag wins (Docker Hub sends the newest first).
     """
-    kept = [tag for tag in tags if same_flavor(tag, running)]
-    return max(kept, key=_key) if kept else None
+    target = _flavor(running)
+    if target is None:
+        return None
+    best_tag: str | None = None
+    best_key: tuple[int, ...] = ()
+    for tag in tags:
+        if _flavor(tag) != target:
+            continue
+        key = _key(tag)
+        if best_tag is None or key > best_key:
+            best_tag, best_key = tag, key
+    return best_tag
 
 
 def is_update(running: str, latest: str) -> bool:
@@ -76,20 +87,24 @@ def is_update(running: str, latest: str) -> bool:
     current, newest = version_parts(running), version_parts(latest)
     if len(current) < len(newest) and newest[: len(current)] == current:
         return False
-    return _key(latest) > _key(running)
+    return _strip_zeros(newest) > _strip_zeros(current)
 
 
-def _key(tag: str) -> tuple[int, ...]:
-    """The version parts to compare. Trailing zeros are removed, so "1.2" = "1.2.0"."""
-    parts = version_parts(tag)
+def _strip_zeros(parts: tuple[int, ...]) -> tuple[int, ...]:
+    """Remove trailing zeros, so "1.2" = "1.2.0"."""
     while parts and parts[-1] == 0:
         parts = parts[:-1]
     return parts
 
 
+def _key(tag: str) -> tuple[int, ...]:
+    """The version parts to compare. Trailing zeros are removed, so "1.2" = "1.2.0"."""
+    return _strip_zeros(version_parts(tag))
+
+
 @dataclass(frozen=True)
 class Release:
-    """A GitHub release."""
+    """A release or image tag with optional release notes."""
 
     tag: str
     notes: str
@@ -103,15 +118,15 @@ def release_range(releases: list[Release], running: str, latest: str) -> list[Re
     Drafts, pre-releases and tags that are not versions are dropped.
     """
     low, high = _key(running), _key(latest)
-    kept = [
-        release
-        for release in releases
-        if not release.draft
-        and not release.prerelease
-        and is_version_tag(release.tag)
-        and low < _key(release.tag) <= high
-    ]
-    return sorted(kept, key=lambda release: _key(release.tag), reverse=True)
+    kept: list[tuple[tuple[int, ...], Release]] = []
+    for release in releases:
+        if release.draft or release.prerelease or not is_version_tag(release.tag):
+            continue
+        key = _key(release.tag)
+        if low < key <= high:
+            kept.append((key, release))
+    kept.sort(key=lambda item: item[0], reverse=True)
+    return [release for _, release in kept]
 
 
 def join_notes(releases: list[Release]) -> str:
@@ -156,6 +171,6 @@ def container_status(
         return Status.NOT_CHECKED
     if cache.error:
         return Status.ERROR
-    if tag is None or cache.latest_tag is None:
+    if cache.latest_tag is None:
         return Status.NOT_CHECKED
     return Status.UPDATE if is_update(tag, cache.latest_tag) else Status.UP_TO_DATE

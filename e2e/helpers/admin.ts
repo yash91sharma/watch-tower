@@ -4,12 +4,10 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 import { type APIRequestContext, type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
 
-import { setupToken } from "./stack";
+import { BASE_URL, clearPushSubscriptions, resetPush, setupToken } from "./stack";
 import { totp } from "./totp";
 
 const STATE_FILE = "/tmp/wt-e2e-state.json";
-// Same as baseURL in playwright.config.ts (a new browser context does not get it).
-const BASE_URL = "https://wt.test";
 export const PASSWORD = "e2e-password-1234";
 
 interface State {
@@ -118,6 +116,14 @@ export async function withSessionRequest(
   } finally {
     await context.close();
   }
+}
+
+/** Reset the fake push relay and remove all WT push subscriptions after a spec file. */
+export function clearPushAfterAll(): void {
+  test.afterAll(async ({ browser }) => {
+    await resetPush();
+    await withSessionRequest(browser, clearPushSubscriptions);
+  });
 }
 
 /**

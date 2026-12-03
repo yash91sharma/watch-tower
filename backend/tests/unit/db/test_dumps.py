@@ -32,6 +32,7 @@ def row_counts(db_file: Path) -> dict[str, int]:
 
 
 REMOVED_SETTINGS = ("ntfy_url", "ntfy_topic", "public_url")
+_REMOVED_SQL = ", ".join(f"'{name}'" for name in REMOVED_SETTINGS)
 
 
 def check_dump(dump: str, data_dir: Path) -> None:
@@ -41,7 +42,7 @@ def check_dump(dump: str, data_dir: Path) -> None:
     with closing(sqlite3.connect(db_file)) as conn:
         conn.executescript(dump)
         removed_settings = conn.execute(
-            "SELECT count(*) FROM setting WHERE key IN ('ntfy_url', 'ntfy_topic', 'public_url')"
+            f"SELECT count(*) FROM setting WHERE key IN ({_REMOVED_SQL})"  # noqa: S608
         ).fetchone()[0]
     before = row_counts(db_file)
 
@@ -54,8 +55,7 @@ def check_dump(dump: str, data_dir: Path) -> None:
             command.check(alembic_config(conn))
             remaining_old = conn.execute(
                 text(
-                    "SELECT count(*) FROM setting "
-                    "WHERE key IN ('ntfy_url', 'ntfy_topic', 'public_url')"
+                    f"SELECT count(*) FROM setting WHERE key IN ({_REMOVED_SQL})"  # noqa: S608
                 )
             ).scalar_one()
             assert remaining_old == 0

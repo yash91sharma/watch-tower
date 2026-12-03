@@ -253,7 +253,9 @@ async def test_fake_docker_events_end_when_the_stream_ends() -> None:
 
 
 @pytest.mark.anyio
-async def test_fake_docker_can_fail(clock: object) -> None:
+async def test_fake_docker_can_fail() -> None:
+    api: client.DockerApi = FakeDocker()
+    assert isinstance(api, FakeDocker)
     fake = FakeDocker()
     fake.fail = True
 

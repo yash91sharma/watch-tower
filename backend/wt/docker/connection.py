@@ -11,9 +11,9 @@ from dataclasses import dataclass
 
 from wt import clock
 from wt.bus import Bus, Topic
-from wt.docker.client import DockerApi, DockerUnavailableError
 from wt.docker.events import DockerListener, follow_events
 from wt.docker.inventory import Inventory
+from wt.docker.types import DockerApi, DockerUnavailableError
 
 log = logging.getLogger(__name__)
 

@@ -15,6 +15,12 @@ export function Field({ label, ...props }: { label: string } & ComponentProps<"i
 }
 
 /** The 6-digit code of the authenticator app. A phone shows the number keyboard. */
+export const TOTP_CODE_ERROR = "Enter the 6-digit code from your authenticator app.";
+
+export function isTotpCode(code: string): boolean {
+  return /^\d{6}$/.test(code.replace(/\s/g, ""));
+}
+
 export function TotpCodeField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return (
     <Field

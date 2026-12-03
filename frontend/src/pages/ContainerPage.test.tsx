@@ -110,3 +110,18 @@ test("the charts of a range with no values show the text of the API", async () =
   const resources = await screen.findByRole("region", { name: "Resources" });
   expect(await within(resources).findByText("No values in this range.")).toBeInTheDocument();
 });
+
+test("the container page does not fetch sparklines", async () => {
+  let sparklineFetches = 0;
+  server.use(
+    http.get("*/api/metrics/sparklines", () => {
+      sparklineFetches++;
+      return HttpResponse.json({ containers: {} });
+    }),
+  );
+  renderRoute("/containers/web");
+
+  const resources = await screen.findByRole("region", { name: "Resources" });
+  expect(await within(resources).findByRole("heading", { name: "CPU" })).toBeInTheDocument();
+  expect(sparklineFetches).toBe(0);
+});

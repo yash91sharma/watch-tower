@@ -3,7 +3,7 @@ import { Fragment, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
-export interface Detail {
+interface Detail {
   term: string;
   value: ReactNode;
   /** Classes of the value, for example "break-all" for a long text. */

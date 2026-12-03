@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.metrics.helpers import BLOCK_DEVICES
+
 STAT = """cpu  100 0 50 800 50 0 0 0 0 0
 cpu0 50 0 25 400 25 0 0 0 0 0
 cpu1 50 0 25 400 25 0 0 0 0 0
@@ -25,7 +27,6 @@ DISKSTATS = """ 254       0 vda 10 0 100 0 20 0 200 0 0 0 0 0 0 0 0 0 0
  253       0 dm-0 5 0 5000 0 0 0 0 0 0 0 0 0 0 0 0 0 0
  252       0 zram0 5 0 5000 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 """
-BLOCK_DEVICES = ["vda", "vdb", "loop0", "ram0", "nbd0", "dm-0", "zram0"]
 
 
 @pytest.fixture
@@ -41,11 +42,3 @@ def vm_root(tmp_path: Path) -> Path:
     for name in BLOCK_DEVICES:
         (tmp_path / "sys" / "block" / name).mkdir(parents=True)
     return tmp_path
-
-
-def write_cpu(root: Path, busy: int, idle: int) -> None:
-    """Set the CPU ticks of all cores in /proc/stat (2 cores)."""
-    (root / "proc" / "stat").write_text(
-        f"cpu  {busy} 0 0 {idle} 0 0 0 0 0 0\ncpu0 0 0 0 0 0 0 0 0 0 0\n"
-        "cpu1 0 0 0 0 0 0 0 0 0 0\n"
-    )

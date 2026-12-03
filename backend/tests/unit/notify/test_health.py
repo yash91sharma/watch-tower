@@ -6,12 +6,12 @@ from pathlib import Path
 import httpx
 import pytest
 import respx
+from fakes.push.crypto import decrypt_aes128gcm, make_subscriber
 from sqlalchemy import Engine
 
-from tests.unit.notify.test_webpush import decrypt_aes128gcm, make_subscriber
 from wt.config import Env
 from wt.db.models import EventKind
-from wt.notify.health import notify_health
+from wt.notify.dispatch import notify_health
 from wt.notify.push import save_subscription
 
 pytestmark = pytest.mark.anyio

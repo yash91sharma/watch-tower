@@ -9,7 +9,6 @@ from wt.api.deps import Ctx
 from wt.bus import Topic
 from wt.config import (
     METRICS_INTERVALS,
-    UI_SECRET_FIELDS,
     Env,
     Settings,
     load_settings,
@@ -36,14 +35,18 @@ class SettingsOut(BaseModel):
     metrics_intervals: list[int]
 
 
+def _secret_state(value: object) -> SecretValue:
+    return "not set" if value is None else "set"
+
+
 def settings_out(env: Env, values: Settings) -> SettingsOut:
-    secrets = {
-        name: "not set" if getattr(env, name) is None else "set"
-        for name in UI_SECRET_FIELDS
-    }
     return SettingsOut(
         values=values,
-        secrets=SecretState.model_validate(secrets),
+        secrets=SecretState(
+            github_token=_secret_state(env.github_token),
+            push_token=_secret_state(env.push_token),
+            llm_api_key=_secret_state(env.llm_api_key),
+        ),
         metrics_intervals=list(METRICS_INTERVALS),
     )
 

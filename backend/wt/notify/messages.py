@@ -1,8 +1,16 @@
-"""Notification texts (pure). Messages are short and carry a relative WT path."""
+"""Notification texts and input validation (pure). Messages carry a relative WT path."""
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import quote
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    StringConstraints,
+)
 
 from wt.db.models import EventKind, Severity
 
@@ -10,13 +18,57 @@ MAX_BODY = 500
 
 Priority = Literal["high", "default"]
 
-HEALTH_TITLES = {
+_HEALTH_TITLES = {
     EventKind.BECAME_UNHEALTHY: "{name} is unhealthy",
     EventKind.RESTART_LOOP: "{name} restarts in a loop",
     EventKind.RECOVERED_HEALTH: "{name} is healthy again",
     EventKind.RECOVERED_LOOP: "{name} does not restart now",
 }
-PROBLEMS = {EventKind.BECAME_UNHEALTHY, EventKind.RESTART_LOOP}
+_PROBLEMS = {EventKind.BECAME_UNHEALTHY, EventKind.RESTART_LOOP}
+
+
+def strip_text(value: object) -> object:
+    return value.strip() if isinstance(value, str) else value
+
+
+def push_path(value: str) -> str:
+    """Validate a relative WT path for a notification click."""
+    if (
+        not value.startswith("/")
+        or value.startswith("//")
+        or len(value) > 200
+        or any(char.isspace() or ord(char) < 32 for char in value)
+    ):
+        raise ValueError("Give a relative path starting with /")
+    return value
+
+
+PushTitle = Annotated[
+    str, BeforeValidator(strip_text), StringConstraints(min_length=1, max_length=120)
+]
+PushBody = Annotated[
+    str,
+    BeforeValidator(strip_text),
+    StringConstraints(min_length=1, max_length=MAX_BODY),
+]
+PushPath = Annotated[str, AfterValidator(push_path)]
+
+
+class PushSendIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    title: PushTitle
+    body: PushBody
+    priority: Priority = "default"
+    path: PushPath = "/"
+
+    def to_message(self) -> Message:
+        return Message(
+            title=self.title,
+            body=self.body,
+            path=self.path,
+            priority=self.priority,
+        )
 
 
 @dataclass(frozen=True)
@@ -60,12 +112,12 @@ def digest_message(updates: list[UpdateInfo]) -> Message:
 
 
 def health_message(name: str, kind: EventKind) -> Message:
-    text = HEALTH_TITLES[kind].format(name=name)
+    text = _HEALTH_TITLES[kind].format(name=name)
     return Message(
         title=text,
         body=text,
         path=f"/containers/{quote(name, safe='')}",
-        priority="high" if kind in PROBLEMS else "default",
+        priority="high" if kind in _PROBLEMS else "default",
     )
 
 

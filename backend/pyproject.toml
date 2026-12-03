@@ -26,9 +26,9 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "anyio>=4.12.0",
     "hypothesis>=6.170.17",
     "mutmut>=3.8.1",
-    "pip-audit>=2.10.1",
     "pyright",
     "pytest",
     "pytest-cov>=7.1.0",
@@ -36,7 +36,6 @@ dev = [
     "respx>=0.23.1",
     "ruff",
     "schemathesis>=4.33.4",
-    "testcontainers>=4.15.0",
 ]
 
 [tool.uv]
@@ -51,11 +50,10 @@ testpaths = ["tests"]
 # Tests can import helper modules, for example tests.docker.env, and the E2E fakes (fakes.github).
 pythonpath = [".", "../e2e"]
 # Run tests in parallel on all CPUs. Use "-n0" to run one test fast.
-# The default run skips slow tests. CI runs them with "-m docker" (or e2e, llm_eval).
-addopts = "-n auto --import-mode=importlib --strict-markers -m 'not docker and not e2e and not llm_eval'"
+# The default run skips slow tests. CI runs them with "-m docker" (or llm_eval).
+addopts = "-n auto --import-mode=importlib --strict-markers -m 'not docker and not llm_eval'"
 markers = [
-    "docker: needs the host Docker (testcontainers)",
-    "e2e: needs the full E2E stack",
+    "docker: needs the host Docker",
     "llm_eval: calls a real LLM server",
 ]
 # A warning (for example an unclosed DB connection) fails the test.

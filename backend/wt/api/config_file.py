@@ -17,16 +17,16 @@ from wt import clock
 from wt.api.deps import Ctx
 from wt.api.errors import FieldError, field_errors
 from wt.bus import Topic
-from wt.config import Settings, load_settings, write_settings
+from wt.config import Settings, read_settings, write_settings
 from wt.db import LOCAL_HOST_ID, local_containers
 from wt.db.models import Container
-from wt.docker.parse import SOURCE_PATTERN
+from wt.versions.source import SOURCE_PATTERN
 
 router = APIRouter(prefix="/config", tags=["config"])
 
 FORMAT_VERSION = 1
 
-# "owner/repo" on GitHub.
+# "owner/repo" (GitHub) or "dockerhub:namespace/repo" (Docker Hub).
 Repo = Annotated[str, StringConstraints(pattern=SOURCE_PATTERN)]
 
 
@@ -53,12 +53,13 @@ class ConfigFile(BaseModel):
 def export_config(ctx: Ctx, response: Response) -> ConfigFile:
     """The config as a JSON file download."""
     with Session(ctx.engine) as session:
+        settings = read_settings(session)
         rows = local_containers(session)
     filename = f"wt-config-{clock.now().date().isoformat()}.json"
     response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
     return ConfigFile(
         format_version=FORMAT_VERSION,
-        settings=load_settings(ctx.engine),
+        settings=settings,
         containers=[
             ContainerConfig(
                 name=row.name,

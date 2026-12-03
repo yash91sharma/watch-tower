@@ -81,7 +81,7 @@ docker exec wt wt revoke-sessions
 
 3. Start WT: `docker compose start wt`
 
-Do not copy `wt.db` while WT runs. The copy can lose data that is still in the WAL file. Encrypt `wt-data.tgz` before you store it off the host, and set `WT_SECRET_KEY` to encrypt the TOTP secret inside `wt.db`.
+Do not copy `wt.db` while WT runs. The copy can lose data that is still in the WAL file. Encrypt `wt-data.tgz` before you store it off the host, and set `WT_SECRET_KEY` to encrypt the TOTP secret and Web Push keys inside `wt.db`.
 
 To move only the settings and the release sources, use Export and Import on the Settings page. The export has no secrets.
 

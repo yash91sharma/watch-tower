@@ -10,7 +10,7 @@ import { cn, plural } from "@/lib/utils";
 // The header tint shows the update level of the group (the API decides the level).
 const headerColor = { none: "bg-group-ok", update: "bg-group-update", critical: "bg-group-critical" } as const;
 
-export interface AppGroupProps {
+interface AppGroupProps {
   label: string;
   /** The number of containers in the group. */
   count: number;

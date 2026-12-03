@@ -5,6 +5,7 @@ from pathlib import Path
 from wt.config import SECRET_FIELDS, Env
 
 ENV_EXAMPLE = Path(__file__).parents[3] / ".env.example"
+ENV_DEV_EXAMPLE = Path(__file__).parents[3] / ".env.dev.example"
 # compose.yaml sets DOCKER_HOST. The defaults of the others are correct for a deploy.
 NOT_IN_FILE = {
     "DOCKER_HOST",
@@ -20,13 +21,8 @@ def env_name(field: str) -> str:
     return alias if isinstance(alias, str) else f"WT_{field.upper()}"
 
 
-def lines() -> list[str]:
-    return [line for line in ENV_EXAMPLE.read_text().splitlines() if line.strip()]
-
-
-def values() -> dict[str, str]:
-    pairs = [line.split("=", 1) for line in lines() if not line.startswith("#")]
-    return {name: value for name, value in pairs}
+def lines(path: Path = ENV_EXAMPLE) -> list[str]:
+    return [line for line in path.read_text().splitlines() if line.strip()]
 
 
 def test_the_file_has_each_admin_env_var_once() -> None:
@@ -37,8 +33,15 @@ def test_the_file_has_each_admin_env_var_once() -> None:
 
 
 def test_the_secrets_are_empty() -> None:
-    for field in SECRET_FIELDS:
-        assert values()[env_name(field)] == ""
+    for path in (ENV_EXAMPLE, ENV_DEV_EXAMPLE):
+        pairs = [
+            line.split("=", 1)
+            for line in path.read_text().splitlines()
+            if line.strip() and not line.startswith("#")
+        ]
+        file_values = {name: value for name, value in pairs}
+        for field in SECRET_FIELDS:
+            assert file_values[env_name(field)] == "", (path.name, field)
 
 
 def test_each_env_var_has_a_comment_line() -> None:

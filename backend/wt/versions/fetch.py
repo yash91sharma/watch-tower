@@ -1,9 +1,12 @@
-"""Shared parts of the release source clients (GitHub, Docker Hub): errors and rate limits."""
+"""Shared parts of the release source clients (GitHub, Docker Hub): HTTP, JSON and rate limits."""
 
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
+
+import httpx
+from pydantic import ValidationError
 
 from wt import clock
 
@@ -29,17 +32,58 @@ class RateLimitedError(FetchError):
         self.reset_at = reset_at
 
 
+def parse_rate_limit_reset(response: httpx.Response) -> datetime:
+    """When a rate limit ends: Retry-After, else X-RateLimit-Reset, else in 1 minute."""
+    retry_after = response.headers.get("Retry-After", "")
+    if retry_after.isdigit():
+        return clock.now() + timedelta(seconds=int(retry_after))
+    reset = response.headers.get("X-RateLimit-Reset", "")
+    if reset.isdigit():
+        return datetime.fromtimestamp(int(reset), UTC)
+    return clock.now() + timedelta(minutes=1)
+
+
+async def request_get(
+    client: httpx.AsyncClient,
+    service: str,
+    error_cls: type[FetchError],
+    path: str,
+    *,
+    headers: dict[str, str] | None = None,
+    params: dict[str, str] | None = None,
+) -> httpx.Response:
+    """GET `path` and turn transport failures into `error_cls`."""
+    try:
+        return await client.get(path, headers=headers, params=params)
+    except httpx.HTTPError as error:
+        raise error_cls(f"{service} request failed: {type(error).__name__}") from None
+
+
+def parse_json[T](
+    response: httpx.Response,
+    validate: Callable[[bytes], T],
+    service: str,
+    error_cls: type[FetchError],
+) -> T:
+    """Validate a JSON response body or raise `error_cls`."""
+    try:
+        return validate(response.content)
+    except ValidationError:
+        raise error_cls(f"{service} sent data that WT cannot read") from None
+
+
 async def wait_on_rate_limit[T](call: Callable[[], Awaitable[T]]) -> T:
     """Run `call`. On a rate limit, wait until the reset (through clock) and run it again."""
-    service = "The source"
-    for _ in range(MAX_RATE_LIMIT_WAITS):
+    waits = 0
+    while True:
         try:
             return await call()
         except RateLimitedError as error:
-            service = error.service
             seconds = max((error.reset_at - clock.now()).total_seconds(), 0) + 1
-            log.warning("%s rate limit. WT waits %d s.", service, seconds)
+            log.warning("%s rate limit. WT waits %d s.", error.service, seconds)
             await clock.sleep(seconds)
-    raise FetchError(
-        f"{service} rate limit: WT stopped after {MAX_RATE_LIMIT_WAITS} waits"
-    )
+            waits += 1
+            if waits == MAX_RATE_LIMIT_WAITS:
+                raise FetchError(
+                    f"{error.service} rate limit: WT stopped after {MAX_RATE_LIMIT_WAITS} waits"
+                ) from None

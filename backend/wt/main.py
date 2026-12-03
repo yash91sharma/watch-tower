@@ -27,10 +27,8 @@ from wt.docker.inventory import Inventory
 from wt.health.monitor import HealthMonitor, run_health
 from wt.metrics.sampler import Sampler
 from wt.metrics.worker import run_metrics
-from wt.notify.health import notify_health
-from wt.notify.updates import notify_updates
-from wt.versions.check import CheckRunner
-from wt.versions.scheduler import run_scheduler
+from wt.notify.dispatch import notify_health, notify_updates
+from wt.versions.check import CheckRunner, run_scheduler
 
 log = logging.getLogger(__name__)
 

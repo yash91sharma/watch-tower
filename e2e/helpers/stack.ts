@@ -4,11 +4,18 @@ import { execFileSync } from "node:child_process";
 
 import type { APIRequestContext } from "@playwright/test";
 
+export const BASE_URL = "https://wt.test";
 export const WT = "wt_test_e2e_wt";
 export const GITHUB_URL = "http://github:8000";
 export const LLM_URL = "http://llm:8000";
 export const PUSH_URL = "http://push:8000";
 export const PUSH_TOKEN = "e2e-push-token";
+
+async function controlFetch(label: string, url: string, init?: RequestInit): Promise<Response> {
+  const response = await fetch(url, init);
+  if (!response.ok) throw new Error(`${label}: ${String(response.status)}`);
+  return response;
+}
 
 export function docker(...args: string[]): string {
   return execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -53,17 +60,16 @@ export function ageSessions(days: number): void {
 
 /** Fake GitHub: add a release as the newest one. */
 export async function addRelease(repo: string, tag: string, body = ""): Promise<void> {
-  const response = await fetch(`${GITHUB_URL}/_control/repos/${repo}/releases`, {
+  await controlFetch("Fake GitHub", `${GITHUB_URL}/_control/repos/${repo}/releases`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ tag_name: tag, body }),
   });
-  if (!response.ok) throw new Error(`Fake GitHub: ${String(response.status)}`);
 }
 
 /** Fake LLM: set the mode (good, slow or error). */
 export async function setLlmMode(mode: "good" | "slow" | "error"): Promise<void> {
-  await fetch(`${LLM_URL}/_control/mode`, {
+  await controlFetch("Fake LLM", `${LLM_URL}/_control/mode`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ mode }),
@@ -85,8 +91,9 @@ export interface PushMessage {
 
 /** Fake Web Push: create a subscriber keypair for `channel` on the push relay. */
 export async function createPushChannel(channel: string): Promise<PushChannel> {
-  const response = await fetch(`${PUSH_URL}/_control/subscriptions/${channel}`, { method: "POST" });
-  if (!response.ok) throw new Error(`Fake Push channel: ${String(response.status)}`);
+  const response = await controlFetch("Fake Push channel", `${PUSH_URL}/_control/subscriptions/${channel}`, {
+    method: "POST",
+  });
   return (await response.json()) as PushChannel;
 }
 
@@ -120,13 +127,13 @@ export async function clearPushSubscriptions(request: APIRequestContext): Promis
 
 /** Fake Web Push: all decrypted messages received on `channel`. */
 export async function pushMessages(channel: string): Promise<PushMessage[]> {
-  const response = await fetch(`${PUSH_URL}/_control/messages/${channel}`);
+  const response = await controlFetch("Fake Push messages", `${PUSH_URL}/_control/messages/${channel}`);
   return (await response.json()) as PushMessage[];
 }
 
 /** Fake Web Push: set relay mode (good, gone or error). */
 export async function setPushMode(mode: "good" | "gone" | "error"): Promise<void> {
-  await fetch(`${PUSH_URL}/_control/mode`, {
+  await controlFetch("Fake Push mode", `${PUSH_URL}/_control/mode`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ mode }),
@@ -135,7 +142,7 @@ export async function setPushMode(mode: "good" | "gone" | "error"): Promise<void
 
 /** Fake Web Push: reset mode to good and clear stored messages. */
 export async function resetPush(): Promise<void> {
-  await fetch(`${PUSH_URL}/_control/reset`, { method: "POST" });
+  await controlFetch("Fake Push reset", `${PUSH_URL}/_control/reset`, { method: "POST" });
 }
 
 /** Stop WT, delete its DB (wt.db and the WAL files) and start WT again: a new install. */

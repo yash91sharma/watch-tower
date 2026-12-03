@@ -14,12 +14,12 @@ from sqlalchemy import Engine
 from sqlmodel import Session
 
 from wt import clock
-from wt.bus import Bus, Topic
-from wt.config import Settings, load_settings
+from wt.bus import Bus
+from wt.config import Settings, watch_settings
 from wt.db import find_container
 from wt.db.models import Event, EventKind
-from wt.docker.client import ContainerInfo, DockerEvent
 from wt.docker.parse import is_excluded
+from wt.docker.types import ContainerInfo, DockerEvent
 from wt.health.state import HealthState
 
 log = logging.getLogger(__name__)
@@ -38,7 +38,7 @@ class HealthMonitor:
         self._state = HealthState()
         self._excluded: set[str] = set()
         self.settings = settings
-        # Called for each change, after it is saved (the health notification, 10.5).
+        # Called for each change, after it is saved (health notification).
         self._on_change = on_change
 
     @property
@@ -91,10 +91,7 @@ async def run_health(monitor: HealthMonitor, engine: Engine, bus: Bus) -> None:
             await clock.sleep(TICK_SECONDS)
             await monitor.tick()
 
-    async def settings_loop() -> None:
-        while True:
-            await subscription.get()
-            monitor.settings = await asyncio.to_thread(load_settings, engine)
+    def apply(settings: Settings) -> None:
+        monitor.settings = settings
 
-    with bus.subscribe([Topic.SETTINGS]) as subscription:
-        await asyncio.gather(tick_loop(), settings_loop())
+    await asyncio.gather(tick_loop(), watch_settings(engine, bus, apply))

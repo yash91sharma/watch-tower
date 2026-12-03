@@ -1,7 +1,7 @@
 // The WT logo in the header: a pixel-art watch tower with a light that turns around.
 // The animation has 8 frames of 0.5 s (4 s in all). index.css shows one frame at a time.
 // With "reduce motion", or with no animation, the still picture shows (light to the left and right).
-// public/icon.svg and public/icon-maskable.svg have the same still picture. Change them together.
+// public/icon.svg and assets/icon-maskable.svg have the same still picture. Change them together.
 import { cn } from "@/lib/utils";
 
 /** One pixel rectangle: x, y, width, height on a 32 x 32 grid. */

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from tests.docker.env import PROXY_URL
+from tests.docker.env import PROXY_TCP_URL
 from wt import clock
 from wt.docker.client import DockerClient
 from wt.docker.logs import LogLine
@@ -16,7 +16,7 @@ pytestmark = [pytest.mark.docker, pytest.mark.anyio]
 
 @pytest.fixture
 async def client(docker_env: dict[str, str]) -> AsyncIterator[DockerClient]:
-    client = DockerClient(PROXY_URL.replace("http://", "tcp://"))
+    client = DockerClient(PROXY_TCP_URL)
     yield client
     await client.close()
 

@@ -2,8 +2,13 @@
 // under the key of the page, so each page has its own collapsed groups.
 import { useState } from "react";
 
-function read(key: string) {
-  return JSON.parse(localStorage.getItem(key) ?? "[]") as string[];
+function read(key: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    return Array.isArray(parsed) ? (parsed as string[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 /**

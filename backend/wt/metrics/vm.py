@@ -77,7 +77,10 @@ def read_vm(root: Path, data_dir: Path, time: datetime) -> VmCounters:
     memory = _meminfo(_read(proc / "meminfo"))
     load = _read(proc / "loadavg").split()
     disk_read, disk_write = _disk_io(_read(proc / "diskstats"), _disks(root))
-    disk = os.statvfs(data_dir)
+    try:
+        disk = os.statvfs(data_dir)
+    except OSError as error:
+        raise VmReadError(f"Cannot read {data_dir}: {error.strerror}") from None
     return VmCounters(
         time=time,
         cpu_busy=cpu_busy,

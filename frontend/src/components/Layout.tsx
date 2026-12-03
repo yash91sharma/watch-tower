@@ -8,7 +8,7 @@ import { authStateQuery } from "@/api/queries";
 import { version } from "../../package.json";
 
 import { api, unwrap } from "@/api/client";
-import { ConnectionBanner } from "@/components/ConnectionBanner";
+import { useEventStream } from "@/api/useEventStream";
 import { Logo } from "@/components/Logo";
 import { Sidebar, useSidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
@@ -88,6 +88,17 @@ export function Layout() {
       {/* The version of this build. The backend has the same version (a release test checks this). */}
       <footer className="border-t px-4 py-2 text-center text-xs text-muted-foreground">WT v{version}</footer>
     </div>
+  );
+}
+
+// Live updates, and a banner while WT or Docker is not connected.
+function ConnectionBanner() {
+  const { wt, docker } = useEventStream();
+  if (wt && docker) return null;
+  return (
+    <p role="status" className="bg-destructive-muted px-4 py-2 text-sm text-destructive">
+      {wt ? "Docker is not connected. The data can be old." : "Watch Tower is not connected. Trying again…"}
+    </p>
   );
 }
 

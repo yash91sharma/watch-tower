@@ -9,12 +9,11 @@ from pydantic import BaseModel, Field
 
 from wt.api.deps import Ctx, SessionCookie, clear_cookie, set_cookie
 from wt.auth import sessions, totp
-from wt.auth.admin import create_admin, load_admin, use_totp_step
+from wt.auth.admin import create_admin, has_admin, load_admin, use_totp_step
 from wt.auth.password import MIN_LENGTH, hash_password, verify_password
 from wt.bus import Topic
 from wt.context import AppContext
 from wt.crypto import SecretKeyError, open_secret, seal_secret
-from wt.db import has_admin
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -42,16 +41,20 @@ class SetupFinishIn(BaseModel):
     totp_code: str = Field(max_length=16)
 
 
+def _too_many_attempts(retry_after: int) -> HTTPException:
+    return HTTPException(
+        429,
+        "Too many failed attempts. Try again later.",
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
 @contextmanager
 def auth_attempt(ctx: AppContext) -> Generator[None]:
     """Run one setup or login check at a time. 429 if another check is in progress."""
     with ctx.login_limit.attempt() as acquired:
         if not acquired:
-            raise HTTPException(
-                429,
-                "Too many failed attempts. Try again later.",
-                headers={"Retry-After": "1"},
-            )
+            raise _too_many_attempts(1)
         yield
 
 
@@ -59,11 +62,7 @@ def check_limit(ctx: AppContext) -> None:
     """While the login limit blocks: 429 with Retry-After."""
     retry_after = ctx.login_limit.retry_after()
     if retry_after is not None:
-        raise HTTPException(
-            429,
-            "Too many failed attempts. Try again later.",
-            headers={"Retry-After": str(retry_after)},
-        )
+        raise _too_many_attempts(retry_after)
 
 
 def check_setup_token(ctx: AppContext, token: str) -> None:

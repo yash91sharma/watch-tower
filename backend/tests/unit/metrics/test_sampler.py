@@ -8,7 +8,7 @@ from sqlmodel import Session, select
 
 from tests.factories import make_info, make_stats
 from tests.fake_docker import FakeDocker
-from tests.unit.metrics.conftest import write_cpu
+from tests.unit.metrics.helpers import write_cpu
 from wt.bus import Bus, Topic
 from wt.clock import FakeClock
 from wt.db import find_container
@@ -282,3 +282,21 @@ async def test_the_save_at_a_quarter_boundary_also_saves_the_quarter(
             row.tier for row in session.exec(select(VmSample).order_by(VmSample.tier))
         ]
     assert sorted(tiers) == sorted([MetricTier.MINUTE, MetricTier.QUARTER])
+
+
+async def test_saving_a_minute_with_no_running_containers_saves_vm_only(
+    db_engine: Engine,
+    docker: FakeDocker,
+    vm_root: Path,
+    tmp_path: Path,
+    clock: FakeClock,
+) -> None:
+    inventory = Inventory(db_engine)
+    sampler = Sampler(db_engine, inventory, Bus(), tmp_path, vm_root)
+    await sampler.poll(docker)
+    clock.advance(60)
+    await sampler.poll(docker)
+
+    with Session(db_engine) as session:
+        assert len(session.exec(select(VmSample)).all()) == 1
+        assert session.exec(select(ContainerSample)).all() == []

@@ -20,6 +20,7 @@ from wt.db.models import PushSubscription, Setting
 from wt.notify.messages import Message
 from wt.notify.webpush import (
     VapidKeys,
+    WebPushError,
     encrypt_payload,
     generate_vapid_keys,
     is_valid_push_endpoint,
@@ -35,6 +36,7 @@ TIMEOUT_SECONDS = 10
 TTL_SECONDS = 86_400
 
 _Outcome = Literal["sent", "stale", "failed"]
+SendStatus = Literal["sent", "no_subscriptions", "failed"]
 
 
 class SubscriptionLimitError(Exception):
@@ -75,11 +77,6 @@ def list_subscriptions(engine: Engine) -> list[SubscriptionItem]:
             )
         ).all()
         return [_to_item(row) for row in rows]
-
-
-def has_subscriptions(engine: Engine) -> bool:
-    with Session(engine) as session:
-        return session.exec(select(PushSubscription.id).limit(1)).first() is not None
 
 
 def save_subscription(
@@ -135,18 +132,19 @@ def delete_subscription(engine: Engine, subscription_id: int) -> bool:
         return True
 
 
-async def send_all(message: Message, engine: Engine, env: Env) -> bool:
+async def send_all(message: Message, engine: Engine, env: Env) -> SendStatus:
     """Encrypt and send `message` to all subscribed devices.
 
-    Deletes 404/410 rows. Returns True if at least one device accepted the message.
+    Deletes 404/410 rows. Gives "sent" if at least one device accepted the message,
+    "no_subscriptions" when no device is subscribed, or "failed".
     """
     try:
         loaded = await asyncio.to_thread(_load_targets, engine, env.secret_key)
     except SecretKeyError as error:
         log.error("Cannot open Web Push secrets: %s", error)
-        return False
+        return "failed"
     if loaded is None:
-        return False
+        return "no_subscriptions"
 
     vapid, targets = loaded
     payload = json.dumps(
@@ -172,7 +170,7 @@ async def send_all(message: Message, engine: Engine, env: Env) -> bool:
     ]
     if stale_ids:
         await asyncio.to_thread(_delete_ids, engine, stale_ids)
-    return any(outcome == "sent" for outcome in outcomes)
+    return "sent" if any(outcome == "sent" for outcome in outcomes) else "failed"
 
 
 def _vapid_in_session(session: Session, secret_key: SecretStr | None) -> VapidKeys:
@@ -250,14 +248,20 @@ async def _send_one(
         log.warning("Blocked Web Push endpoint for subscription %d", target.id)
         return "failed"
     now_epoch = int(clock.now().timestamp())
-    headers = {
-        "Authorization": vapid_auth_header(vapid, target.endpoint, now_epoch),
-        "Content-Type": "application/octet-stream",
-        "Content-Encoding": "aes128gcm",
-        "TTL": str(TTL_SECONDS),
-        "Urgency": urgency,
-    }
-    body = encrypt_payload(payload, target.p256dh, target.auth)
+    try:
+        headers = {
+            "Authorization": vapid_auth_header(vapid, target.endpoint, now_epoch),
+            "Content-Type": "application/octet-stream",
+            "Content-Encoding": "aes128gcm",
+            "TTL": str(TTL_SECONDS),
+            "Urgency": urgency,
+        }
+        body = encrypt_payload(payload, target.p256dh, target.auth)
+    except WebPushError as error:
+        log.warning(
+            "Cannot encrypt Web Push message for subscription %d: %s", target.id, error
+        )
+        return "failed"
     async with semaphore:
         try:
             response = await client.post(target.endpoint, content=body, headers=headers)

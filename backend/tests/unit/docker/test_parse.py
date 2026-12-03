@@ -9,15 +9,17 @@ from hypothesis import strategies as st
 from wt.docker.parse import (
     ImageRef,
     InvalidImageRefError,
-    Source,
-    SourceKind,
     compose_project,
     container_name,
     docker_time,
-    dockerhub_source,
     group_label,
     is_excluded,
     parse_image,
+)
+from wt.versions.source import (
+    Source,
+    SourceKind,
+    dockerhub_source,
     parse_source,
     release_source,
 )

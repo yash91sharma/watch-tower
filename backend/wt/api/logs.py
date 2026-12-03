@@ -14,20 +14,25 @@ from sqlmodel import Session
 
 from wt import clock
 from wt.api.deps import Ctx, SessionCookie, get_live
-from wt.api.stream import is_revoked, sse_response
+from wt.api.sse import (
+    SESSION_CHECK_SECONDS,
+    cancel_tasks,
+    is_revoked,
+    session_is_valid,
+    sse_response,
+)
 from wt.auth import sessions
 from wt.bus import Topic
 from wt.context import AppContext
-from wt.docker.client import DockerUnavailableError
 from wt.docker.inventory import LiveContainer
 from wt.docker.logs import LogLine
+from wt.docker.types import DockerUnavailableError
 
 # The same tag as the other container routes.
 router = APIRouter(prefix="/containers", tags=["containers"])
 
 MAX_TAIL = 10_000
 MAX_LOG_STREAMS = 10
-SESSION_CHECK_SECONDS = 15
 
 
 # Docker log line -> JSON.
@@ -79,9 +84,11 @@ async def container_logs(
                 async with aclosing(
                     _log_lines(ctx, live, tail, since, follow)
                 ) as lines:
-                    next_line = asyncio.ensure_future(anext(lines))
-                    next_auth = asyncio.ensure_future(auth_sub.get())
-                    tick = asyncio.ensure_future(clock.sleep(SESSION_CHECK_SECONDS))
+                    next_line: asyncio.Task[LogLine] = asyncio.create_task(
+                        _next_line(lines)
+                    )
+                    next_auth = asyncio.create_task(auth_sub.get())
+                    tick = asyncio.create_task(clock.sleep(SESSION_CHECK_SECONDS))
                     try:
                         while True:
                             done, _ = await asyncio.wait(
@@ -97,26 +104,20 @@ async def container_logs(
                                     yield f"event: error\ndata: {json.dumps(str(error))}\n\n"
                                     return
                                 yield f"data: {_LOG_LINE.dump_json(line).decode()}\n\n"
-                                next_line = asyncio.ensure_future(anext(lines))
+                                next_line = asyncio.create_task(_next_line(lines))
                             if next_auth in done:
                                 message = next_auth.result()
-                                next_auth = asyncio.ensure_future(auth_sub.get())
+                                next_auth = asyncio.create_task(auth_sub.get())
                                 if is_revoked(message, token_hash):
                                     return
                             if tick in done:
-                                if not await asyncio.to_thread(
-                                    sessions.is_session_valid, ctx.engine, token_hash
-                                ):
+                                if not await session_is_valid(ctx.engine, token_hash):
                                     return
-                                tick = asyncio.ensure_future(
+                                tick = asyncio.create_task(
                                     clock.sleep(SESSION_CHECK_SECONDS)
                                 )
                     finally:
-                        for task in (next_line, next_auth, tick):
-                            task.cancel()
-                        await asyncio.gather(
-                            next_line, next_auth, tick, return_exceptions=True
-                        )
+                        await cancel_tasks(next_line, next_auth, tick)
         finally:
             ctx.active_log_streams.discard(slot)
 
@@ -147,3 +148,7 @@ async def download_logs(name: str, ctx: Ctx) -> StreamingResponse:
 def _live(ctx: AppContext, name: str) -> LiveContainer:
     with Session(ctx.engine) as session:
         return get_live(session, ctx.inventory, name)[1]
+
+
+async def _next_line(lines: AsyncGenerator[LogLine]) -> LogLine:
+    return await anext(lines)

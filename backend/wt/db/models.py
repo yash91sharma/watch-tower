@@ -99,14 +99,14 @@ class Container(SQLModel, table=True):
     tag: str | None = None
     # False for containers with the label wt.enable=false.
     enabled: bool = True
-    # "owner/repo" on GitHub.
+    # "owner/repo" (GitHub) or "dockerhub:namespace/repo" (Docker Hub).
     release_source: str | None = None
     # True after the admin confirms, edits or clears the source. Then the label does not change it.
     source_confirmed: bool = False
 
 
 class RepoCache(SQLModel, table=True):
-    """The last GitHub fetch for a repo. Containers with the same repo share it."""
+    """The last release or tag fetch for a release source. Containers with the same key share it."""
 
     __tablename__ = "repo_cache"  # pyright: ignore[reportAssignmentType]
 
@@ -153,7 +153,7 @@ class Event(SQLModel, table=True):
 
 
 class Setting(SQLModel, table=True):
-    """A UI setting."""
+    """Key-value store for UI settings and internal state (check_status, vapid)."""
 
     key: str = Field(primary_key=True)
     value: Any = Field(sa_column=Column(JSON, nullable=False))

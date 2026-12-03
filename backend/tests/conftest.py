@@ -58,8 +58,10 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 
 
 @pytest.fixture
-async def user_client(app: FastAPI, client: httpx.AsyncClient) -> httpx.AsyncClient:
-    """The client with a valid session cookie (logged in)."""
+async def user_client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    """An independent client with a valid session cookie (logged in)."""
     ctx: AppContext = app.state.ctx
-    client.cookies.set(sessions.COOKIE, sessions.create_session(ctx.engine))
-    return client
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="https://wt") as http:
+        http.cookies.set(sessions.COOKIE, sessions.create_session(ctx.engine))
+        yield http

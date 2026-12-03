@@ -50,8 +50,8 @@ function NotificationsBody({ state, browser }: { state: PushState; browser: Brow
     state.subscriptions.some((item) => item.endpoint_hash === currentEndpointHash);
 
   const refresh = async () => {
+    // Prefix-matches both ["push"] and ["push", "browser"].
     await queryClient.invalidateQueries({ queryKey: pushQuery.queryKey });
-    await queryClient.invalidateQueries({ queryKey: browserPushQueryKey });
   };
 
   const enable = useMutation({

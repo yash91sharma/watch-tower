@@ -114,3 +114,50 @@ async def test_deleted_session_closes_stream_on_keep_alive(
         await asyncio.wait_for(stream.closed.wait(), timeout=2)
 
     assert await wait_for_count(ctx, 0)
+
+
+async def test_session_check_runs_even_when_messages_arrive(
+    app: FastAPI, clock: FakeClock
+) -> None:
+    """Frequent bus messages must not cancel or starve the periodic session check."""
+    gate = asyncio.Event()
+    tick_started = asyncio.Event()
+    cancelled = 0
+    original_sleep = clock.sleep
+
+    async def gated_sleep(seconds: float) -> None:
+        nonlocal cancelled
+        tick_started.set()
+        try:
+            await gate.wait()
+        except asyncio.CancelledError:
+            cancelled += 1
+            raise
+        await original_sleep(seconds)
+
+    clock.sleep = gated_sleep  # type: ignore[method-assign]
+    ctx: AppContext = app.state.ctx
+    token = sessions.create_session(ctx.engine)
+    async with open_stream(app, "/api/stream", f"{sessions.COOKIE}={token}") as stream:
+        await stream.next_chunk()
+        await asyncio.wait_for(tick_started.wait(), timeout=2)
+
+        # A message arrives while the timer is pending, then the timer fires (still valid).
+        ctx.bus.publish(Topic.METRICS, {"kind": "current"})
+        assert parse(await stream.next_chunk()) == ("metrics", {"kind": "current"})
+        assert cancelled == 0
+        tick_started.clear()
+        gate.set()
+        gate = asyncio.Event()
+        await asyncio.wait_for(tick_started.wait(), timeout=2)
+
+        # Delete the session, publish another message, then release the next timer.
+        sessions.delete_session(ctx.engine, token)
+        ctx.bus.publish(Topic.METRICS, {"kind": "current"})
+        assert parse(await stream.next_chunk()) == ("metrics", {"kind": "current"})
+        assert cancelled == 0
+        gate.set()
+
+        await asyncio.wait_for(stream.closed.wait(), timeout=2)
+
+    assert await wait_for_count(ctx, 0)

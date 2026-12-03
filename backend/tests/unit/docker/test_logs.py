@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from tests.factories import make_info
 from tests.fake_docker import FakeDocker
 from wt.docker.logs import LogDecoder, LogLine, parse_log_line
 
@@ -102,6 +103,7 @@ def test_bad_utf8_is_replaced() -> None:
 @pytest.mark.anyio
 async def test_fake_docker_logs_tail_and_since() -> None:
     fake = FakeDocker()
+    fake.add(make_info("web"))
     lines = [
         LogLine(
             datetime(2026, 1, 1, 0, 0, second, tzinfo=UTC), "stdout", f"line {second}"

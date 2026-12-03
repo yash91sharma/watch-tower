@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from sqlalchemy import Engine
 
-from tests.docker.env import PROXY_URL, docker, wait_healthy
+from tests.docker.env import PROXY_TCP_URL, docker, wait_healthy
 from wt.bus import Bus, Topic
 from wt.docker.client import DockerClient
 from wt.docker.events import follow_events
@@ -17,7 +17,7 @@ pytestmark = [pytest.mark.docker, pytest.mark.anyio]
 async def test_restart_of_a_container_gives_events(
     docker_env: dict[str, str], db_engine: Engine
 ) -> None:
-    client = DockerClient(PROXY_URL.replace("http://", "tcp://"))
+    client = DockerClient(PROXY_TCP_URL)
     inventory, bus = Inventory(db_engine), Bus()
     subscription = bus.subscribe([Topic.CONTAINER])
     task = asyncio.create_task(follow_events(client, inventory, bus))

@@ -4,7 +4,7 @@ import { ChevronRight } from "lucide-react";
 import { Link } from "react-router";
 
 /** One part of the path. A part with no `to` is the current page. */
-export interface Crumb {
+interface Crumb {
   label: string;
   to?: string;
 }

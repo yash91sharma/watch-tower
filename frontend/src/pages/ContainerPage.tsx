@@ -2,7 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 
-import { containerHistoryQuery, containerQuery } from "@/api/queries";
+import { containerHistoryQuery, containerQuery, overviewQuery } from "@/api/queries";
 import type { ContainerDetail } from "@/api/types";
 import { Breadcrumb } from "@/components/Breadcrumb";
 import { DetailList } from "@/components/DetailList";
@@ -13,7 +13,6 @@ import { RelativeTime } from "@/components/RelativeTime";
 import { ReleaseSource } from "@/components/ReleaseSource";
 import { Section } from "@/components/Section";
 import { UpdateBlock } from "@/components/UpdateBlock";
-import { useUsage } from "@/components/Usage";
 import { Button } from "@/components/ui/button";
 import { usePageTitle } from "@/lib/pageTitle";
 
@@ -69,8 +68,8 @@ function Details({ container }: { container: ContainerDetail }) {
 
 /** The current values (from the overview) and the charts of the container, with the shared range. */
 function Resources({ name }: { name: string }) {
-  const usage = useUsage();
-  const current = usage.container(name);
+  const { data: overview } = useQuery(overviewQuery);
+  const current = overview?.groups.flatMap((group) => group.containers).find((item) => item.name === name);
   return (
     <Section title="Resources">
       <DetailList
@@ -81,7 +80,7 @@ function Resources({ name }: { name: string }) {
           { term: "Disk I/O", value: current?.disk_io_label ?? "-" },
         ]}
       />
-      <HistoryCharts ranges={usage.overview?.ranges ?? []} query={(range) => containerHistoryQuery(name, range)} />
+      <HistoryCharts ranges={overview?.ranges ?? []} query={(range) => containerHistoryQuery(name, range)} />
     </Section>
   );
 }

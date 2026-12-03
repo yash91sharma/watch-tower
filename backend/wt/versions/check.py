@@ -1,4 +1,4 @@
-"""Check run: fetch the latest release of each repo and save the status counts.
+"""Check run and scheduler: fetch latest releases, save counts, and run on schedule.
 
 Only one run at a time. WT checks the containers that exist now, are not excluded, and
 have a version tag and a release source. Containers with the same cache row (see
@@ -9,29 +9,33 @@ import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import Protocol
 
 from sqlalchemy import Engine
 from sqlmodel import Session
 
 from wt import clock
 from wt.bus import Bus, Topic
-from wt.config import Env, load_settings
+from wt.config import Env, Settings, load_settings, read_settings
 from wt.db.models import Container, Setting
 from wt.docker.inventory import Inventory
-from wt.docker.parse import SourceKind, parse_source
 from wt.llm.summary import summarize
 from wt.versions.cache import cache_key, refresh_repo, refresh_tags, status_caches
 from wt.versions.dockerhub import DockerHub
 from wt.versions.github import GitHub
-from wt.versions.rules import (
-    container_status,
-    is_version_tag,
-)
+from wt.versions.rules import container_status, is_version_tag
+from wt.versions.source import Source, SourceKind, parse_source
 from wt.versions.updates import plan_updates, save_update
 
 # The setting row with the last run time and the status counts.
 CHECK_STATUS_KEY = "check_status"
+MAX_STEP_SECONDS = 300
+BUSY_RETRY_SECONDS = 5
+
+
+class Runner(Protocol):
+    async def run(self) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -41,9 +45,9 @@ class CheckStatus:
     counts: dict[str, int]
 
 
-def load_check_status(engine: Engine) -> CheckStatus:
-    with Session(engine) as session:
-        row = session.get(Setting, CHECK_STATUS_KEY)
+def read_check_status(session: Session) -> CheckStatus:
+    """Read the last check status in `session`."""
+    row = session.get(Setting, CHECK_STATUS_KEY)
     if row is None:
         return CheckStatus(None, {})
     # last_run is None after partial runs only (no full run yet).
@@ -52,6 +56,11 @@ def load_check_status(engine: Engine) -> CheckStatus:
         datetime.fromisoformat(last_run) if last_run else None,
         dict(row.value["counts"]),
     )
+
+
+def load_check_status(engine: Engine) -> CheckStatus:
+    with Session(engine) as session:
+        return read_check_status(session)
 
 
 class CheckRunner:
@@ -67,7 +76,7 @@ class CheckRunner:
         self._env = env
         self._inventory = inventory
         self._bus = bus
-        # Called after each run (the update notifications, 10.4).
+        # Called after each run (for example update notifications).
         self._after_run = after_run
         self._lock = asyncio.Lock()
         # The background runs (start). Keep a reference, so that they are not garbage
@@ -109,26 +118,22 @@ class CheckRunner:
     async def _run(self, names: Collection[str] | None) -> None:
         live = await asyncio.to_thread(_live_rows, self._engine, self._inventory)
         rows = live if names is None else [row for row in live if row.name in names]
-        # Cache row -> a container that uses it.
-        targets = {
-            cache_key(row.release_source, row.tag): row
-            for row in rows
-            if row.release_source and is_version_tag(row.tag)
-        }
-        github = GitHub(self._env.github_api_url, self._env.github_token)
-        hub = DockerHub(self._env.dockerhub_api_url)
-        try:
+        # Cache key -> (parsed release source, running version tag).
+        targets: dict[str, tuple[Source, str]] = {}
+        for row in rows:
+            if row.release_source and is_version_tag(row.tag):
+                key = cache_key(row.release_source, row.tag)
+                targets[key] = (parse_source(row.release_source), row.tag)
+        async with (
+            GitHub(self._env.github_api_url, self._env.github_token) as github,
+            DockerHub(self._env.dockerhub_api_url) as hub,
+        ):
             for key in sorted(targets):
-                row = targets[key]
-                source = parse_source(key)
+                source, tag = targets[key]
                 if source.kind is SourceKind.GITHUB:
                     await refresh_repo(self._engine, github, key)
                 else:
-                    name = parse_source(row.release_source or "").name
-                    await refresh_tags(self._engine, hub, key, name, row.tag or "")
-        finally:
-            await github.close()
-            await hub.close()
+                    await refresh_tags(self._engine, hub, key, source.name, tag)
         await self._update_rows(rows)
         await asyncio.to_thread(_save_status, self._engine, live, names is None)
         if self._after_run is not None:
@@ -144,6 +149,29 @@ class CheckRunner:
             await asyncio.to_thread(save_update, self._engine, plan, summary)
 
 
+def _schedule_state(engine: Engine) -> tuple[Settings, CheckStatus]:
+    with Session(engine) as session:
+        return read_settings(session), read_check_status(session)
+
+
+async def run_scheduler(runner: Runner, engine: Engine) -> None:
+    """Run a check when the last run + the interval is past (sleeps at most 5 minutes)."""
+    while True:
+        settings, status = await asyncio.to_thread(_schedule_state, engine)
+        now = clock.now()
+        due = (
+            now
+            if status.last_run is None
+            else (status.last_run + timedelta(hours=settings.check_interval_hours))
+        )
+        wait = (due - now).total_seconds()
+        if wait <= 0:
+            if not await runner.run():
+                await clock.sleep(BUSY_RETRY_SECONDS)
+        else:
+            await clock.sleep(min(wait, MAX_STEP_SECONDS))
+
+
 def _live_rows(engine: Engine, inventory: Inventory) -> list[Container]:
     with Session(engine) as session:
         return [row for row, _ in inventory.live_rows(session)]
@@ -151,8 +179,8 @@ def _live_rows(engine: Engine, inventory: Inventory) -> list[Container]:
 
 def _save_status(engine: Engine, rows: list[Container], full: bool) -> None:
     """Save the status counts of all live containers. Only a full run sets the run time."""
-    last_run = clock.now() if full else load_check_status(engine).last_run
     with Session(engine) as session:
+        last_run = clock.now() if full else read_check_status(session).last_run
         caches = status_caches(session)
         counts = Counter(
             container_status(

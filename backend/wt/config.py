@@ -5,10 +5,12 @@
 `Settings` holds the UI settings. They are stored as rows in the `setting` table.
 """
 
+import asyncio
 import logging
 import os
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal, get_args
 
@@ -29,8 +31,9 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 from sqlalchemy import Engine
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
+from wt.bus import Bus, Topic
 from wt.db.models import Setting
 from wt.net import parse_http_url
 
@@ -46,10 +49,8 @@ def http_url(value: str) -> str:
 
 HttpUrl = Annotated[str, AfterValidator(http_url)]
 
-# Secret fields shown on the Settings page.
-UI_SECRET_FIELDS = ("github_token", "push_token", "llm_api_key")
 # All secret fields. Each one reads WT_<NAME> or WT_<NAME>_FILE.
-SECRET_FIELDS = (*UI_SECRET_FIELDS, "secret_key")
+SECRET_FIELDS = ("github_token", "push_token", "llm_api_key", "secret_key")
 
 
 class Env(BaseSettings):
@@ -172,12 +173,19 @@ class Settings(BaseModel):
     metrics_interval_seconds: MetricsInterval = 10
 
 
+def read_settings(session: Session) -> Settings:
+    """Read the settings in `session`. A setting with no row has its default."""
+    rows = session.exec(
+        select(Setting).where(col(Setting.key).in_(Settings.model_fields))
+    ).all()
+    values = {row.key: row.value for row in rows}
+    return Settings.model_validate(values)
+
+
 def load_settings(engine: Engine) -> Settings:
     """Read the settings. A setting with no row has its default."""
     with Session(engine) as session:
-        rows = session.exec(select(Setting)).all()
-    values = {row.key: row.value for row in rows if row.key in Settings.model_fields}
-    return Settings.model_validate(values)
+        return read_settings(session)
 
 
 def save_settings(engine: Engine, settings: Settings) -> None:
@@ -191,3 +199,13 @@ def write_settings(session: Session, settings: Settings) -> None:
     """Add the settings rows to `session`. The caller commits."""
     for key, value in settings.model_dump().items():
         session.merge(Setting(key=key, value=value))
+
+
+async def watch_settings(
+    engine: Engine, bus: Bus, on_change: Callable[[Settings], None]
+) -> None:
+    """Reload settings on every `Topic.SETTINGS` event and pass them to `on_change`."""
+    with bus.subscribe([Topic.SETTINGS]) as subscription:
+        while True:
+            await subscription.get()
+            on_change(await asyncio.to_thread(load_settings, engine))

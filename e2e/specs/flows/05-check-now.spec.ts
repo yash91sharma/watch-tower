@@ -3,17 +3,14 @@
 // container path. A second run sends nothing.
 import { expect, type Page, test } from "@playwright/test";
 
-import { useSession, withSessionRequest } from "../../helpers/admin";
+import { clearPushAfterAll, useSession } from "../../helpers/admin";
 import { changeSettings } from "../../helpers/settings";
-import { addRelease, clearPushSubscriptions, LLM_URL, pushMessages, usePushChannel } from "../../helpers/stack";
+import { addRelease, LLM_URL, pushMessages, usePushChannel } from "../../helpers/stack";
 
 useSession();
+clearPushAfterAll();
 
 const CHANNEL = "flow5";
-
-test.afterAll(async ({ browser }) => {
-  await withSessionRequest(browser, clearPushSubscriptions);
-});
 
 async function checkNow(page: Page) {
   await page.goto("/apps");

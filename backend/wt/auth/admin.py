@@ -1,10 +1,16 @@
-"""The one admin row: create it at setup, read it at login, save the used TOTP step."""
+"""The one admin row: check, create, update TOTP step, and reset from the CLI."""
 
 from sqlalchemy import Engine
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, col, update
+from sqlmodel import Session, col, delete, update
 
-from wt.db.models import ADMIN_ID, Admin
+from wt.db.models import ADMIN_ID, Admin, AuthSession, PushSubscription
+
+
+def has_admin(engine: Engine) -> bool:
+    """True if the admin is set up."""
+    with Session(engine) as session:
+        return session.get(Admin, ADMIN_ID) is not None
 
 
 def load_admin(engine: Engine) -> Admin | None:
@@ -42,3 +48,12 @@ def use_totp_step(engine: Engine, step: int) -> bool:
         result = session.exec(statement)
         session.commit()
     return result.rowcount == 1
+
+
+def reset_admin(engine: Engine) -> None:
+    """Delete the admin, all sessions, and all push subscriptions."""
+    with Session(engine) as session:
+        session.exec(delete(Admin))
+        session.exec(delete(AuthSession))
+        session.exec(delete(PushSubscription))
+        session.commit()

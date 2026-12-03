@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import subprocess
 import time
 from collections.abc import Iterator
@@ -11,17 +10,12 @@ from typing import Any
 
 import pytest
 
+from tests.docker.env import DOCKER, docker
+
 pytestmark = pytest.mark.docker
 
 REPO = Path(__file__).parents[3]
 IMAGE = "wt_test/wt:local"
-_DOCKER = shutil.which("docker") or "docker"
-
-
-def docker(*args: str) -> str:
-    return subprocess.run(
-        [_DOCKER, *args], check=True, capture_output=True, text=True
-    ).stdout.strip()
 
 
 @pytest.fixture(scope="module")
@@ -115,7 +109,7 @@ def running(image: dict[str, Any]) -> Iterator[str]:
     """The image as compose.yaml runs it: read-only, /tmp tmpfs, a data volume."""
     assert image
     # No old container is fine.
-    subprocess.run([_DOCKER, "rm", "-f", RUN_NAME], capture_output=True, check=False)
+    subprocess.run([DOCKER, "rm", "-f", RUN_NAME], capture_output=True, check=False)
     docker(
         "run",
         "-d",
@@ -136,7 +130,12 @@ def running(image: dict[str, Any]) -> Iterator[str]:
         IMAGE,
     )
     yield RUN_NAME
-    docker("stop", RUN_NAME)
+    subprocess.run([DOCKER, "rm", "-f", RUN_NAME], capture_output=True, check=False)
+    subprocess.run(
+        [DOCKER, "volume", "rm", "-f", f"{RUN_NAME}_data"],
+        capture_output=True,
+        check=False,
+    )
 
 
 def test_the_healthcheck_passes(running: str) -> None:

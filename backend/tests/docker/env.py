@@ -19,6 +19,7 @@ from pathlib import Path
 NETWORK = "wt_test_net"
 PROXY = "wt_test_socket_proxy"
 PROXY_URL = f"http://{PROXY}:2375"
+PROXY_TCP_URL = f"tcp://{PROXY}:2375"
 PROXY_IMAGE = "lscr.io/linuxserver/socket-proxy:3.4.7-r0-ls104"
 APP_DIR = Path(__file__).parents[3] / "e2e" / "fakes" / "containers" / "app"
 APP_IMAGE = "wt_test/app"
@@ -30,7 +31,7 @@ SPEC_LABEL = "wt.test.spec"
 OK_FILE = "/tmp/ok"  # noqa: S108
 CRASH_FILE = "/tmp/crash"  # noqa: S108
 
-_DOCKER = shutil.which("docker") or "docker"
+DOCKER = shutil.which("docker") or "docker"
 
 
 @dataclass(frozen=True)
@@ -63,15 +64,13 @@ CONTAINERS = [
 
 def docker(*args: str) -> str:
     """Run a docker command. Give its output."""
-    result = subprocess.run(
-        [_DOCKER, *args], check=True, capture_output=True, text=True
-    )
+    result = subprocess.run([DOCKER, *args], check=True, capture_output=True, text=True)
     return result.stdout.strip()
 
 
 def _exists(kind: str, name: str) -> bool:
     result = subprocess.run(
-        [_DOCKER, kind, "inspect", name], capture_output=True, check=False
+        [DOCKER, kind, "inspect", name], capture_output=True, check=False
     )
     return result.returncode == 0
 

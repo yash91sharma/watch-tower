@@ -47,12 +47,7 @@ def check_status(ctx: Ctx) -> CheckStatusOut:
 def _group_names(ctx: AppContext, label: str) -> list[str]:
     """The live, not excluded containers with this group label (as in the list)."""
     with Session(ctx.engine) as session:
-        return [
-            row.name
-            for group in ctx.inventory.live_groups(session)
-            if group.label == label
-            for row, _ in group.members
-        ]
+        return ctx.inventory.group_names(session, label)
 
 
 def _status_out(ctx: AppContext, running: bool) -> CheckStatusOut:

@@ -53,6 +53,11 @@ def require_session(
     set_cookie(response, wt_session)
 
 
+def is_api_path(path: str) -> bool:
+    """True when `path` targets the HTTP API."""
+    return path == "/api" or path.startswith("/api/")
+
+
 def set_cookie(response: Response, token: str) -> None:
     """Set the session cookie. Set it again on each use, so that it lives as long as the session."""
     response.set_cookie(

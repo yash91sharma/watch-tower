@@ -5,6 +5,8 @@
 //    Chromium and WebKit at desktop, iPhone and Pixel sizes. They run after flows.
 import { defineConfig, devices } from "@playwright/test";
 
+import { BASE_URL } from "./helpers/stack";
+
 const SIZES = {
   desktop: devices["Desktop Chrome"],
   iphone: devices["iPhone 15"],
@@ -19,7 +21,7 @@ export default defineConfig({
   forbidOnly: true,
   reporter: [["list"], ["html", { open: "never" }]],
   use: {
-    baseURL: "https://wt.test",
+    baseURL: BASE_URL,
     // Traefik in the stack has a self-signed certificate.
     ignoreHTTPSErrors: true,
     trace: "retain-on-failure",
@@ -27,7 +29,7 @@ export default defineConfig({
   projects: [
     {
       name: "flows",
-      testMatch: ["sample.spec.ts", "flows/**/*.spec.ts"],
+      testMatch: ["flows/**/*.spec.ts"],
       // A login can wait up to 30 s for a new TOTP step. WT restarts and checks take time too.
       timeout: 120_000,
       use: { ...devices["Desktop Chrome"] },
@@ -47,7 +49,7 @@ export default defineConfig({
     ...BROWSERS.flatMap((browserName) =>
       Object.entries(SIZES).map(([size, device]) => ({
         name: `${browserName}-${size}`,
-        testMatch: ["sample.spec.ts", "checks/**/*.spec.ts"],
+        testMatch: ["checks/**/*.spec.ts"],
         dependencies: ["flows"],
         use: { ...device, browserName },
       })),

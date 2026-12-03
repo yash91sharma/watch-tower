@@ -5,8 +5,7 @@ from datetime import datetime
 from typing import Literal, cast, get_args
 
 from fastapi import APIRouter
-from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlmodel import Session, col, select
 
 from wt import clock
@@ -21,9 +20,9 @@ from wt.db.models import (
     Update,
 )
 from wt.docker.inventory import LiveContainer
-from wt.docker.parse import parse_source, release_source
 from wt.versions.cache import cache_key, status_caches
 from wt.versions.rules import Status, container_status
+from wt.versions.source import parse_source, release_source
 from wt.versions.updates import current_updates
 
 router = APIRouter(prefix="/containers", tags=["containers"])
@@ -33,6 +32,16 @@ class ReleaseSourceIn(BaseModel):
     # A GitHub or Docker Hub URL, or a short form (see release_source). None clears it.
     source: str | None = Field(max_length=500)
     confirmed: bool
+
+    @field_validator("source")
+    @classmethod
+    def _normalize_source(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = release_source(value)
+        if normalized is None:
+            raise ValueError("Give a GitHub or Docker Hub URL")
+        return normalized
 
 
 class ReleaseSourceOut(BaseModel):
@@ -44,17 +53,10 @@ class ReleaseSourceOut(BaseModel):
 @router.put("/{name}/release-source")
 def put_release_source(name: str, body: ReleaseSourceIn, ctx: Ctx) -> ReleaseSourceOut:
     """Set, confirm or clear the release source. A cleared source stays clear (confirmed)."""
-    source = None
-    if body.source is not None:
-        source = release_source(body.source)
-        if source is None:
-            raise RequestValidationError(
-                [{"loc": ("body", "source"), "msg": "Give a GitHub or Docker Hub URL"}]
-            )
     with Session(ctx.engine) as session:
         row = get_container(session, name)
-        row.release_source = source
-        row.source_confirmed = body.confirmed or source is None
+        row.release_source = body.source
+        row.source_confirmed = body.confirmed or body.source is None
         session.add(row)
         session.commit()
         return ReleaseSourceOut(
@@ -65,6 +67,7 @@ def put_release_source(name: str, body: ReleaseSourceIn, ctx: Ctx) -> ReleaseSou
 
 
 Health = Literal["healthy", "unhealthy", "starting", "none"]
+_HEALTH_VALUES = frozenset(get_args(Health))
 
 
 class ContainerOut(BaseModel):
@@ -122,7 +125,7 @@ def container_out(
     known = status in (Status.UPDATE, Status.UP_TO_DATE)
     # Docker keeps the last health of a stopped container, so only a running one has one.
     running = live.state == "running"
-    health = live.health if running and live.health in get_args(Health) else "none"
+    health = live.health if running and live.health in _HEALTH_VALUES else "none"
     latest = cache.latest_tag if cache and known else None
     return ContainerOut(
         name=row.name,

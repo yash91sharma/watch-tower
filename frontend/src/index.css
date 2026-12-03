@@ -1,6 +1,4 @@
 @import "tailwindcss";
-@import "tw-animate-css";
-@import "shadcn/tailwind.css";
 
 /* Geist: only the latin and latin-ext subsets of @fontsource-variable/geist (the PWA
    caches each font file). Other scripts show in the system font. */
@@ -26,21 +24,7 @@
 @custom-variant dark (@media (prefers-color-scheme: dark));
 
 @theme inline {
-    --font-heading: var(--font-sans);
     --font-sans: 'Geist Variable', sans-serif;
-    --color-sidebar-ring: var(--sidebar-ring);
-    --color-sidebar-border: var(--sidebar-border);
-    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-    --color-sidebar-accent: var(--sidebar-accent);
-    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-    --color-sidebar-primary: var(--sidebar-primary);
-    --color-sidebar-foreground: var(--sidebar-foreground);
-    --color-sidebar: var(--sidebar);
-    --color-chart-5: var(--chart-5);
-    --color-chart-4: var(--chart-4);
-    --color-chart-3: var(--chart-3);
-    --color-chart-2: var(--chart-2);
-    --color-chart-1: var(--chart-1);
     --color-series-1: var(--series-1);
     --color-ring: var(--ring);
     --color-input: var(--input);
@@ -57,7 +41,6 @@
     --color-group-ok: var(--group-ok);
     --color-group-update: var(--group-update);
     --color-group-critical: var(--group-critical);
-    --color-accent-foreground: var(--accent-foreground);
     --color-accent: var(--accent);
     --color-muted-foreground: var(--muted-foreground);
     --color-muted: var(--muted);
@@ -65,9 +48,6 @@
     --color-secondary: var(--secondary);
     --color-primary-foreground: var(--primary-foreground);
     --color-primary: var(--primary);
-    --color-popover-foreground: var(--popover-foreground);
-    --color-popover: var(--popover);
-    --color-card-foreground: var(--card-foreground);
     --color-card: var(--card);
     --color-foreground: var(--foreground);
     --color-background: var(--background);
@@ -75,8 +55,6 @@
     --radius-md: calc(var(--radius) * 0.8);
     --radius-lg: var(--radius);
     --radius-xl: calc(var(--radius) * 1.4);
-    --radius-2xl: calc(var(--radius) * 1.8);
-    --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
@@ -86,9 +64,6 @@
     --background: #f3f5f9;
     --foreground: #262b38;
     --card: #ffffff;
-    --card-foreground: #262b38;
-    --popover: #ffffff;
-    --popover-foreground: #262b38;
     --header: #e8eef7;
     /* App header tints on the container list: no update, update, critical update. */
     --group-ok: #f1f4f9;
@@ -101,7 +76,6 @@
     --muted: #eef1f6;
     --muted-foreground: #5f6779;
     --accent: #e3e9f7;
-    --accent-foreground: #2f3a52;
     --destructive: #9a3a44;
     --destructive-muted: #f8e0e1;
     --success: #2f6a4c;
@@ -113,24 +87,11 @@
     --border: #e0e5ee;
     --input: #d3dae6;
     --ring: #8fa6cf;
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
     /* Chart series colors (validated palette slots 1-3 on --card, light and dark). */
     --series-1: #2a78d6;
     --series-2: #eb6834;
     --series-3: #1baf7a;
     --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -138,9 +99,6 @@
     --background: #151923;
     --foreground: #e5e8f0;
     --card: #1d2230;
-    --card-foreground: #e5e8f0;
-    --popover: #1d2230;
-    --popover-foreground: #e5e8f0;
     --header: #1a1f2c;
     --group-ok: #232838;
     --group-update: #22304f;
@@ -152,7 +110,6 @@
     --muted: #232a3b;
     --muted-foreground: #9aa2b6;
     --accent: #2a3347;
-    --accent-foreground: #e5e8f0;
     --destructive: #efaab4;
     --destructive-muted: #402630;
     --success: #a6d8bd;
@@ -164,22 +121,9 @@
     --border: #2d3446;
     --input: #363e52;
     --ring: #6f86b0;
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
     --series-1: #3987e5;
     --series-2: #d95926;
     --series-3: #199e70;
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
   }
 }
 
@@ -191,7 +135,7 @@
     @apply bg-background text-foreground;
     }
   /* A clear focus outline for native controls (links, select, checkbox, the log list).
-     The shadcn components use their own ring. */
+     The UI components use their own ring. */
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-foreground;
     }

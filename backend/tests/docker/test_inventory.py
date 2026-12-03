@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
-from tests.docker.env import PROJECT, PROXY_URL
+from tests.docker.env import PROJECT, PROXY_TCP_URL
 from wt.db.models import Container
 from wt.docker.client import DockerClient
 from wt.docker.inventory import Inventory
@@ -15,7 +15,7 @@ pytestmark = [pytest.mark.docker, pytest.mark.anyio]
 async def test_inventory_of_the_test_containers(
     docker_env: dict[str, str], db_engine: Engine
 ) -> None:
-    client = DockerClient(PROXY_URL.replace("http://", "tcp://"))
+    client = DockerClient(PROXY_TCP_URL)
     inventory = Inventory(db_engine)
     try:
         await inventory.sync_all(client)

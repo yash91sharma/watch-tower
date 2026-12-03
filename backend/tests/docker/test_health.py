@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
-from tests.docker.env import CRASH_FILE, OK_FILE, PROXY_URL, docker, wait_healthy
+from tests.docker.env import CRASH_FILE, OK_FILE, PROXY_TCP_URL, docker, wait_healthy
 from wt.bus import Bus, Topic
 from wt.clock import FakeClock
 from wt.config import Settings
@@ -45,14 +45,15 @@ async def wait_for_row(engine: Engine, name: str, kind: EventKind) -> datetime:
 async def test_unhealthy_and_restart_loop_give_the_changes(
     docker_env: dict[str, str], db_engine: Engine, clock: FakeClock
 ) -> None:
-    url = PROXY_URL.replace("http://", "tcp://")
     inventory, bus, state = Inventory(db_engine), Bus(), DockerState()
     monitor = HealthMonitor(
         db_engine, Settings(restart_count=3, restart_window_minutes=1)
     )
     subscription = bus.subscribe([Topic.DOCKER])
     task = asyncio.create_task(
-        keep_connected(lambda: DockerClient(url), inventory, bus, state, monitor)
+        keep_connected(
+            lambda: DockerClient(PROXY_TCP_URL), inventory, bus, state, monitor
+        )
     )
     try:
         while not (await subscription.get()).data["connected"]:

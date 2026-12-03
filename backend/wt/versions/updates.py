@@ -11,10 +11,10 @@ from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
 from wt.db.models import Container, RepoCache, Update
-from wt.docker.parse import SourceKind, parse_source
 from wt.llm.client import LlmResult
 from wt.versions.cache import cache_key, cached_releases
 from wt.versions.rules import Status, container_status, join_notes, release_range
+from wt.versions.source import SourceKind, parse_source
 
 
 def current_updates(
@@ -34,6 +34,8 @@ def current_updates(
         status = container_status(container.tag, container.release_source, cache)
         if cache is not None and container.id is not None and status is Status.UPDATE:
             latest[container.id] = (container.name, cache.latest_tag or "")
+    if not latest:
+        return {}
     rows = session.exec(select(Update).where(col(Update.container_id).in_(latest)))
     return {
         latest[row.container_id][0]: row
@@ -69,10 +71,13 @@ def plan_updates(engine: Engine, rows: list[Container]) -> list[UpdatePlan]:
             existing = _update_row(session, row.id, latest)
             if existing is not None and existing.from_version == row.tag:
                 continue
-            releases = release_range(cached_releases(cache), row.tag, latest)
-            # Docker Hub has no release notes: the notes stay empty.
+            # Docker Hub has no release notes: skip loading cached tags.
             source = parse_source(row.release_source or "")
-            notes = join_notes(releases) if source.kind is SourceKind.GITHUB else ""
+            notes = (
+                join_notes(release_range(cached_releases(cache), row.tag, latest))
+                if source.kind is SourceKind.GITHUB
+                else ""
+            )
             plans.append(UpdatePlan(row.id, row.tag, latest, notes))
     return plans
 
@@ -80,17 +85,21 @@ def plan_updates(engine: Engine, rows: list[Container]) -> list[UpdatePlan]:
 def save_update(engine: Engine, plan: UpdatePlan, summary: LlmResult) -> None:
     """Add the row, or change it. A changed row keeps notified_at (no new message)."""
     with Session(engine) as session:
-        row = _update_row(session, plan.container_id, plan.to_version) or Update(
-            container_id=plan.container_id,
-            from_version=plan.from_version,
-            to_version=plan.to_version,
-            severity=summary.severity,
-            release_notes=plan.notes,
-        )
-        row.from_version = plan.from_version
-        row.release_notes = plan.notes
-        row.severity = summary.severity
-        row.summary = summary.summary
+        row = _update_row(session, plan.container_id, plan.to_version)
+        if row is None:
+            row = Update(
+                container_id=plan.container_id,
+                from_version=plan.from_version,
+                to_version=plan.to_version,
+                severity=summary.severity,
+                summary=summary.summary,
+                release_notes=plan.notes,
+            )
+        else:
+            row.from_version = plan.from_version
+            row.release_notes = plan.notes
+            row.severity = summary.severity
+            row.summary = summary.summary
         session.add(row)
         session.commit()
 

@@ -7,9 +7,9 @@ from sqlmodel import Session, col, select
 
 from wt.db.engine import create_db_engine
 from wt.db.migrate import upgrade
-from wt.db.models import Admin, Container, Host
+from wt.db.models import Container, Host
 
-# P0 watches one host: the Docker host that WT runs on.
+# WT watches the local Docker host it runs on.
 LOCAL_HOST_ID = 1
 
 
@@ -42,9 +42,3 @@ def local_containers(session: Session) -> list[Container]:
             .order_by(col(Container.name))
         )
     )
-
-
-def has_admin(engine: Engine) -> bool:
-    """True if the admin is set up."""
-    with Session(engine) as session:
-        return session.exec(select(Admin)).first() is not None

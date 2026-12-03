@@ -5,7 +5,7 @@ import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 import { defineConfig } from "vitest/config";
 
-import { pwaOptions } from "./pwa.config";
+import { pwaOptions } from "./pwa.config.ts";
 
 // The backend runs in the same container (wt serve, port 8000).
 const BACKEND_URL = "http://127.0.0.1:8000";

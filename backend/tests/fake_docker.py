@@ -4,14 +4,14 @@ import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import datetime
 
-from wt.docker.client import (
+from wt.docker.logs import LogLine
+from wt.docker.types import (
     ContainerInfo,
     ContainerNotFoundError,
     ContainerStats,
     DockerEvent,
     DockerUnavailableError,
 )
-from wt.docker.logs import LogLine
 
 
 class FakeDocker:
@@ -62,7 +62,10 @@ class FakeDocker:
 
     async def stats(self, container_id: str) -> ContainerStats:
         info = await self.inspect(container_id)
-        return self.stats_values[info.name]
+        stats = self.stats_values.get(info.name)
+        if stats is None:
+            raise DockerUnavailableError(f"No fake stats for {info.name}")
+        return stats
 
     async def events(self) -> AsyncIterator[DockerEvent]:
         self._check()
@@ -72,9 +75,8 @@ class FakeDocker:
     async def logs(
         self, container_id: str, tail: int | None, since: datetime | None, follow: bool
     ) -> AsyncGenerator[LogLine]:
-        self._check()
-        info = self.containers.get(container_id)
-        lines = self.log_lines.get(info.name if info else container_id, [])
+        info = await self.inspect(container_id)
+        lines = self.log_lines.get(info.name, [])
         if since is not None:
             lines = [line for line in lines if line.time is None or line.time >= since]
         if tail is not None:

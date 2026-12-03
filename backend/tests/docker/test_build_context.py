@@ -1,21 +1,21 @@
 """The Docker build context (.dockerignore, task 15.2): no secrets and no local deps."""
 
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests.docker.env import DOCKER
+
 pytestmark = pytest.mark.docker
 
 REPO = Path(__file__).parents[3]
-_DOCKER = shutil.which("docker") or "docker"
 
 
 def context_files(dest: Path) -> set[str]:
     """Copy the build context to `dest` (no base image) and give its file paths."""
     subprocess.run(
-        [_DOCKER, "build", "--quiet", "-f", "-", "-o", f"type=local,dest={dest}", REPO],
+        [DOCKER, "build", "--quiet", "-f", "-", "-o", f"type=local,dest={dest}", REPO],
         input=b"FROM scratch\nCOPY . /\n",
         check=True,
         capture_output=True,

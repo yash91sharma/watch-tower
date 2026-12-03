@@ -11,7 +11,7 @@ from typing import Self
 
 from sqlalchemy import Engine
 
-from wt.db import has_admin
+from wt.auth.admin import has_admin
 
 log = logging.getLogger(__name__)
 

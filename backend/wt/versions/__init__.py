@@ -1,1 +1,1 @@
-"""Version check: GitHub releases, update rule, release notes."""
+"""Version check: GitHub releases, Docker Hub tags, update rule, release notes."""

@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 
-import { authStateQuery } from "@/api/queries";
 import { onUnauthorized } from "@/api/client";
 import { routes } from "@/routes";
 
@@ -12,7 +11,7 @@ export function renderRoute(path: string) {
   const router = createMemoryRouter(routes, { initialEntries: [path] });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   onUnauthorized(() => {
-    void queryClient.resetQueries({ queryKey: authStateQuery.queryKey });
+    queryClient.clear();
     void router.navigate("/login");
   });
   const result = render(

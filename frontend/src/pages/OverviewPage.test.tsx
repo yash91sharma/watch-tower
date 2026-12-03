@@ -224,3 +224,15 @@ test("Collapse all and Expand all change all groups of the app list, and the cha
   expect(screen.getByRole("button", { name: "Other" })).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByRole("link", { name: "web" })).toBeInTheDocument();
 });
+
+test("invalid collapsed group data in localStorage falls back to all groups open", async () => {
+  answerGroups();
+  localStorage.setItem("wt.overviewCollapsedGroups", "{bad json");
+  const first = renderRoute("/");
+  expect(await screen.findByRole("button", { name: "site" })).toHaveAttribute("aria-expanded", "true");
+  first.unmount();
+
+  localStorage.setItem("wt.overviewCollapsedGroups", '"not-an-array"');
+  renderRoute("/");
+  expect(await screen.findByRole("button", { name: "site" })).toHaveAttribute("aria-expanded", "true");
+});

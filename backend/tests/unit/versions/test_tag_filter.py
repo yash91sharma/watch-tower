@@ -84,6 +84,7 @@ def test_latest_version_is_the_highest_tag_of_the_same_flavor() -> None:
     assert latest_version(tags, "16.4") == "17.2"
     assert latest_version(tags, "16-alpine") == "18-alpine"
     assert latest_version(tags, "1.0.0") is None
+    assert latest_version(tags, "latest") is None
 
 
 def test_latest_version_of_equal_versions_is_the_first_tag() -> None:

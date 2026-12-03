@@ -8,7 +8,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from tests.docker.env import PROXY_URL
+from tests.docker.env import PROXY_TCP_URL
 from tests.integration.api.asgi_stream import open_stream
 from wt import clock
 from wt.auth import sessions
@@ -17,14 +17,14 @@ from wt.docker.client import DockerClient
 
 pytestmark = [pytest.mark.docker, pytest.mark.anyio]
 
-URL = PROXY_URL.replace("http://", "tcp://")
-
 
 @pytest.fixture
 async def ctx(app: FastAPI, docker_env: dict[str, str]) -> AppContext:
     context: AppContext = app.state.ctx
-    app.state.ctx = context = replace(context, docker_factory=lambda: DockerClient(URL))
-    client = DockerClient(URL)
+    app.state.ctx = context = replace(
+        context, docker_factory=lambda: DockerClient(PROXY_TCP_URL)
+    )
+    client = DockerClient(PROXY_TCP_URL)
     try:
         await context.inventory.sync_all(client)
     finally:

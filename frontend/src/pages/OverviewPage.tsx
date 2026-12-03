@@ -7,8 +7,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
 import { Link } from "react-router";
 
-import { overviewQuery, vmHistoryQuery } from "@/api/queries";
-import type { GroupUsage, Overview, VmOut } from "@/api/types";
+import { overviewQuery, sparklinesQuery, vmHistoryQuery } from "@/api/queries";
+import type { GroupUsage, Overview, Sparkline as SparklineData, VmOut } from "@/api/types";
 import { AppGroup } from "@/components/AppGroup";
 import { StateLabel } from "@/components/badges";
 import { ExpandCollapseAll } from "@/components/ExpandCollapseAll";
@@ -19,7 +19,7 @@ import { QueryPending } from "@/components/QueryPending";
 import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { type Usage, UsageCell, useUsage } from "@/components/Usage";
+import { UsageCell } from "@/components/Usage";
 import { useCollapsed } from "@/lib/collapsed";
 import { usePageTitle } from "@/lib/pageTitle";
 
@@ -105,7 +105,7 @@ function Tile({ title, value, percent, detail }: { title: string; value: string;
 
 function AppList({ overview }: { overview: Overview }) {
   const groups = useCollapsed("wt.overviewCollapsedGroups");
-  const usage = useUsage();
+  const { data: sparklines } = useQuery(sparklinesQuery);
   return (
     <Section
       title="Apps"
@@ -128,7 +128,7 @@ function AppList({ overview }: { overview: Overview }) {
             <GroupCard
               key={group.label}
               group={group}
-              usage={usage}
+              lines={sparklines?.containers}
               open={groups.isOpen(group.label)}
               onToggle={() => {
                 groups.toggle(group.label);
@@ -144,12 +144,12 @@ function AppList({ overview }: { overview: Overview }) {
 /** An app group: the shared card with the sums, a link to the group on Apps and one row per container. */
 function GroupCard({
   group,
-  usage,
+  lines,
   open,
   onToggle,
 }: {
   group: GroupUsage;
-  usage: Usage;
+  lines: Record<string, SparklineData> | undefined;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -192,10 +192,10 @@ function GroupCard({
                 <StateLabel state={item.state} />
               </TableCell>
               <TableCell>
-                <UsageCell label={item.cpu_label} values={usage.containerLine(item.name)?.cpu} title={`CPU of ${item.name}, last hour`} />
+                <UsageCell label={item.cpu_label} values={lines?.[item.name]?.cpu} title={`CPU of ${item.name}, last hour`} />
               </TableCell>
               <TableCell>
-                <UsageCell label={item.mem_label} values={usage.containerLine(item.name)?.mem} title={`Memory of ${item.name}, last hour`} />
+                <UsageCell label={item.mem_label} values={lines?.[item.name]?.mem} title={`Memory of ${item.name}, last hour`} />
               </TableCell>
             </TableRow>
           ))}

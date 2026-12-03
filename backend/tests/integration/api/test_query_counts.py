@@ -18,7 +18,7 @@ from wt.clock import FakeClock
 from wt.context import AppContext
 from wt.db import find_container
 from wt.db.models import RepoCache, Severity, Update
-from wt.notify.updates import pending_updates
+from wt.notify.dispatch import pending_updates
 
 pytestmark = pytest.mark.anyio
 

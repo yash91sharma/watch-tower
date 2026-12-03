@@ -1,14 +1,21 @@
 """GitHub releases API client. The base URL comes from WT_GITHUB_API_URL (tests use a fake)."""
 
-from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from types import TracebackType
+from typing import Self
 
 import httpx
-from pydantic import BaseModel, SecretStr, TypeAdapter, ValidationError
+from pydantic import BaseModel, SecretStr, TypeAdapter
 
-from wt import clock
-from wt.versions.fetch import TIMEOUT_SECONDS, USER_AGENT, FetchError, RateLimitedError
+from wt.versions.fetch import (
+    TIMEOUT_SECONDS,
+    USER_AGENT,
+    FetchError,
+    RateLimitedError,
+    parse_json,
+    parse_rate_limit_reset,
+    request_get,
+)
 from wt.versions.rules import Release
 
 
@@ -61,24 +68,46 @@ class GitHub:
             base_url=base_url, headers=headers, timeout=TIMEOUT_SECONDS
         )
 
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        await self.close()
+
     async def latest(self, repo: str, etag: str | None) -> Latest:
         """GET /repos/{repo}/releases/latest. GitHub skips drafts and pre-releases."""
         headers = {"If-None-Match": etag} if etag else {}
-        response = await self._get(f"/repos/{repo}/releases/latest", headers=headers)
+        response = await self._get(
+            f"/repos/{repo}/releases/latest",
+            headers=headers,
+            ok_statuses=(200, 304, 404),
+        )
         if response.status_code == 304:
             return NOT_MODIFIED
         if response.status_code == 404:
             return NO_RELEASE
-        release = _parse(response, _ReleaseJson.model_validate_json).release()
+        release = parse_json(
+            response, _ReleaseJson.model_validate_json, "GitHub", GitHubError
+        ).release()
         return Fetched(release, response.headers.get("ETag"))
 
     async def releases(self, repo: str) -> list[Release]:
         """One page (100) of releases, newest first."""
         response = await self._get(
-            f"/repos/{repo}/releases", params={"per_page": "100"}
+            f"/repos/{repo}/releases",
+            params={"per_page": "100"},
+            ok_statuses=(200,),
         )
         return [
-            item.release() for item in _parse(response, _RELEASE_LIST.validate_json)
+            item.release()
+            for item in parse_json(
+                response, _RELEASE_LIST.validate_json, "GitHub", GitHubError
+            )
         ]
 
     async def close(self) -> None:
@@ -87,40 +116,26 @@ class GitHub:
     async def _get(
         self,
         path: str,
+        *,
         headers: dict[str, str] | None = None,
         params: dict[str, str] | None = None,
+        ok_statuses: tuple[int, ...],
     ) -> httpx.Response:
-        try:
-            response = await self._client.get(path, headers=headers, params=params)
-        except httpx.HTTPError as error:
-            raise GitHubError(
-                f"GitHub request failed: {type(error).__name__}"
-            ) from None
-        reset_at = _rate_limit_reset(response)
-        if reset_at is not None:
-            raise RateLimitedError("GitHub", reset_at)
-        if response.status_code not in (200, 304, 404):
+        response = await request_get(
+            self._client, "GitHub", GitHubError, path, headers=headers, params=params
+        )
+        if _is_rate_limited(response):
+            raise RateLimitedError("GitHub", parse_rate_limit_reset(response))
+        if response.status_code not in ok_statuses:
             raise GitHubError(f"GitHub answered HTTP {response.status_code}")
         return response
 
 
-def _parse[T](response: httpx.Response, validate: Callable[[bytes], T]) -> T:
-    try:
-        return validate(response.content)
-    except ValidationError:
-        raise GitHubError("GitHub sent data that WT cannot read") from None
-
-
-def _rate_limit_reset(response: httpx.Response) -> datetime | None:
-    """The reset time if the response is a rate limit (403 or 429), else None."""
+def _is_rate_limited(response: httpx.Response) -> bool:
+    """True when GitHub reports a primary (x-ratelimit-remaining=0) or secondary (Retry-After) limit."""
     if response.status_code not in (403, 429):
-        return None
-    retry_after = response.headers.get("Retry-After", "")
-    if retry_after.isdigit():
-        return clock.now() + timedelta(seconds=int(retry_after))
-    if response.headers.get("x-ratelimit-remaining") != "0":
-        return None
-    reset = response.headers.get("x-ratelimit-reset", "")
-    if reset.isdigit():
-        return datetime.fromtimestamp(int(reset), UTC)
-    return clock.now() + timedelta(minutes=1)
+        return False
+    return (
+        response.headers.get("Retry-After", "").isdigit()
+        or response.headers.get("x-ratelimit-remaining") == "0"
+    )

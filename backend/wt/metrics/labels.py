@@ -36,7 +36,7 @@ def used_of_label(used: int | None, total: int) -> str:
     number, unit = _unit(total)
     if used_unit == unit:
         return f"{_number(used_number, unit)} / {_number(number, unit)} {unit}"
-    return f"{bytes_label(used)} / {bytes_label(total)}"
+    return f"{_number(used_number, used_unit)} {used_unit} / {_number(number, unit)} {unit}"
 
 
 def rate_label(value: float | None) -> str:

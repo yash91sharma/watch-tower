@@ -10,6 +10,7 @@ that kind, with no release notes.
 """
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from typing import Any, cast
 
@@ -19,7 +20,6 @@ from sqlmodel import Session, select
 
 from wt import clock
 from wt.db.models import RepoCache
-from wt.docker.parse import SourceKind, parse_source
 from wt.versions.dockerhub import DockerHub
 from wt.versions.fetch import FetchError, wait_on_rate_limit
 from wt.versions.github import Fetched, GitHub, NoRelease, NotModified
@@ -30,6 +30,7 @@ from wt.versions.rules import (
     latest_version,
     same_flavor,
 )
+from wt.versions.source import SourceKind, parse_source
 
 
 def cache_key(source: str | None, tag: str | None) -> str:
@@ -64,8 +65,8 @@ def status_caches(session: Session) -> dict[str, RepoCache]:
 
 async def refresh_repo(engine: Engine, github: GitHub, repo: str) -> None:
     """Fetch the latest release of `repo` and update its cache row."""
-    cache = await asyncio.to_thread(_load, engine, repo)
-    try:
+
+    async def update(cache: RepoCache) -> None:
         latest = await wait_on_rate_limit(lambda: github.latest(repo, cache.etag))
         match latest:
             case NotModified():
@@ -77,15 +78,14 @@ async def refresh_repo(engine: Engine, github: GitHub, repo: str) -> None:
                     cache, f"The latest release tag {release.tag!r} is not a version"
                 )
             case _:
+                # Fetched with a valid version tag.
                 tag = latest.release.tag
                 if tag != cache.latest_tag or not cache.releases:
                     releases = await wait_on_rate_limit(lambda: github.releases(repo))
                     cache.releases = [asdict(item) for item in releases]
                 cache.latest_tag, cache.etag, cache.error = tag, latest.etag, None
-    except FetchError as error:
-        cache.error = str(error)
-    cache.fetched_at = clock.now()
-    await asyncio.to_thread(_save, engine, cache)
+
+    await _refresh(engine, repo, update)
 
 
 async def refresh_tags(
@@ -95,8 +95,8 @@ async def refresh_tags(
 
     The row keeps the tags of the same kind as `running`, and the highest one.
     """
-    cache = await asyncio.to_thread(_load, engine, key)
-    try:
+
+    async def update(cache: RepoCache) -> None:
         tags = await wait_on_rate_limit(lambda: hub.tags(repo))
         latest = latest_version(tags, running)
         if latest is None:
@@ -107,6 +107,16 @@ async def refresh_tags(
             kept = [Release(tag, "") for tag in tags if same_flavor(tag, running)]
             cache.releases = [asdict(item) for item in kept]
             cache.latest_tag, cache.error = latest, None
+
+    await _refresh(engine, key, update)
+
+
+async def _refresh(
+    engine: Engine, key: str, update: Callable[[RepoCache], Awaitable[None]]
+) -> None:
+    cache = await asyncio.to_thread(_load, engine, key)
+    try:
+        await update(cache)
     except FetchError as error:
         cache.error = str(error)
     cache.fetched_at = clock.now()

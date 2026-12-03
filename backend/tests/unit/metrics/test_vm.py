@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.unit.metrics.conftest import BLOCK_DEVICES
+from tests.unit.metrics.helpers import BLOCK_DEVICES
 from wt.metrics.vm import VmCounters, VmReadError, VmValues, read_vm, vm_values
 
 T0 = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
@@ -44,6 +44,11 @@ def test_a_missing_file_gives_a_clear_error(vm_root: Path, tmp_path: Path) -> No
 
     with pytest.raises(VmReadError, match="meminfo"):
         read_vm(vm_root, tmp_path, T0)
+
+
+def test_a_missing_data_dir_gives_a_clear_error(vm_root: Path, tmp_path: Path) -> None:
+    with pytest.raises(VmReadError, match="missing"):
+        read_vm(vm_root, tmp_path / "missing", T0)
 
 
 def test_a_missing_block_dir_gives_a_clear_error(vm_root: Path, tmp_path: Path) -> None:

@@ -6,10 +6,11 @@ from dataclasses import replace
 import httpx
 import pytest
 import respx
+from fakes.push.crypto import decrypt_aes128gcm, make_subscriber
 from fastapi import FastAPI
 from pydantic import SecretStr
 
-from tests.unit.notify.test_webpush import decrypt_aes128gcm, make_subscriber
+from wt.auth import sessions
 from wt.context import AppContext
 from wt.notify.push import MAX_SUBSCRIPTIONS, endpoint_hash, get_or_create_vapid
 
@@ -187,7 +188,10 @@ async def test_script_push_send_auth_validation_and_delivery(
         "path": "/apps",
     }
 
-    # Missing, non-bearer or wrong bearer token -> 401 (no session cookie required when valid).
+    # `client` must stay unauthenticated even when `user_client` is in the same test.
+    assert sessions.COOKIE not in client.cookies
+
+    # Missing, non-bearer, wrong or non-ASCII bearer token -> 401 (no session cookie required).
     assert (await client.post("/api/push/send", json=good_payload)).status_code == 401
     assert (
         await client.post(
@@ -201,6 +205,13 @@ async def test_script_push_send_auth_validation_and_delivery(
             "/api/push/send",
             json=good_payload,
             headers={"Authorization": "Bearer wrong"},
+        )
+    ).status_code == 401
+    assert (
+        await client.post(
+            "/api/push/send",
+            json=good_payload,
+            headers=httpx.Headers([(b"authorization", b"Bearer caf\xe9")]),
         )
     ).status_code == 401
 

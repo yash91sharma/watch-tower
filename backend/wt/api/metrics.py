@@ -5,21 +5,25 @@ memory). The UI fetches them again on each `metrics {kind: current}` message, an
 history (sparklines, charts) on each `metrics {kind: history}` message.
 """
 
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from datetime import datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
-from sqlmodel import Session, col
+from sqlmodel import Session
 
-from wt import clock
 from wt.api.deps import Ctx, get_live
-from wt.db import LOCAL_HOST_ID
-from wt.db.models import ContainerSample, MetricTier, VmSample
 from wt.docker.inventory import LiveGroup
 from wt.metrics.calc import ContainerValues, cores_used, total
+from wt.metrics.history import (
+    RANGES,
+    HistoryOut,
+    RangeKey,
+    RangeOut,
+    SparklinesOut,
+    container_history,
+    sparklines,
+    vm_history,
+)
 from wt.metrics.labels import (
     bytes_label,
     cpu_label,
@@ -30,30 +34,11 @@ from wt.metrics.labels import (
     used_of_label,
 )
 from wt.metrics.sampler import Sampler
-from wt.metrics.store import select_samples
 
 router = APIRouter(prefix="/metrics", tags=["metrics"])
 
-
-RangeKey = Literal["1h", "6h", "24h", "7d", "30d"]
-
-
-class RangeOut(BaseModel):
-    # For the `range` query of the history routes.
-    key: RangeKey
-    label: str
-
-
-# The chart ranges, in the order of the dropdown: the label, the length and the tier
-# that the range reads (see the tiers in METRIC_MAX_AGE).
-RANGE_DEFS: dict[RangeKey, tuple[str, timedelta, MetricTier]] = {
-    "1h": ("1 hour", timedelta(hours=1), MetricTier.MINUTE),
-    "6h": ("6 hours", timedelta(hours=6), MetricTier.MINUTE),
-    "24h": ("24 hours", timedelta(hours=24), MetricTier.MINUTE),
-    "7d": ("7 days", timedelta(days=7), MetricTier.QUARTER),
-    "30d": ("30 days", timedelta(days=30), MetricTier.HOUR),
-}
-RANGES = [RangeOut(key=key, label=label) for key, (label, _, _) in RANGE_DEFS.items()]
+# The query `?range=`. The name in Python is range_key, because `range` is a built-in.
+RangeQuery = Annotated[RangeKey, Query(alias="range")]
 
 
 class VmOut(BaseModel):
@@ -208,236 +193,20 @@ def get_overview(ctx: Ctx) -> OverviewOut:
     )
 
 
-# The sparklines show the last hour, one slot per minute.
-SPARKLINE_SLOTS = 60
-
-
-class Sparkline(BaseModel):
-    """One value per minute slot, oldest first. Null: no value in that minute."""
-
-    cpu: list[float | None]
-    mem: list[int | None]
-
-
-class SparklinesOut(BaseModel):
-    # By container name: all shown containers, also the stopped ones.
-    containers: dict[str, Sparkline]
-
-
 @router.get("/sparklines")
 def get_sparklines(ctx: Ctx) -> SparklinesOut:
     """CPU and memory of the last 60 full minutes (the `1m` rows) for each container.
     The current minute is not in it: WT saves it at the next minute.
     """
-    end = clock.now().replace(second=0, microsecond=0)
-    start = end - timedelta(minutes=SPARKLINE_SLOTS)
     with Session(ctx.engine) as session:
-        names = {row.id: row.name for row, _ in ctx.inventory.live_rows(session)}
-        rows = session.exec(
-            select_samples(ContainerSample, MetricTier.MINUTE, start, end).where(
-                col(ContainerSample.container_id).in_(names)
-            )
-        ).all()
-    lines = {
-        name: Sparkline(cpu=[None] * SPARKLINE_SLOTS, mem=[None] * SPARKLINE_SLOTS)
-        for name in names.values()
-    }
-    for row in rows:
-        slot = int((row.time - start) / timedelta(minutes=1))
-        line = lines[names[row.container_id]]
-        line.cpu[slot] = row.cpu_percent
-        line.mem[slot] = row.mem_used
-    return SparklinesOut(containers=lines)
-
-
-# The query `?range=`. The name in Python is range_key, because `range` is a built-in.
-RangeQuery = Annotated[RangeKey, Query(alias="range")]
-TIER_STEPS = {
-    MetricTier.MINUTE: timedelta(minutes=1),
-    MetricTier.QUARTER: timedelta(minutes=15),
-    MetricTier.HOUR: timedelta(hours=1),
-}
-# The UI formats the axis ticks from the unit.
-Unit = Literal["percent", "bytes", "bytes_per_second", "load"]
-
-
-class SeriesOut(BaseModel):
-    key: str
-    label: str
-    # One value per time slot. Null: no value in the slot.
-    values: list[float | None]
-
-
-class ChartOut(BaseModel):
-    key: str
-    title: str
-    unit: Unit
-    # The largest top of the y axis (100 for a percent, the memory total or limit).
-    # Null: no limit. The UI scales the axis to the values, up to this max.
-    max: float | None
-    series: list[SeriesOut]
-
-
-class HistoryOut(BaseModel):
-    range: RangeKey
-    # The start of each slot (Unix seconds), oldest first.
-    times: list[int]
-    charts: list[ChartOut]
-    # The text for the charts when the range has no values. Null: it has values.
-    empty_label: str | None
-
-
-# The empty_label of a range with no values, by tier.
-EMPTY_LABELS = {
-    MetricTier.MINUTE: "No values in this range.",
-    MetricTier.QUARTER: (
-        "No values in this range. It shows 15-minute averages: "
-        "WT makes one after each full 15 minutes."
-    ),
-    MetricTier.HOUR: (
-        "No values in this range. It shows 1-hour averages: "
-        "WT makes one after each full hour."
-    ),
-}
-
-
-class _Slots:
-    """The time slots of a range. The current step is not in it (it is not saved yet)."""
-
-    def __init__(self, range_key: RangeKey) -> None:
-        _, length, self.tier = RANGE_DEFS[range_key]
-        self.step = TIER_STEPS[self.tier]
-        now = clock.now()
-        # The start of the current step: the minute, the quarter or the hour. Each step
-        # divides a day, so the rest of the time since year 1 gives it.
-        end = now - (now - datetime.min.replace(tzinfo=now.tzinfo)) % self.step
-        self.start = end - length
-        self.end = end
-        self.count = int(length / self.step)
-
-    def times(self) -> list[int]:
-        return [
-            int((self.start + i * self.step).timestamp()) for i in range(self.count)
-        ]
-
-    def index(self, time: datetime) -> int:
-        return int((time - self.start) / self.step)
-
-
-def _series[T: (VmSample, ContainerSample)](
-    slots: _Slots,
-    rows: Sequence[T],
-    key: str,
-    label: str,
-    value: Callable[[T], float | None],
-) -> SeriesOut:
-    values: list[float | None] = [None] * slots.count
-    for row in rows:
-        values[slots.index(row.time)] = value(row)
-    return SeriesOut(key=key, label=label, values=values)
-
-
-@dataclass(frozen=True)
-class _SharedCharts:
-    """The charts that the VM and each container have."""
-
-    cpu: ChartOut
-    memory: ChartOut
-    network: ChartOut
-    disk_io: ChartOut
-
-
-def _shared_charts[T: (VmSample, ContainerSample)](
-    slots: _Slots, rows: Sequence[T], memory_max: float | None
-) -> _SharedCharts:
-    """CPU, memory, network and disk I/O. `memory_max`: the memory total or limit."""
-
-    def series(key: str, label: str, value: Callable[[T], float | None]) -> SeriesOut:
-        return _series(slots, rows, key, label, value)
-
-    return _SharedCharts(
-        cpu=ChartOut(
-            key="cpu",
-            title="CPU",
-            unit="percent",
-            max=100,
-            series=[series("cpu", "CPU", lambda r: r.cpu_percent)],
-        ),
-        memory=ChartOut(
-            key="memory",
-            title="Memory",
-            unit="bytes",
-            max=memory_max,
-            series=[series("used", "Used", lambda r: r.mem_used)],
-        ),
-        network=ChartOut(
-            key="network",
-            title="Network",
-            unit="bytes_per_second",
-            max=None,
-            series=[
-                series("rx", "In", lambda r: r.net_rx_bps),
-                series("tx", "Out", lambda r: r.net_tx_bps),
-            ],
-        ),
-        disk_io=ChartOut(
-            key="disk_io",
-            title="Disk I/O",
-            unit="bytes_per_second",
-            max=None,
-            series=[
-                series("read", "Read", lambda r: r.disk_read_bps),
-                series("write", "Write", lambda r: r.disk_write_bps),
-            ],
-        ),
-    )
-
-
-def _load_chart(slots: _Slots, rows: Sequence[VmSample]) -> ChartOut:
-    """The VM load average of 1, 5 and 15 minutes."""
-    return ChartOut(
-        key="load",
-        title="Load",
-        unit="load",
-        max=None,
-        series=[
-            _series(slots, rows, "load_1", "1 min", lambda r: r.load_1),
-            _series(slots, rows, "load_5", "5 min", lambda r: r.load_5),
-            _series(slots, rows, "load_15", "15 min", lambda r: r.load_15),
-        ],
-    )
-
-
-def _history_out(
-    range_key: RangeKey, slots: _Slots, has_rows: bool, charts: list[ChartOut]
-) -> HistoryOut:
-    return HistoryOut(
-        range=range_key,
-        times=slots.times(),
-        charts=charts,
-        empty_label=None if has_rows else EMPTY_LABELS[slots.tier],
-    )
+        return sparklines(session, ctx.inventory)
 
 
 @router.get("/vm/history")
 def get_vm_history(range_key: RangeQuery, ctx: Ctx) -> HistoryOut:
     """The VM charts of a range: CPU, memory, disk I/O, network and load."""
-    slots = _Slots(range_key)
     with Session(ctx.engine) as session:
-        rows = session.exec(
-            select_samples(VmSample, slots.tier, slots.start, slots.end).where(
-                VmSample.host_id == LOCAL_HOST_ID
-            )
-        ).all()
-    shared = _shared_charts(slots, rows, rows[-1].mem_total if rows else None)
-    charts = [
-        shared.cpu,
-        shared.memory,
-        shared.disk_io,
-        shared.network,
-        _load_chart(slots, rows),
-    ]
-    return _history_out(range_key, slots, bool(rows), charts)
+        return vm_history(session, range_key)
 
 
 @router.get("/containers/{name}/history")
@@ -445,14 +214,6 @@ def get_container_history(name: str, range_key: RangeQuery, ctx: Ctx) -> History
     """The container charts of a range: CPU, memory, network and disk I/O. 404 if the
     container is not in Docker now. The history stays after a recreate (same name).
     """
-    slots = _Slots(range_key)
     with Session(ctx.engine) as session:
         row, _ = get_live(session, ctx.inventory, name)
-        rows = session.exec(
-            select_samples(ContainerSample, slots.tier, slots.start, slots.end).where(
-                ContainerSample.container_id == row.id
-            )
-        ).all()
-    shared = _shared_charts(slots, rows, rows[-1].mem_limit if rows else None)
-    charts = [shared.cpu, shared.memory, shared.network, shared.disk_io]
-    return _history_out(range_key, slots, bool(rows), charts)
+        return container_history(session, row.id, range_key)

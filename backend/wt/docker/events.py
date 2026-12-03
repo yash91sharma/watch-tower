@@ -4,13 +4,13 @@ import logging
 from typing import Protocol
 
 from wt.bus import Bus, Topic
-from wt.docker.client import (
+from wt.docker.inventory import Inventory
+from wt.docker.types import (
     ContainerInfo,
     ContainerNotFoundError,
     DockerApi,
     DockerEvent,
 )
-from wt.docker.inventory import Inventory
 
 log = logging.getLogger(__name__)
 

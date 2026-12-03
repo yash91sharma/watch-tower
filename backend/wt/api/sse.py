@@ -1,0 +1,39 @@
+"""Shared SSE helpers: response headers, session checks, and task cleanup."""
+
+import asyncio
+from collections.abc import AsyncGenerator
+
+from fastapi.responses import StreamingResponse
+from sqlalchemy import Engine
+
+from wt.auth import sessions
+from wt.bus import Message
+
+SESSION_CHECK_SECONDS = 15
+
+
+def is_revoked(message: Message, token_hash: str) -> bool:
+    """True if an auth revocation event applies to `token_hash` (or all sessions)."""
+    revoked = message.data.get("token_hash")
+    return revoked is None or revoked == token_hash
+
+
+def sse_response(events: AsyncGenerator[str]) -> StreamingResponse:
+    """An SSE response. No cache, and no buffer in a reverse proxy."""
+    return StreamingResponse(
+        events,
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+async def session_is_valid(engine: Engine, token_hash: str) -> bool:
+    """Check in a worker thread that the session still exists and has not expired."""
+    return await asyncio.to_thread(sessions.is_session_valid, engine, token_hash)
+
+
+async def cancel_tasks(*tasks: asyncio.Task[object]) -> None:
+    """Cancel all pending tasks and wait for them to stop."""
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)

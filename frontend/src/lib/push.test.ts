@@ -9,6 +9,7 @@ import {
   unsubscribeBrowser,
   urlBase64ToUint8Array,
 } from "@/lib/push";
+import { stubBrowserPush } from "@/test/push";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -43,61 +44,7 @@ test("unsupported browser reports supported: false", async () => {
   await unsubscribeBrowser();
 });
 
-function stubPushGlobals(options: {
-  permission?: NotificationPermission;
-  requestResult?: NotificationPermission;
-  existingSub?: { endpoint: string; p256dh?: string; auth?: string } | null;
-  newSub?: { endpoint: string; p256dh?: string; auth?: string };
-  hasExistingReg?: boolean;
-}) {
-  const unsubscribe = vi.fn().mockResolvedValue(true);
-  const makeSub = (data: { endpoint: string; p256dh?: string; auth?: string }) => ({
-    endpoint: data.endpoint,
-    unsubscribe,
-    toJSON: () => ({
-      endpoint: data.endpoint,
-      keys: data.p256dh && data.auth ? { p256dh: data.p256dh, auth: data.auth } : undefined,
-    }),
-  });
-  let currentSub = options.existingSub ? makeSub(options.existingSub) : null;
-  const subscribe = vi.fn().mockImplementation(() => {
-    const created = makeSub(options.newSub ?? { endpoint: "https://fcm.googleapis.com/fcm/send/new", p256dh: "pub", auth: "sec" });
-    currentSub = created;
-    return Promise.resolve(created);
-  });
-  const reg = {
-    pushManager: {
-      getSubscription: vi.fn().mockImplementation(() => Promise.resolve(currentSub)),
-      subscribe,
-    },
-  };
-  let registered = options.hasExistingReg !== false;
-  const register = vi.fn().mockImplementation(() => {
-    registered = true;
-    return Promise.resolve(reg);
-  });
-  let currentPermission: NotificationPermission = options.permission ?? "default";
-  const getRegistration = vi.fn().mockImplementation(() => Promise.resolve(registered ? reg : undefined));
-  vi.stubGlobal("PushManager", {});
-  vi.stubGlobal("Notification", {
-    get permission() {
-      return currentPermission;
-    },
-    requestPermission: vi.fn().mockImplementation(() => {
-      currentPermission = options.requestResult ?? "granted";
-      return Promise.resolve(currentPermission);
-    }),
-  });
-  Object.defineProperty(navigator, "serviceWorker", {
-    configurable: true,
-    value: {
-      getRegistration,
-      register,
-      ready: Promise.resolve(reg),
-    },
-  });
-  return { subscribe, unsubscribe, register, getRegistration };
-}
+const stubPushGlobals = stubBrowserPush;
 
 test("readBrowserPushState, subscribeBrowser and unsubscribeBrowser work end to end", async () => {
   const { subscribe, unsubscribe, register, getRegistration } = stubPushGlobals({

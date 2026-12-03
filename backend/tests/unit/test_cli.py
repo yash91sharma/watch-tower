@@ -128,8 +128,8 @@ def test_notify_cli_sends_and_handles_errors(
 ) -> None:
     import httpx
     import respx
+    from fakes.push.crypto import make_subscriber
 
-    from tests.unit.notify.test_webpush import make_subscriber
     from wt.db import open_db
     from wt.notify.push import save_subscription
 

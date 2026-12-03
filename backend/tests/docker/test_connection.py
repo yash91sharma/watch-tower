@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from sqlalchemy import Engine
 
-from tests.docker.env import PROXY, PROXY_URL, docker
+from tests.docker.env import PROXY, PROXY_TCP_URL, docker
 from wt.bus import Bus, Topic
 from wt.docker.client import DockerClient
 from wt.docker.connection import DockerState, keep_connected
@@ -19,9 +19,8 @@ async def test_proxy_restart_gives_a_new_sync(
 ) -> None:
     inventory, bus, state = Inventory(db_engine), Bus(), DockerState()
     subscription = bus.subscribe([Topic.DOCKER])
-    url = PROXY_URL.replace("http://", "tcp://")
     task = asyncio.create_task(
-        keep_connected(lambda: DockerClient(url), inventory, bus, state)
+        keep_connected(lambda: DockerClient(PROXY_TCP_URL), inventory, bus, state)
     )
     states: list[bool] = []
 

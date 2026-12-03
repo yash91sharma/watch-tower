@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from statistics import fmean
 
-from wt.docker.client import ContainerStats
+from wt.docker.types import ContainerStats
 
 
 @dataclass(frozen=True)
@@ -57,39 +57,35 @@ def container_values(
     before: ContainerStats | None, after: ContainerStats
 ) -> ContainerValues:
     """The values from the last sample (`before`, None at the first poll) and this one."""
-    if before is None:
-        return ContainerValues(
-            cpu_percent=None,
-            cpus=after.online_cpus,
-            mem_used=memory_used(after),
-            mem_limit=after.mem_limit,
-            net_rx_bps=None,
-            net_tx_bps=None,
-            disk_read_bps=None,
-            disk_write_bps=None,
-        )
-    seconds = (after.time - before.time).total_seconds()
-    return ContainerValues(
-        cpu_percent=share_percent(
+    cpu = net_rx = net_tx = disk_read = disk_write = None
+    if before is not None:
+        seconds = (after.time - before.time).total_seconds()
+        cpu = share_percent(
             after.cpu_total - before.cpu_total, after.system_cpu - before.system_cpu
-        ),
+        )
+        net_rx = rate(before.net_rx, after.net_rx, seconds)
+        net_tx = rate(before.net_tx, after.net_tx, seconds)
+        disk_read = rate(before.disk_read, after.disk_read, seconds)
+        disk_write = rate(before.disk_write, after.disk_write, seconds)
+    return ContainerValues(
+        cpu_percent=cpu,
         cpus=after.online_cpus,
         mem_used=memory_used(after),
         mem_limit=after.mem_limit,
-        net_rx_bps=rate(before.net_rx, after.net_rx, seconds),
-        net_tx_bps=rate(before.net_tx, after.net_tx, seconds),
-        disk_read_bps=rate(before.disk_read, after.disk_read, seconds),
-        disk_write_bps=rate(before.disk_write, after.disk_write, seconds),
+        net_rx_bps=net_rx,
+        net_tx_bps=net_tx,
+        disk_read_bps=disk_read,
+        disk_write_bps=disk_write,
     )
 
 
-def mean(values: list[float | None]) -> float | None:
+def mean(values: Iterable[float | None]) -> float | None:
     """The average of the values that are not None. None if there are none."""
     known = [value for value in values if value is not None]
     return fmean(known) if known else None
 
 
-def mean_int(values: list[int]) -> int:
+def mean_int(values: Iterable[int]) -> int:
     """The rounded average (for byte counts)."""
     return round(fmean(values))
 

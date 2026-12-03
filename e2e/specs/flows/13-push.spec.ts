@@ -2,8 +2,9 @@
 // auto-removal) and both script push paths (`POST /api/push/send` and `wt notify` CLI).
 import { expect, test } from "@playwright/test";
 
-import { useSession, withSessionRequest } from "../../helpers/admin";
+import { clearPushAfterAll, useSession } from "../../helpers/admin";
 import {
+  BASE_URL,
   clearPushSubscriptions,
   createPushChannel,
   docker,
@@ -15,13 +16,9 @@ import {
 } from "../../helpers/stack";
 
 useSession();
+clearPushAfterAll();
 
 const CHANNEL = "flow13";
-
-test.afterAll(async ({ browser }) => {
-  await resetPush();
-  await withSessionRequest(browser, clearPushSubscriptions);
-});
 
 test("enable and remove device in UI, send test, run script push paths and prune expired 410 device", async ({ page, playwright }) => {
   await clearPushSubscriptions(page.request);
@@ -97,7 +94,7 @@ test("enable and remove device in UI, send test, run script push paths and prune
 
   // Script path 1: HTTP POST /api/push/send with Bearer WT_PUSH_TOKEN (no session cookie).
   const scriptClient = await playwright.request.newContext({
-    baseURL: "https://wt.test",
+    baseURL: BASE_URL,
     ignoreHTTPSErrors: true,
     storageState: { cookies: [], origins: [] },
   });

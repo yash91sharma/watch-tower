@@ -6,6 +6,8 @@ Radix UI adds <style> elements, so the CSP allows inline styles.
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from wt.api.deps import is_api_path
+
 CSP = (
     b"default-src 'self'; img-src 'self' data:; "
     b"style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; "
@@ -30,7 +32,7 @@ class SecurityHeadersMiddleware:
             return
 
         path = str(scope.get("path", ""))
-        is_api = path == "/api" or path.startswith("/api/")
+        is_api = is_api_path(path)
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":

@@ -25,6 +25,11 @@ from wt.metrics.vm import VmValues
 
 QUARTER = timedelta(minutes=15)
 HOUR = timedelta(hours=1)
+TIER_STEPS = {
+    MetricTier.MINUTE: timedelta(minutes=1),
+    MetricTier.QUARTER: QUARTER,
+    MetricTier.HOUR: HOUR,
+}
 # The steps that each rollup does again (see the module doc).
 QUARTERS_BACK = 4
 HOURS_BACK = 6
@@ -43,20 +48,20 @@ def vm_average[T: (VmValues, VmSample)](
         host_id=LOCAL_HOST_ID,
         tier=tier,
         time=time,
-        cpu_percent=mean([r.cpu_percent for r in rows]),
-        mem_used=mean_int([r.mem_used for r in rows]),
+        cpu_percent=mean(r.cpu_percent for r in rows),
+        mem_used=mean_int(r.mem_used for r in rows),
         mem_total=rows[-1].mem_total,
-        swap_used=mean_int([r.swap_used for r in rows]),
+        swap_used=mean_int(r.swap_used for r in rows),
         swap_total=rows[-1].swap_total,
         load_1=fmean(r.load_1 for r in rows),
         load_5=fmean(r.load_5 for r in rows),
         load_15=fmean(r.load_15 for r in rows),
         disk_used=rows[-1].disk_used,
         disk_total=rows[-1].disk_total,
-        disk_read_bps=mean([r.disk_read_bps for r in rows]),
-        disk_write_bps=mean([r.disk_write_bps for r in rows]),
-        net_rx_bps=mean([rx for rx, _ in net]),
-        net_tx_bps=mean([tx for _, tx in net]),
+        disk_read_bps=mean(r.disk_read_bps for r in rows),
+        disk_write_bps=mean(r.disk_write_bps for r in rows),
+        net_rx_bps=mean(rx for rx, _ in net),
+        net_tx_bps=mean(tx for _, tx in net),
     )
 
 
@@ -68,13 +73,13 @@ def container_average[T: (ContainerValues, ContainerSample)](
         container_id=container_id,
         tier=tier,
         time=time,
-        cpu_percent=mean([r.cpu_percent for r in rows]),
-        mem_used=mean_int([r.mem_used for r in rows]),
+        cpu_percent=mean(r.cpu_percent for r in rows),
+        mem_used=mean_int(r.mem_used for r in rows),
         mem_limit=rows[-1].mem_limit,
-        net_rx_bps=mean([r.net_rx_bps for r in rows]),
-        net_tx_bps=mean([r.net_tx_bps for r in rows]),
-        disk_read_bps=mean([r.disk_read_bps for r in rows]),
-        disk_write_bps=mean([r.disk_write_bps for r in rows]),
+        net_rx_bps=mean(r.net_rx_bps for r in rows),
+        net_tx_bps=mean(r.net_tx_bps for r in rows),
+        disk_read_bps=mean(r.disk_read_bps for r in rows),
+        disk_write_bps=mean(r.disk_write_bps for r in rows),
     )
 
 
@@ -94,36 +99,43 @@ def roll_up(engine: Engine, now: datetime) -> None:
     if now.minute % 15:
         return
     with Session(engine) as session:
-        for back in range(QUARTERS_BACK, 0, -1):
-            start = now - back * QUARTER
-            _roll(
-                session, MetricTier.MINUTE, MetricTier.QUARTER, start, start + QUARTER
-            )
+        _roll_window(
+            session, MetricTier.MINUTE, MetricTier.QUARTER, QUARTER, QUARTERS_BACK, now
+        )
         if now.minute == 0:
-            for back in range(HOURS_BACK, 0, -1):
-                start = now - back * HOUR
-                _roll(session, MetricTier.QUARTER, MetricTier.HOUR, start, start + HOUR)
+            # Flush the quarters first so the hour rollup reads the latest quarter.
+            session.flush()
+            _roll_window(
+                session, MetricTier.QUARTER, MetricTier.HOUR, HOUR, HOURS_BACK, now
+            )
         session.commit()
 
 
-def _roll(
+def _roll_window(
     session: Session,
     source: MetricTier,
     target: MetricTier,
-    start: datetime,
+    step: timedelta,
+    count: int,
     end: datetime,
 ) -> None:
-    """Save the average of the `source` rows in [start, end) as one `target` row per
-    container and one for the VM.
-    """
-    # Flush the rows of the shorter tier first (the hour reads the last quarter).
-    session.flush()
-    per_container: dict[int, list[ContainerSample]] = {}
-    for row in session.exec(select_samples(ContainerSample, source, start, end)):
-        per_container.setdefault(row.container_id, []).append(row)
-    for container_id, rows in per_container.items():
+    """Save the averages of `source` rows across `[end - count * step, end)`."""
+    window_start = end - count * step
+
+    def bucket_start(when: datetime) -> datetime:
+        return window_start + ((when - window_start) // step) * step
+
+    per_container: dict[tuple[int, datetime], list[ContainerSample]] = {}
+    for row in session.exec(select_samples(ContainerSample, source, window_start, end)):
+        per_container.setdefault((row.container_id, bucket_start(row.time)), []).append(
+            row
+        )
+    for (container_id, start), rows in per_container.items():
         session.merge(container_average(container_id, rows, target, start))
-    vm = list(session.exec(select_samples(VmSample, source, start, end)))
-    if vm:
-        net = [(row.net_rx_bps, row.net_tx_bps) for row in vm]
-        session.merge(vm_average(vm, net, target, start))
+
+    per_vm: dict[datetime, list[VmSample]] = {}
+    for row in session.exec(select_samples(VmSample, source, window_start, end)):
+        per_vm.setdefault(bucket_start(row.time), []).append(row)
+    for start, rows in per_vm.items():
+        net = [(row.net_rx_bps, row.net_tx_bps) for row in rows]
+        session.merge(vm_average(rows, net, target, start))

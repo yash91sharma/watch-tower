@@ -1,7 +1,7 @@
 """HTTP API: routes and SSE. All routes are under /api.
 
-Only /api/health and /api/auth/* are public. All other routes go on the `protected`
-router, which needs a session.
+Only /api/health, /api/auth/* and /api/push/send (bearer token) are public. All other
+routes go on the `protected` router, which needs a session.
 """
 
 from fastapi import APIRouter, Depends

@@ -20,13 +20,13 @@ from wt import clock
 from wt.bus import Bus, Topic
 from wt.db import local_containers
 from wt.db.models import MetricTier
-from wt.docker.client import (
+from wt.docker.inventory import Inventory
+from wt.docker.types import (
     ContainerNotFoundError,
     ContainerStats,
     DockerApi,
     DockerUnavailableError,
 )
-from wt.docker.inventory import Inventory
 from wt.metrics.calc import ContainerValues, container_values, total
 from wt.metrics.store import Network, container_average, roll_up, vm_average
 from wt.metrics.vm import VmCounters, VmReadError, VmValues, read_vm, vm_values
@@ -121,7 +121,11 @@ class Sampler:
             log.warning("Cannot get the container stats: %s", errors[0])
             self.containers, self._last_stats = {}, {}
             return False
-        stats = {name: item for name, item in zip(names, results) if item is not None}
+        stats = {
+            name: item
+            for name, item in zip(names, results, strict=True)
+            if item is not None
+        }
         self.containers = {
             name: container_values(self._last_stats.get(name), item)
             for name, item in stats.items()
@@ -153,13 +157,14 @@ def _save(engine: Engine, minute: _Minute, now: datetime) -> None:
             session.merge(
                 vm_average(minute.vm, minute.net, MetricTier.MINUTE, minute.start)
             )
-        rows = {row.name: row for row in local_containers(session)}
-        for name, polls in minute.containers.items():
-            row = rows.get(name)
-            if row is None or row.id is None:
-                continue  # The row is gone (for example a config import).
-            session.merge(
-                container_average(row.id, polls, MetricTier.MINUTE, minute.start)
-            )
+        if minute.containers:
+            rows = {row.name: row for row in local_containers(session)}
+            for name, polls in minute.containers.items():
+                row = rows.get(name)
+                if row is None or row.id is None:
+                    continue  # The row is gone (for example a config import).
+                session.merge(
+                    container_average(row.id, polls, MetricTier.MINUTE, minute.start)
+                )
         session.commit()
     roll_up(engine, now)

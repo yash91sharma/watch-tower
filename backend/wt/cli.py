@@ -4,20 +4,34 @@ import argparse
 import asyncio
 import json
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
+from pathlib import Path
 
 import uvicorn
 from pydantic import ValidationError
+from sqlalchemy import Engine
 
-from wt.api.push import PushSendIn
-from wt.auth import reset
+from wt.auth import admin, sessions
 from wt.config import Env, configure_logging
 from wt.db import open_db
 from wt.main import create_app
-from wt.notify.messages import Message
-from wt.notify.push import has_subscriptions, send_all
+from wt.notify.messages import PushSendIn
+from wt.notify.push import send_all
 
 PORT = 8000
+_RESET_NEXT_STEP = (
+    "Restart WT (docker restart wt). Then get the setup token from the WT log."
+)
+
+
+@contextmanager
+def _db(data_dir: Path) -> Generator[Engine]:
+    engine = open_db(data_dir)
+    try:
+        yield engine
+    finally:
+        engine.dispose()
 
 
 def serve(_args: argparse.Namespace) -> None:
@@ -40,21 +54,15 @@ def serve(_args: argparse.Namespace) -> None:
 
 def reset_admin(_args: argparse.Namespace) -> None:
     """Delete the admin password, TOTP secret, sessions and push subscriptions."""
-    engine = open_db(Env().data_dir)
-    try:
-        reset.reset_admin(engine)
-    finally:
-        engine.dispose()
-    print(f"The admin is reset. {reset.NEXT_STEP}")
+    with _db(Env().data_dir) as engine:
+        admin.reset_admin(engine)
+    print(f"The admin is reset. {_RESET_NEXT_STEP}")
 
 
 def revoke_sessions(_args: argparse.Namespace) -> None:
     """Delete all login sessions. Keeps the admin password and TOTP secret."""
-    engine = open_db(Env().data_dir)
-    try:
-        reset.revoke_sessions(engine)
-    finally:
-        engine.dispose()
+    with _db(Env().data_dir) as engine:
+        sessions.delete_all_sessions(engine)
     print("All sessions are revoked.")
 
 
@@ -74,22 +82,14 @@ def notify(args: argparse.Namespace) -> None:
         raise SystemExit(2) from None
 
     env = Env()
-    engine = open_db(env.data_dir)
-    try:
-        if not has_subscriptions(engine):
-            print("No device is subscribed to notifications.", file=sys.stderr)
-            raise SystemExit(1)
-        message = Message(
-            title=payload.title,
-            body=payload.body,
-            path=payload.path,
-            priority=payload.priority,
-        )
-        if not asyncio.run(send_all(message, engine, env)):
-            print("No device accepted the notification.", file=sys.stderr)
-            raise SystemExit(1)
-    finally:
-        engine.dispose()
+    with _db(env.data_dir) as engine:
+        status = asyncio.run(send_all(payload.to_message(), engine, env))
+    if status == "no_subscriptions":
+        print("No device is subscribed to notifications.", file=sys.stderr)
+        raise SystemExit(1)
+    if status == "failed":
+        print("No device accepted the notification.", file=sys.stderr)
+        raise SystemExit(1)
     print("Notification sent.")
 
 
@@ -100,7 +100,7 @@ def openapi(_args: argparse.Namespace) -> None:
 
 
 # Subcommand name -> (help text, function).
-COMMANDS: dict[str, tuple[str, Callable[[argparse.Namespace], None]]] = {
+_COMMANDS: dict[str, tuple[str, Callable[[argparse.Namespace], None]]] = {
     "serve": ("Start the API and the workers.", serve),
     "reset-admin": (
         "Delete the admin password, TOTP, sessions and push subscriptions.",
@@ -112,11 +112,11 @@ COMMANDS: dict[str, tuple[str, Callable[[argparse.Namespace], None]]] = {
 }
 
 
-def build_parser() -> argparse.ArgumentParser:
+def _build_parser() -> argparse.ArgumentParser:
     """Make the parser for the `wt` command and its subcommands."""
     parser = argparse.ArgumentParser(prog="wt", description="Watch Tower.")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for name, (help_text, _) in COMMANDS.items():
+    for name, (help_text, _) in _COMMANDS.items():
         sub = subparsers.add_parser(name, help=help_text, description=help_text)
         if name == "notify":
             sub.add_argument("--title", required=True, help="Notification title.")
@@ -137,5 +137,5 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> None:
     """Run the `wt` command. `argv` is for tests. The default is `sys.argv[1:]`."""
-    args = build_parser().parse_args(argv)
-    COMMANDS[args.command][1](args)
+    args = _build_parser().parse_args(argv)
+    _COMMANDS[args.command][1](args)

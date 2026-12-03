@@ -65,9 +65,10 @@ function formValues(values: Settings): Record<string, string> {
 
 function SettingsForm({ values, intervals }: { values: Settings; intervals: number[] }) {
   const queryClient = useQueryClient();
-  // The saved values, to tell if the form has changes. A save gives the new saved values.
-  const [saved, setSaved] = useState(() => formValues(values));
-  const [form, setForm] = useState(saved);
+  // Derive saved values from props so background refetches update the clean form.
+  const saved = formValues(values);
+  const [draft, setDraft] = useState<Record<string, string> | null>(null);
+  const form = draft ?? saved;
   const changed = FIELDS.some(({ key }) => form[key] !== saved[key]);
   // The form sends the text of each input. The backend validates and converts the
   // values (for example "24" to 24, "" to null) and gives an error per field.
@@ -77,9 +78,7 @@ function SettingsForm({ values, intervals }: { values: Settings; intervals: numb
     onSuccess: (result) => {
       queryClient.setQueryData(settingsQuery.queryKey, result);
       // The form shows the values as the backend saved them (for example "024" as "24").
-      const next = formValues(result.values);
-      setSaved(next);
-      setForm(next);
+      setDraft(null);
     },
   });
 
@@ -92,7 +91,7 @@ function SettingsForm({ values, intervals }: { values: Settings; intervals: numb
     <form className="space-y-4" onSubmit={onSubmit}>
       {FIELDS.map(({ key, label, numeric, select }) => {
         const onChange = (event: { target: { value: string } }) => {
-          setForm({ ...form, [key]: event.target.value });
+          setDraft({ ...form, [key]: event.target.value });
           save.reset();
         };
         return select ? (
@@ -113,7 +112,7 @@ function SettingsForm({ values, intervals }: { values: Settings; intervals: numb
             type="button"
             variant="ghost"
             onClick={() => {
-              setForm(saved);
+              setDraft(null);
               save.reset();
             }}
           >

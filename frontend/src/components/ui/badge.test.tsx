@@ -4,19 +4,15 @@ import { expect, test } from "vitest";
 import { Badge } from "@/components/ui/badge";
 
 test("Badge renders a span with its variant", () => {
-  render(<Badge variant="outline">new</Badge>);
+  render(<Badge variant="success">healthy</Badge>);
 
-  const badge = screen.getByText("new");
+  const badge = screen.getByText("healthy");
   expect(badge.tagName).toBe("SPAN");
-  expect(badge).toHaveAttribute("data-variant", "outline");
+  expect(badge).toHaveAttribute("data-variant", "success");
 });
 
-test("Badge with asChild renders its child element", () => {
-  render(
-    <Badge asChild>
-      <a href="/settings">Settings</a>
-    </Badge>,
-  );
+test("Badge defaults to the outline variant", () => {
+  render(<Badge>default</Badge>);
 
-  expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("data-slot", "badge");
+  expect(screen.getByText("default")).toHaveAttribute("data-variant", "outline");
 });

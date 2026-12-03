@@ -8,6 +8,7 @@ examples per route (default 10; set more for a long run).
 """
 
 import os
+import shutil
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -56,6 +57,7 @@ schema.app = app
 def close_engine() -> Iterator[None]:
     yield
     ENGINE.dispose()
+    shutil.rmtree(DATA_DIR, ignore_errors=True)
 
 
 # Push test sends to subscribed endpoints: exclude it so a seeded subscription cannot 502.

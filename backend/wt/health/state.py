@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from wt.db.models import EventKind
-from wt.docker.client import ContainerInfo, DockerEvent
+from wt.docker.types import ContainerInfo, DockerEvent
 
 
 @dataclass

@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, Response
 from starlette.exceptions import HTTPException
 
+from wt.api.deps import is_api_path
 from wt.api.errors import error_response
 
 log = logging.getLogger(__name__)
@@ -33,8 +34,11 @@ def install(app: FastAPI, static_dir: Path) -> None:
 
     async def not_found(request: Request, exc: Exception) -> Response:
         path = request.url.path
-        is_api = path == "/api" or path.startswith("/api/")
-        if request.method in ("GET", "HEAD") and not is_api and index.is_file():
+        if (
+            request.method in ("GET", "HEAD")
+            and not is_api_path(path)
+            and index.is_file()
+        ):
             gzip_ok = _accepts_gzip(request.headers.get("accept-encoding", ""))
             return _file_response(root, path.lstrip("/"), index, gzip_ok)
         if isinstance(exc, HTTPException):

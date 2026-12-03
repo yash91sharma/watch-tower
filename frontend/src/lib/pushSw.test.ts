@@ -1,8 +1,63 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import vm from "node:vm";
+
 import { expect, test, vi } from "vitest";
 
-import { openNotificationTarget, parsePushPayload, safePushPath } from "@/lib/pushSw";
+interface PushSwContext {
+  safePushPath: (raw: unknown) => string;
+  parsePushPayload: (rawText: string | null) => {
+    title: string;
+    options: { body: string; icon: string; badge: string; data: { path: string } };
+  };
+  openNotificationTarget: (
+    clientsApi: {
+      matchAll: (options: { type: "window"; includeUncontrolled: boolean }) => Promise<unknown[]>;
+      openWindow: (url: string) => Promise<unknown>;
+    },
+    scopeUrl: string,
+    rawPath: unknown,
+  ) => Promise<void>;
+  listeners: Map<string, (event: unknown) => void>;
+  showNotification: ReturnType<typeof vi.fn>;
+  matchAll: ReturnType<typeof vi.fn>;
+  openWindow: ReturnType<typeof vi.fn>;
+}
+
+function loadPushSw(): PushSwContext {
+  const source = readFileSync(join(process.cwd(), "public", "push-sw.js"), "utf8");
+  const listeners = new Map<string, (event: unknown) => void>();
+  const showNotification = vi.fn().mockResolvedValue(undefined);
+  const matchAll = vi.fn().mockResolvedValue([]);
+  const openWindow = vi.fn().mockResolvedValue(undefined);
+  const selfStub = {
+    addEventListener: (name: string, fn: (event: unknown) => void) => {
+      listeners.set(name, fn);
+    },
+    registration: {
+      scope: "https://wt.test/",
+      showNotification,
+    },
+    clients: { matchAll, openWindow },
+  };
+  const sandbox = { self: selfStub, URL };
+  vm.runInNewContext(source, sandbox, { filename: "public/push-sw.js" });
+  const exports = sandbox as unknown as Pick<
+    PushSwContext,
+    "safePushPath" | "parsePushPayload" | "openNotificationTarget"
+  >;
+  return {
+    ...exports,
+    listeners,
+    showNotification,
+    matchAll,
+    openWindow,
+  };
+}
 
 test("safePushPath allows only relative WT paths", () => {
+  const { safePushPath } = loadPushSw();
+
   expect(safePushPath("/containers/web")).toBe("/containers/web");
   expect(safePushPath("/apps?group=demo")).toBe("/apps?group=demo");
   expect(safePushPath("https://evil.example")).toBe("/");
@@ -13,6 +68,8 @@ test("safePushPath allows only relative WT paths", () => {
 });
 
 test("parsePushPayload formats valid JSON and falls back on bad input", () => {
+  const { parsePushPayload } = loadPushSw();
+
   expect(
     parsePushPayload(
       JSON.stringify({ title: "web is unhealthy", body: "Health check failed", path: "/containers/web" }),
@@ -59,6 +116,7 @@ test("parsePushPayload formats valid JSON and falls back on bad input", () => {
 });
 
 test("openNotificationTarget navigates and focuses an open same-origin client", async () => {
+  const { openNotificationTarget } = loadPushSw();
   const navigate = vi.fn().mockResolvedValue(undefined);
   const focus = vi.fn().mockResolvedValue(undefined);
   const openWindow = vi.fn().mockResolvedValue(undefined);
@@ -78,6 +136,7 @@ test("openNotificationTarget navigates and focuses an open same-origin client", 
 });
 
 test("openNotificationTarget focuses client without navigate method or opens a new window", async () => {
+  const { openNotificationTarget } = loadPushSw();
   const focus = vi.fn().mockResolvedValue(undefined);
   const openWindow = vi.fn().mockResolvedValue(undefined);
 
@@ -100,4 +159,45 @@ test("openNotificationTarget focuses client without navigate method or opens a n
     "https://evil.example",
   );
   expect(openWindow).toHaveBeenCalledWith("https://wt.test/");
+});
+
+test("push and notificationclick listeners wire to registration and clients", async () => {
+  const sw = loadPushSw();
+  const pending: Promise<unknown>[] = [];
+  const waitUntil = (promise: Promise<unknown>) => {
+    pending.push(promise);
+  };
+
+  sw.listeners.get("push")?.({
+    data: { text: () => JSON.stringify({ title: "Alert", body: "Disk full", path: "/apps" }) },
+    waitUntil,
+  });
+  sw.listeners.get("push")?.({ data: null, waitUntil });
+
+  const close = vi.fn();
+  sw.listeners.get("notificationclick")?.({
+    notification: { close, data: { path: "/apps" } },
+    waitUntil,
+  });
+  sw.listeners.get("notificationclick")?.({
+    notification: { close, data: null },
+    waitUntil,
+  });
+  await Promise.all(pending);
+
+  expect(sw.showNotification).toHaveBeenCalledWith("Alert", {
+    body: "Disk full",
+    icon: "/pwa-192.png",
+    badge: "/badge-96.png",
+    data: { path: "/apps" },
+  });
+  expect(sw.showNotification).toHaveBeenCalledWith("Watch Tower", {
+    body: "",
+    icon: "/pwa-192.png",
+    badge: "/badge-96.png",
+    data: { path: "/" },
+  });
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(sw.openWindow).toHaveBeenCalledWith("https://wt.test/apps");
+  expect(sw.openWindow).toHaveBeenCalledWith("https://wt.test/");
 });

@@ -9,7 +9,7 @@ import os
 import re
 import struct
 from dataclasses import dataclass
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import SplitResult
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -18,21 +18,15 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from wt.net import is_safe_outbound_url, same_origin
+from wt.net import format_origin, is_safe_outbound_url, parse_http_url, same_origin
 
 MAX_ENDPOINT_LENGTH = 2048
 VAPID_TTL_SECONDS = 43_200
 VAPID_SUBJECT = "https://github.com/yash91sharma/watch-tower"
 
 _B64URL = re.compile(r"^[A-Za-z0-9_-]+$")
-_DEFAULT_PORTS = {"http": 80, "https": 443}
 _EXACT_PUSH_HOSTS = {"fcm.googleapis.com", "updates.push.services.mozilla.com"}
 _WILDCARD_PUSH_SUFFIXES = (".push.apple.com", ".notify.windows.com")
-_JWT_HEADER = (
-    base64.urlsafe_b64encode(b'{"typ":"JWT","alg":"ES256"}')
-    .rstrip(b"=")
-    .decode("ascii")
-)
 _RECORD_SIZE = 4096
 
 
@@ -55,6 +49,9 @@ def b64url_decode(text: str) -> bytes:
         raise WebPushError("Invalid base64url value")
     padding = "=" * (-len(text) % 4)
     return base64.urlsafe_b64decode(text + padding)
+
+
+_JWT_HEADER = b64url_encode(b'{"typ":"JWT","alg":"ES256"}')
 
 
 def generate_vapid_keys() -> VapidKeys:
@@ -113,24 +110,14 @@ def encrypt_payload(plaintext: bytes, p256dh: str, auth: str) -> bytes:
     salt = os.urandom(16)
     shared_secret = as_private.exchange(ec.ECDH(), ua_public)
 
-    ikm = HKDF(
-        algorithm=hashes.SHA256(),
-        length=32,
-        salt=auth_bytes,
-        info=b"WebPush: info\x00" + ua_public_bytes + as_public_bytes,
-    ).derive(shared_secret)
-    cek = HKDF(
-        algorithm=hashes.SHA256(),
-        length=16,
-        salt=salt,
-        info=b"Content-Encoding: aes128gcm\x00",
-    ).derive(ikm)
-    nonce = HKDF(
-        algorithm=hashes.SHA256(),
-        length=12,
-        salt=salt,
-        info=b"Content-Encoding: nonce\x00",
-    ).derive(ikm)
+    ikm = _hkdf(
+        32,
+        auth_bytes,
+        b"WebPush: info\x00" + ua_public_bytes + as_public_bytes,
+        shared_secret,
+    )
+    cek = _hkdf(16, salt, b"Content-Encoding: aes128gcm\x00", ikm)
+    nonce = _hkdf(12, salt, b"Content-Encoding: nonce\x00", ikm)
 
     ciphertext = AESGCM(cek).encrypt(nonce, plaintext + b"\x02", None)
     header = (
@@ -142,14 +129,9 @@ def encrypt_payload(plaintext: bytes, p256dh: str, auth: str) -> bytes:
 def endpoint_origin(endpoint: str) -> str:
     """Return `<scheme>://<host>[:<non-default-port>]` for VAPID `aud`."""
     parsed = _parse_endpoint(endpoint)
-    if parsed is None or parsed.hostname is None:
+    if parsed is None:
         raise WebPushError("Invalid push endpoint")
-    host = parsed.hostname.lower()
-    formatted_host = f"[{host}]" if ":" in host else host
-    port = parsed.port
-    if port is not None and port != _DEFAULT_PORTS[parsed.scheme]:
-        return f"{parsed.scheme}://{formatted_host}:{port}"
-    return f"{parsed.scheme}://{formatted_host}"
+    return format_origin(parsed)
 
 
 def is_valid_push_endpoint(
@@ -161,13 +143,19 @@ def is_valid_push_endpoint(
     parsed = _parse_endpoint(endpoint)
     if parsed is None or parsed.hostname is None:
         return False
-    base = f"{parsed.scheme}://{parsed.netloc}"
+    base = format_origin(parsed)
     if push_test_url is not None:
         return same_origin(base, push_test_url)
     host = parsed.hostname.rstrip(".").lower()
     if parsed.scheme != "https" or not _is_allowed_push_host(host):
         return False
     return is_safe_outbound_url(base, docker_host)
+
+
+def _hkdf(length: int, salt: bytes, info: bytes, secret: bytes) -> bytes:
+    return HKDF(algorithm=hashes.SHA256(), length=length, salt=salt, info=info).derive(
+        secret
+    )
 
 
 def _decode_subscription_keys(
@@ -191,20 +179,9 @@ def _decode_subscription_keys(
 
 
 def _parse_endpoint(endpoint: str) -> SplitResult | None:
-    if not endpoint or len(endpoint) > MAX_ENDPOINT_LENGTH:
+    if len(endpoint) > MAX_ENDPOINT_LENGTH:
         return None
-    if any(char.isspace() or ord(char) < 32 for char in endpoint):
-        return None
-    try:
-        parsed = urlsplit(endpoint)
-        _ = parsed.port
-    except ValueError:
-        return None
-    if parsed.scheme not in _DEFAULT_PORTS or not parsed.hostname:
-        return None
-    if parsed.username is not None or parsed.password is not None or parsed.fragment:
-        return None
-    return parsed
+    return parse_http_url(endpoint, allow_query=True)
 
 
 def _is_allowed_push_host(host: str) -> bool:

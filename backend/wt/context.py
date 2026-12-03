@@ -10,9 +10,9 @@ from wt.auth.limit import LoginLimit
 from wt.auth.setup_token import SetupToken
 from wt.bus import Bus
 from wt.config import Env
-from wt.docker.client import DockerApi
 from wt.docker.connection import DockerState
 from wt.docker.inventory import Inventory
+from wt.docker.types import DockerApi
 from wt.health.monitor import HealthMonitor
 from wt.metrics.sampler import Sampler
 from wt.versions.check import CheckRunner

@@ -6,11 +6,11 @@ from pathlib import Path
 import httpx
 import pytest
 import respx
+from fakes.push.crypto import decrypt_aes128gcm, make_subscriber
 from pydantic import SecretStr
 from sqlalchemy import Engine
 from sqlmodel import Session
 
-from tests.unit.notify.test_webpush import decrypt_aes128gcm, make_subscriber
 from wt.clock import FakeClock
 from wt.config import Env
 from wt.crypto import ENCRYPTED_PREFIX
@@ -23,7 +23,6 @@ from wt.notify.push import (
     delete_subscription,
     endpoint_hash,
     get_or_create_vapid,
-    has_subscriptions,
     list_subscriptions,
     save_subscription,
     send_all,
@@ -72,9 +71,9 @@ def test_subscription_crud_upsert_sealing_and_limit(
     _, p256dh, auth = make_subscriber()
     endpoint = f"{TEST_URL}/sub/1"
 
-    assert has_subscriptions(db_engine) is False
+    assert list_subscriptions(db_engine) == []
     item = save_subscription(db_engine, endpoint, p256dh, auth, "Pixel 10 Pro", key)
-    assert has_subscriptions(db_engine) is True
+    assert len(list_subscriptions(db_engine)) == 1
     assert item.endpoint_hash == endpoint_hash(endpoint)
     assert item.label == "Pixel 10 Pro"
 
@@ -107,7 +106,7 @@ def test_subscription_crud_upsert_sealing_and_limit(
 
 async def test_zero_subscriptions_makes_no_http_calls(db_engine: Engine) -> None:
     with respx.mock:
-        assert await send_all(MESSAGE, db_engine, make_env()) is False
+        assert await send_all(MESSAGE, db_engine, make_env()) == "no_subscriptions"
 
 
 async def test_send_all_encrypts_sets_headers_and_prunes_stale_rows(
@@ -138,7 +137,7 @@ async def test_send_all_encrypts_sets_headers_and_prunes_stale_rows(
 
         sent = await send_all(MESSAGE, db_engine, env)
 
-    assert sent is True
+    assert sent == "sent"
     request = ok_route.calls.last.request
     assert request.headers["Content-Encoding"] == "aes128gcm"
     assert request.headers["Content-Type"] == "application/octet-stream"
@@ -162,7 +161,7 @@ async def test_default_priority_uses_normal_urgency(db_engine: Engine) -> None:
     with respx.mock:
         route = respx.post(f"{TEST_URL}/sub/1").mock(return_value=httpx.Response(201))
 
-        assert await send_all(normal, db_engine, make_env()) is True
+        assert await send_all(normal, db_engine, make_env()) == "sent"
 
     assert route.calls.last.request.headers["Urgency"] == "normal"
 
@@ -188,7 +187,7 @@ async def test_all_failed_deliveries_return_false(
                 side_effect=httpx.ReadTimeout("timeout")
             )
 
-        assert await send_all(MESSAGE, db_engine, make_env()) is False
+        assert await send_all(MESSAGE, db_engine, make_env()) == "failed"
 
     if failure == "410":
         assert list_subscriptions(db_engine) == []
@@ -207,7 +206,7 @@ async def test_wrong_secret_key_returns_false_and_logs_error(
 
     sent = await send_all(MESSAGE, db_engine, make_env(SecretStr("wrong")))
 
-    assert sent is False
+    assert sent == "failed"
     assert "Cannot open Web Push secrets" in caplog.text
 
 
@@ -220,5 +219,31 @@ async def test_blocked_endpoint_at_send_time_is_skipped(
     # Without push_test_url, an http:// endpoint is blocked.
     sent = await send_all(MESSAGE, db_engine, make_env(push_test_url=None))
 
-    assert sent is False
+    assert sent == "failed"
     assert "Blocked Web Push endpoint" in caplog.text
+
+
+async def test_corrupt_subscription_keys_do_not_abort_other_devices(
+    db_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    _, pub_ok, auth_ok = make_subscriber()
+    bad = save_subscription(
+        db_engine, f"{TEST_URL}/sub/bad", pub_ok, auth_ok, "Corrupt", None
+    )
+    save_subscription(db_engine, f"{TEST_URL}/sub/ok", pub_ok, auth_ok, "Good", None)
+    with Session(db_engine) as session:
+        row = session.get(PushSubscription, bad.id)
+        assert row is not None
+        row.p256dh = "not-valid-base64-key"
+        session.add(row)
+        session.commit()
+
+    with respx.mock:
+        ok_route = respx.post(f"{TEST_URL}/sub/ok").mock(
+            return_value=httpx.Response(201)
+        )
+        sent = await send_all(MESSAGE, db_engine, make_env())
+
+    assert sent == "sent"
+    assert ok_route.called
+    assert "Cannot encrypt Web Push message" in caplog.text

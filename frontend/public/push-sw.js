@@ -1,5 +1,4 @@
 // Web Push handlers imported by the Workbox service worker (`pwa.config.ts`).
-// Pure logic mirrors `src/lib/pushSw.ts`.
 
 function safePushPath(raw) {
   if (typeof raw !== "string") return "/";

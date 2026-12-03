@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from tests.docker.env import PROXY_URL, VERSIONED_SOURCE
+from tests.docker.env import PROXY_TCP_URL, VERSIONED_SOURCE
 from wt.docker.client import DockerClient
 
 pytestmark = [pytest.mark.docker, pytest.mark.anyio]
@@ -13,7 +13,7 @@ pytestmark = [pytest.mark.docker, pytest.mark.anyio]
 async def test_ping_list_and_inspect_through_the_proxy(
     docker_env: dict[str, str],
 ) -> None:
-    client = DockerClient(PROXY_URL.replace("http://", "tcp://"))
+    client = DockerClient(PROXY_TCP_URL)
     try:
         await client.ping()
         names = {
@@ -34,7 +34,7 @@ async def test_ping_list_and_inspect_through_the_proxy(
 
 async def test_stats_through_the_proxy_are_fast(docker_env: dict[str, str]) -> None:
     assert docker_env
-    client = DockerClient(PROXY_URL.replace("http://", "tcp://"))
+    client = DockerClient(PROXY_TCP_URL)
     try:
         await client.stats("wt_test_healthy")  # The first call opens the connection.
         start = time.perf_counter()

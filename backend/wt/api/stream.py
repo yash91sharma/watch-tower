@@ -1,8 +1,8 @@
 """GET /api/stream: one SSE stream with live updates for the UI.
 
 On connect it sends the current Docker connection state first. Then it sends the bus
-messages for `container`, `check`, `docker` and `metrics`. After 15 s with no message it sends a
-keep-alive comment. After a reconnect, the UI gets all data again.
+messages for `container`, `check`, `docker` and `metrics`. Every 15 s it checks that
+the session is still valid, and sends a keep-alive comment when no message arrived.
 """
 
 import asyncio
@@ -15,32 +15,23 @@ from sqlalchemy import Engine
 
 from wt import clock
 from wt.api.deps import Ctx, SessionCookie
+from wt.api.sse import (
+    SESSION_CHECK_SECONDS,
+    cancel_tasks,
+    is_revoked,
+    session_is_valid,
+    sse_response,
+)
 from wt.auth import sessions
 from wt.bus import Message, Subscription, Topic
 
 router = APIRouter(tags=["stream"])
 
-KEEP_ALIVE_SECONDS = 15
 TOPICS = (Topic.CONTAINER, Topic.CHECK, Topic.DOCKER, Topic.METRICS)
 
 
-def is_revoked(message: Message, token_hash: str) -> bool:
-    """True if an auth revocation event applies to `token_hash` (or all sessions)."""
-    revoked = message.data.get("token_hash")
-    return revoked is None or revoked == token_hash
-
-
-def sse(message: Message) -> str:
+def _sse(message: Message) -> str:
     return f"event: {message.topic.value}\ndata: {json.dumps(dict(message.data))}\n\n"
-
-
-def sse_response(events: AsyncGenerator[str]) -> StreamingResponse:
-    """An SSE response. No cache, and no buffer in a reverse proxy."""
-    return StreamingResponse(
-        events,
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
 
 
 @router.get("/stream", response_class=StreamingResponse)
@@ -56,28 +47,30 @@ async def _events(
 ) -> AsyncGenerator[str]:
     """Run until the client goes (Starlette cancels it) or the session ends."""
     with subscription:
-        yield sse(first)
-        next_message = asyncio.ensure_future(subscription.get())
+        yield _sse(first)
+        next_message = asyncio.create_task(subscription.get())
+        tick = asyncio.create_task(clock.sleep(SESSION_CHECK_SECONDS))
+        idle = True
         try:
             while True:
-                keep_alive = asyncio.ensure_future(clock.sleep(KEEP_ALIVE_SECONDS))
                 done, _ = await asyncio.wait(
-                    {next_message, keep_alive}, return_when=asyncio.FIRST_COMPLETED
+                    {next_message, tick}, return_when=asyncio.FIRST_COMPLETED
                 )
-                keep_alive.cancel()
                 if next_message in done:
                     message = next_message.result()
-                    next_message = asyncio.ensure_future(subscription.get())
+                    next_message = asyncio.create_task(subscription.get())
                     if message.topic is Topic.AUTH:
                         if is_revoked(message, token_hash):
                             return
-                        continue
-                    yield sse(message)
-                else:
-                    if not await asyncio.to_thread(
-                        sessions.is_session_valid, engine, token_hash
-                    ):
+                    else:
+                        idle = False
+                        yield _sse(message)
+                if tick in done:
+                    if not await session_is_valid(engine, token_hash):
                         return
-                    yield ": keep-alive\n\n"
+                    if idle:
+                        yield ": keep-alive\n\n"
+                    idle = True
+                    tick = asyncio.create_task(clock.sleep(SESSION_CHECK_SECONDS))
         finally:
-            next_message.cancel()
+            await cancel_tasks(next_message, tick)

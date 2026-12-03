@@ -3,15 +3,11 @@
 import json
 import os
 import socket
-import struct
 
 import pytest
-from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from fakes.push.crypto import decrypt_aes128gcm, make_subscriber, verify_vapid
 
 from wt.notify.webpush import (
     MAX_ENDPOINT_LENGTH,
@@ -28,58 +24,6 @@ from wt.notify.webpush import (
     validate_subscription_keys,
     vapid_auth_header,
 )
-
-
-def make_subscriber() -> tuple[ec.EllipticCurvePrivateKey, str, str]:
-    """Make a browser subscriber keypair and auth secret."""
-    private = ec.generate_private_key(ec.SECP256R1())
-    public = private.public_key().public_bytes(
-        Encoding.X962, PublicFormat.UncompressedPoint
-    )
-    auth = os.urandom(16)
-    return private, b64url_encode(public), b64url_encode(auth)
-
-
-def decrypt_aes128gcm(
-    body: bytes, ua_private: ec.EllipticCurvePrivateKey, auth_b64: str
-) -> bytes:
-    """Browser-side RFC 8291 + RFC 8188 single-record decryption."""
-    salt = body[:16]
-    (rs,) = struct.unpack(">I", body[16:20])
-    assert rs == 4096
-    idlen = body[20]
-    assert idlen == 65
-    as_public_bytes = body[21 : 21 + idlen]
-    ciphertext = body[21 + idlen :]
-
-    as_public = ec.EllipticCurvePublicKey.from_encoded_point(
-        ec.SECP256R1(), as_public_bytes
-    )
-    ua_public_bytes = ua_private.public_key().public_bytes(
-        Encoding.X962, PublicFormat.UncompressedPoint
-    )
-    shared = ua_private.exchange(ec.ECDH(), as_public)
-    ikm = HKDF(
-        algorithm=hashes.SHA256(),
-        length=32,
-        salt=b64url_decode(auth_b64),
-        info=b"WebPush: info\x00" + ua_public_bytes + as_public_bytes,
-    ).derive(shared)
-    cek = HKDF(
-        algorithm=hashes.SHA256(),
-        length=16,
-        salt=salt,
-        info=b"Content-Encoding: aes128gcm\x00",
-    ).derive(ikm)
-    nonce = HKDF(
-        algorithm=hashes.SHA256(),
-        length=12,
-        salt=salt,
-        info=b"Content-Encoding: nonce\x00",
-    ).derive(ikm)
-    padded = AESGCM(cek).decrypt(nonce, ciphertext, None)
-    assert padded.endswith(b"\x02")
-    return padded[:-1]
 
 
 def test_b64url_round_trip_and_validation() -> None:
@@ -107,27 +51,15 @@ def test_generate_vapid_keys_and_sign_jwt() -> None:
     assert header.startswith("vapid t=")
     assert header.endswith(f", k={keys.public_key}")
 
+    assert verify_vapid(header, "https://fcm.googleapis.com") == keys.public_key
     token = header.removeprefix("vapid t=").partition(", k=")[0]
-    head_b64, claims_b64, sig_b64 = token.split(".")
+    head_b64, claims_b64, _ = token.split(".")
     assert json.loads(b64url_decode(head_b64)) == {"typ": "JWT", "alg": "ES256"}
     assert json.loads(b64url_decode(claims_b64)) == {
         "aud": "https://fcm.googleapis.com",
         "exp": 1_700_000_000 + VAPID_TTL_SECONDS,
         "sub": VAPID_SUBJECT,
     }
-
-    sig = b64url_decode(sig_b64)
-    assert len(sig) == 64
-    r = int.from_bytes(sig[:32], "big")
-    s = int.from_bytes(sig[32:], "big")
-    public_key = ec.EllipticCurvePublicKey.from_encoded_point(
-        ec.SECP256R1(), b64url_decode(keys.public_key)
-    )
-    public_key.verify(
-        encode_dss_signature(r, s),
-        f"{head_b64}.{claims_b64}".encode("ascii"),
-        ec.ECDSA(hashes.SHA256()),
-    )
 
 
 def test_vapid_invalid_private_key_fails() -> None:
