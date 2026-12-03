@@ -51,6 +51,7 @@ async def summarize(
 
     Else the keyword severity and an empty summary (the UI shows the release notes only).
     """
+    floor = keyword_severity(notes)
     # No notes (Docker Hub): the LLM has nothing to read.
     if notes and settings.llm_url and settings.llm_model:
         result = await complete(
@@ -61,5 +62,8 @@ async def summarize(
             docker_host,
         )
         if result is not None:
-            return result
-    return LlmResult(severity=keyword_severity(notes), summary="")
+            severity = (
+                Severity.CRITICAL if floor is Severity.CRITICAL else result.severity
+            )
+            return LlmResult(severity=severity, summary=result.summary)
+    return LlmResult(severity=floor, summary="")
