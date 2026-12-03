@@ -4,6 +4,7 @@ WT asks for JSON that matches a strict schema: {severity, summary}. On any error
 a warning and gives no result. Then it shows the release notes only.
 """
 
+import asyncio
 import logging
 from typing import Any
 
@@ -11,7 +12,7 @@ import httpx
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from wt.db.models import Severity
-from wt.net import is_safe_outbound_url
+from wt.net import is_safe_outbound_url, safe_async_transport
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ async def complete(
     docker_host: str | None = None,
 ) -> LlmResult | None:
     """Ask the LLM. Give the checked result, or None on any error."""
-    if not is_safe_outbound_url(url, docker_host):
+    if not await asyncio.to_thread(is_safe_outbound_url, url, docker_host):
         log.warning("Blocked the LLM URL: the host is not allowed")
         return None
     headers = (
@@ -65,7 +66,10 @@ async def complete(
     }
     try:
         async with httpx.AsyncClient(
-            timeout=TIMEOUT_SECONDS, follow_redirects=False
+            timeout=TIMEOUT_SECONDS,
+            follow_redirects=False,
+            trust_env=False,
+            transport=safe_async_transport(docker_host),
         ) as client:
             response = await client.post(
                 f"{url}/v1/chat/completions", json=body, headers=headers

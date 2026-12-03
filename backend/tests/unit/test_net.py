@@ -1,10 +1,19 @@
 """Tests for wt.net: outbound URL safety and origin matching."""
 
 import socket
+from ipaddress import IPv4Address
 
+import httpcore
 import pytest
+from httpcore._backends.anyio import AnyIOBackend
 
-from wt.net import is_safe_outbound_url, same_origin
+from wt.net import (
+    _SafeNetworkBackend,  # pyright: ignore[reportPrivateUsage]
+    is_safe_outbound_url,
+    resolve_safe_ip,
+    safe_async_transport,
+    same_origin,
+)
 
 AddrInfo = list[tuple[int, int, int, str, tuple[str, int]]]
 
@@ -40,6 +49,7 @@ def fake_resolve(mapping: dict[str, list[str]]):
         "http://169.254.169.254/latest/meta-data",
         "http://[fe80::1]:8080",
         "http://0.0.0.0:8000",
+        "http://0.0.0.1:8000",
         "http://[::]:8000",
         "http://224.0.0.1",
         "ftp://push.example.com",
@@ -68,10 +78,34 @@ def test_allowed_urls_pass(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         socket,
         "getaddrinfo",
-        fake_resolve({"ollama": ["172.18.0.4"], "llm": ["172.18.0.5"]}),
+        fake_resolve(
+            {
+                "push.example.com": ["93.184.216.34"],
+                "ollama": ["172.18.0.4"],
+                "llm": ["172.18.0.5"],
+            }
+        ),
     )
 
     assert is_safe_outbound_url(url) is True
+
+
+def test_dns_failure_fails_closed_unless_optional(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", fake_resolve({}))
+
+    assert is_safe_outbound_url("https://missing.example") is False
+    assert is_safe_outbound_url("https://missing.example", require_dns=False) is True
+    assert (
+        is_safe_outbound_url("http://192.168.1.20", "tcp://missing-proxy:2375") is False
+    )
+    assert (
+        is_safe_outbound_url(
+            "http://192.168.1.20", "tcp://missing-proxy:2375", require_dns=False
+        )
+        is True
+    )
 
 
 def test_dns_to_blocked_ip_fails(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -108,8 +142,61 @@ def test_docker_host_name_and_ip_are_blocked(monkeypatch: pytest.MonkeyPatch) ->
 
     assert is_safe_outbound_url("http://wt-socket-proxy:2375", docker_host) is False
     assert is_safe_outbound_url("http://172.20.0.2:2375", docker_host) is False
+    assert is_safe_outbound_url("http://[::ffff:172.20.0.2]:2375", docker_host) is False
     assert is_safe_outbound_url("http://alias.local:2375", docker_host) is False
+    assert (
+        is_safe_outbound_url("http://172.20.0.2:2375", "TCP://wt-socket-proxy:2375")
+        is False
+    )
     assert is_safe_outbound_url("http://ollama", docker_host) is True
+
+
+def test_resolve_safe_ip_and_transport_pin_checked_ip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        fake_resolve({"ollama": ["172.18.0.4"], "wt-socket-proxy": ["172.20.0.2"]}),
+    )
+
+    assert resolve_safe_ip("ollama", "tcp://wt-socket-proxy:2375") == IPv4Address(
+        "172.18.0.4"
+    )
+    assert resolve_safe_ip("", None) is None
+    assert resolve_safe_ip("localhost", None) is None
+    assert resolve_safe_ip("wt-socket-proxy", "tcp://wt-socket-proxy:2375") is None
+    assert resolve_safe_ip("missing.example", None) is None
+    assert resolve_safe_ip("::ffff:172.20.0.2", "tcp://wt-socket-proxy:2375") is None
+
+
+@pytest.mark.anyio
+async def test_safe_network_backend_dials_pinned_ip_and_blocks_unsafe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        fake_resolve({"ollama": ["172.18.0.4"], "rebind.example": ["127.0.0.1"]}),
+    )
+    dialed: list[tuple[str, int]] = []
+
+    async def fake_connect_tcp(
+        self: object, host: str, port: int, **kwargs: object
+    ) -> object:
+        dialed.append((host, port))
+        return object()
+
+    monkeypatch.setattr(AnyIOBackend, "connect_tcp", fake_connect_tcp)
+    transport = safe_async_transport("tcp://172.20.0.2:2375")
+    backend = transport._pool._network_backend  # pyright: ignore[reportPrivateUsage]
+    assert isinstance(backend, _SafeNetworkBackend)
+
+    await backend.connect_tcp("ollama", 11434)
+    assert dialed == [("172.18.0.4", 11434)]
+
+    with pytest.raises(httpcore.ConnectError, match="Blocked outbound host"):
+        await backend.connect_tcp("rebind.example", 80)
 
 
 def test_unix_docker_host_does_not_block_http_targets(

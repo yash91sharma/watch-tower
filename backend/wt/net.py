@@ -5,12 +5,20 @@ addresses stay allowed. Loopback, link-local (cloud metadata), unspecified, mult
 the configured Docker socket proxy host are blocked.
 """
 
+import asyncio
 import socket
-from ipaddress import IPv4Address, IPv6Address, ip_address
+from collections.abc import Iterable
+from ipaddress import IPv4Address, IPv4Network, IPv6Address, ip_address
 from urllib.parse import SplitResult, urlsplit
 
+import httpcore
+import httpx
+from httpcore._backends.anyio import AnyIOBackend
+from httpcore._backends.base import SOCKET_OPTION
+
 DEFAULT_PORTS = {"http": 80, "https": 443}
-_DOCKER_TCP_SCHEMES = ("tcp://", "http://", "https://")
+_DOCKER_TCP_SCHEMES = frozenset({"tcp", "http", "https"})
+_THIS_NETWORK = IPv4Network("0.0.0.0/8")
 
 _IpAddress = IPv4Address | IPv6Address
 
@@ -52,18 +60,58 @@ def same_origin(first: str, second: str) -> bool:
     return _origin(left) == _origin(right)
 
 
-def is_safe_outbound_url(url: str, docker_host: str | None = None) -> bool:
+def is_safe_outbound_url(
+    url: str,
+    docker_host: str | None = None,
+    *,
+    require_dns: bool = True,
+) -> bool:
     """True if `url` is a valid HTTP(S) URL that does not target a blocked host or IP."""
     parsed = parse_http_url(url)
     if parsed is None or parsed.hostname is None:
         return False
-    host = parsed.hostname.rstrip(".").lower()
-    if host == "localhost" or host.endswith(".localhost"):
-        return False
-    docker_name, docker_ips = _docker_host_target(docker_host)
-    if docker_name is not None and host == docker_name:
-        return False
-    return not any(_is_blocked_ip(ip) or ip in docker_ips for ip in _resolve_ips(host))
+    return _check_host(parsed.hostname, docker_host, require_dns=require_dns)[0]
+
+
+def resolve_safe_ip(host: str, docker_host: str | None = None) -> _IpAddress | None:
+    """Resolve `host` once, verify SSRF rules fail-closed, and return the first safe IP."""
+    ok, ip = _check_host(host, docker_host, require_dns=True)
+    return ip if ok else None
+
+
+class _SafeNetworkBackend(AnyIOBackend):
+    """Connects TCP only to a DNS-resolved IP that passes SSRF checks (no rebinding)."""
+
+    def __init__(self, docker_host: str | None = None) -> None:
+        self._docker_host = docker_host
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
+    ) -> httpcore.AsyncNetworkStream:
+        ip = await asyncio.to_thread(resolve_safe_ip, host, self._docker_host)
+        if ip is None:
+            raise httpcore.ConnectError(f"Blocked outbound host: {host}")
+        return await super().connect_tcp(
+            str(ip),
+            port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
+        )
+
+
+def safe_async_transport(
+    docker_host: str | None = None,
+) -> httpx.AsyncHTTPTransport:
+    """Async HTTP transport that checks SSRF rules and dials the pinned IP."""
+    transport = httpx.AsyncHTTPTransport()
+    transport._pool._network_backend = _SafeNetworkBackend(docker_host)  # pyright: ignore[reportPrivateUsage]
+    return transport
 
 
 def _origin(parsed: SplitResult) -> tuple[str, str, int]:
@@ -72,31 +120,62 @@ def _origin(parsed: SplitResult) -> tuple[str, str, int]:
     return parsed.scheme, parsed.hostname.lower(), port
 
 
-def _is_blocked_ip(ip: _IpAddress) -> bool:
+def _canonical_ip(ip: _IpAddress) -> _IpAddress:
     if isinstance(ip, IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast
+        return ip.ipv4_mapped
+    return ip
 
 
-def _resolve_ips(host: str) -> set[_IpAddress]:
+def _is_blocked_ip(ip: _IpAddress) -> bool:
+    return (
+        ip.is_loopback
+        or ip.is_link_local
+        or ip.is_unspecified
+        or ip.is_multicast
+        or (isinstance(ip, IPv4Address) and ip in _THIS_NETWORK)
+    )
+
+
+def _resolve_ips(host: str) -> list[_IpAddress]:
     try:
-        return {ip_address(host)}
+        return [_canonical_ip(ip_address(host))]
     except ValueError:
         pass
     try:
         infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
     except OSError:
-        return set()
-    return {ip_address(str(info[4][0])) for info in infos}
+        return []
+    return list(
+        dict.fromkeys(_canonical_ip(ip_address(str(info[4][0]))) for info in infos)
+    )
 
 
 def _docker_host_target(
     docker_host: str | None,
 ) -> tuple[str | None, set[_IpAddress]]:
-    if not docker_host or not docker_host.startswith(_DOCKER_TCP_SCHEMES):
+    if not docker_host:
         return None, set()
-    hostname = urlsplit(docker_host).hostname
-    if not hostname:
+    parsed = urlsplit(docker_host)
+    if parsed.scheme not in _DOCKER_TCP_SCHEMES or not parsed.hostname:
         return None, set()
-    name = hostname.rstrip(".").lower()
-    return name, _resolve_ips(name)
+    name = parsed.hostname.rstrip(".").lower()
+    return name, set(_resolve_ips(name))
+
+
+def _check_host(
+    raw_host: str, docker_host: str | None, *, require_dns: bool
+) -> tuple[bool, _IpAddress | None]:
+    host = raw_host.rstrip(".").lower()
+    if not host or host == "localhost" or host.endswith(".localhost"):
+        return False, None
+    docker_name, docker_ips = _docker_host_target(docker_host)
+    if docker_name is not None and host == docker_name:
+        return False, None
+    if require_dns and docker_name is not None and not docker_ips:
+        return False, None
+    ips = _resolve_ips(host)
+    if not ips:
+        return (not require_dns), None
+    if any(_is_blocked_ip(ip) or ip in docker_ips for ip in ips):
+        return False, None
+    return True, ips[0]

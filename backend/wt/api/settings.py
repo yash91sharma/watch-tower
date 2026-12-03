@@ -3,6 +3,7 @@
 from typing import Literal
 
 from fastapi import APIRouter
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel
 
 from wt.api.deps import Ctx
@@ -14,6 +15,7 @@ from wt.config import (
     load_settings,
     save_settings,
 )
+from wt.net import is_safe_outbound_url
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -51,6 +53,15 @@ def settings_out(env: Env, values: Settings) -> SettingsOut:
     )
 
 
+def llm_url_error(url: str | None, env: Env) -> str | None:
+    """Return an error text if `url` targets a blocked host, else None."""
+    if url is None:
+        return None
+    if not is_safe_outbound_url(url, env.docker_host, require_dns=False):
+        return "This host is not allowed"
+    return None
+
+
 @router.get("")
 def get_settings(ctx: Ctx) -> SettingsOut:
     return settings_out(ctx.env, load_settings(ctx.engine))
@@ -59,6 +70,11 @@ def get_settings(ctx: Ctx) -> SettingsOut:
 @router.put("")
 def put_settings(values: Settings, ctx: Ctx) -> SettingsOut:
     """Save all settings. Workers reload them on the `settings` bus topic."""
+    error = llm_url_error(values.llm_url, ctx.env)
+    if error is not None:
+        raise RequestValidationError(
+            [{"loc": ("body", "llm_url"), "msg": error, "type": "value_error"}]
+        )
     save_settings(ctx.engine, values)
     ctx.bus.publish(Topic.SETTINGS)
     return settings_out(ctx.env, values)

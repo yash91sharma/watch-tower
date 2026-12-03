@@ -1,6 +1,7 @@
 """Tests for the update rows of the check run (respx, clock)."""
 
 import json
+import socket
 from dataclasses import replace
 from pathlib import Path
 
@@ -53,6 +54,16 @@ def mock_github(latest: str = "1.2") -> None:
             200, json=[release("1.2"), release("1.1"), release("1.0")]
         )
     )
+
+
+@pytest.fixture(autouse=True)
+def resolve_llm_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    def resolve(
+        host: str, port: object, *args: object, **kwargs: object
+    ) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("172.18.0.4", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
 
 
 @pytest.fixture

@@ -190,3 +190,22 @@ async def test_real_import_publishes_settings(
 
         message = await asyncio.wait_for(subscription.get(), timeout=1)
     assert message.topic is Topic.SETTINGS
+
+
+@pytest.mark.anyio
+async def test_import_rejects_blocked_llm_url(
+    user_client: httpx.AsyncClient,
+) -> None:
+    bad = {
+        **CONFIG,
+        "settings": {**CONFIG["settings"], "llm_url": "http://127.0.0.1:11434"},
+    }
+
+    dry = await do_import(user_client, bad, dry_run=True)
+    real = await do_import(user_client, bad, dry_run=False)
+
+    assert dry.status_code == 200
+    assert dry.json()["valid"] is False
+    assert dry.json()["errors"][0]["field"] == "settings.llm_url"
+    assert real.status_code == 422
+    assert real.json()["detail"][0]["field"] == "settings.llm_url"

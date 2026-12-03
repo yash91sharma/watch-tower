@@ -1,6 +1,7 @@
 """Tests for wt.llm.summary: prompt, keyword severity and summarize (respx)."""
 
 import json
+import socket
 
 import httpx
 import pytest
@@ -15,6 +16,16 @@ pytestmark = pytest.mark.anyio
 
 URL = "http://llm.test:11434"
 NOTES = "Fixes CVE-2026-1 in the parser."
+
+
+@pytest.fixture(autouse=True)
+def resolve_llm_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    def resolve(
+        host: str, port: object, *args: object, **kwargs: object
+    ) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("172.18.0.4", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
 
 
 @pytest.mark.parametrize(

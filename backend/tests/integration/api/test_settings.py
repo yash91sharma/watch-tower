@@ -108,3 +108,28 @@ async def test_bad_values_give_one_error_per_field(
     assert (await user_client.get("/api/settings")).json()["values"][
         "check_interval_hours"
     ] == 24
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "blocked_url",
+    [
+        "http://127.0.0.1:11434",
+        "http://localhost:11434",
+        "http://169.254.169.254",
+        "http://wt-socket-proxy:2375",
+    ],
+)
+async def test_put_rejects_blocked_llm_url(
+    app: FastAPI, user_client: httpx.AsyncClient, blocked_url: str
+) -> None:
+    ctx: AppContext = app.state.ctx
+    env = ctx.env.model_copy(update={"docker_host": "tcp://wt-socket-proxy:2375"})
+    app.state.ctx = replace(ctx, env=env)
+
+    response = await user_client.put(
+        "/api/settings", json={**NEW_VALUES, "llm_url": blocked_url}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["field"] == "llm_url"

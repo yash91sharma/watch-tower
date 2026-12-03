@@ -17,6 +17,7 @@ from wt import clock
 from wt.config import Env
 from wt.crypto import SecretKeyError, open_secret, seal_secret
 from wt.db.models import PushSubscription, Setting
+from wt.net import safe_async_transport
 from wt.notify.messages import Message
 from wt.notify.webpush import (
     VapidKeys,
@@ -153,8 +154,12 @@ async def send_all(message: Message, engine: Engine, env: Env) -> SendStatus:
     urgency = "high" if message.priority == "high" else "normal"
     semaphore = asyncio.Semaphore(MAX_CALLS)
 
+    transport = None if env.push_test_url else safe_async_transport(env.docker_host)
     async with httpx.AsyncClient(
-        timeout=TIMEOUT_SECONDS, follow_redirects=False
+        timeout=TIMEOUT_SECONDS,
+        follow_redirects=False,
+        trust_env=False,
+        transport=transport,
     ) as client:
         outcomes = await asyncio.gather(
             *(
@@ -244,7 +249,9 @@ async def _send_one(
     urgency: str,
     env: Env,
 ) -> _Outcome:
-    if not is_valid_push_endpoint(target.endpoint, env.docker_host, env.push_test_url):
+    if not await asyncio.to_thread(
+        is_valid_push_endpoint, target.endpoint, env.docker_host, env.push_test_url
+    ):
         log.warning("Blocked Web Push endpoint for subscription %d", target.id)
         return "failed"
     now_epoch = int(clock.now().timestamp())

@@ -1,6 +1,7 @@
 """Tests for wt.llm.client (respx)."""
 
 import json
+import socket
 from typing import Any
 
 import httpx
@@ -16,6 +17,18 @@ pytestmark = pytest.mark.anyio
 URL = "http://llm.test:11434"
 ENDPOINT = f"{URL}/v1/chat/completions"
 MESSAGES = [{"role": "user", "content": "Release notes"}]
+
+
+@pytest.fixture(autouse=True)
+def resolve_llm_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    def resolve(
+        host: str, port: object, *args: object, **kwargs: object
+    ) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+        if host == "llm.test":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("172.18.0.4", 0))]
+        raise socket.gaierror("not found")
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
 
 
 def reply(content: str) -> httpx.Response:
