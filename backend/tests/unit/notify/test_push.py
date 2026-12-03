@@ -51,7 +51,7 @@ def make_env(
 
 
 def test_vapid_created_once_and_sealed_with_secret_key(db_engine: Engine) -> None:
-    key = SecretStr("my-secret-key")
+    key = SecretStr("my-secret-key-with-32-chars-min!")
     first = get_or_create_vapid(db_engine, key)
     second = get_or_create_vapid(db_engine, key)
 
@@ -67,7 +67,7 @@ def test_vapid_created_once_and_sealed_with_secret_key(db_engine: Engine) -> Non
 def test_subscription_crud_upsert_sealing_and_limit(
     db_engine: Engine, clock: FakeClock
 ) -> None:
-    key = SecretStr("my-secret-key")
+    key = SecretStr("my-secret-key-with-32-chars-min!")
     _, p256dh, auth = make_subscriber()
     endpoint = f"{TEST_URL}/sub/1"
 
@@ -112,7 +112,7 @@ async def test_zero_subscriptions_makes_no_http_calls(db_engine: Engine) -> None
 async def test_send_all_encrypts_sets_headers_and_prunes_stale_rows(
     db_engine: Engine,
 ) -> None:
-    key = SecretStr("my-secret-key")
+    key = SecretStr("my-secret-key-with-32-chars-min!")
     env = make_env(secret_key=key)
     priv_ok, pub_ok, auth_ok = make_subscriber()
     _, pub_gone, auth_gone = make_subscriber()
@@ -201,10 +201,17 @@ async def test_wrong_secret_key_returns_false_and_logs_error(
 ) -> None:
     _, pub, auth = make_subscriber()
     save_subscription(
-        db_engine, f"{TEST_URL}/sub/1", pub, auth, "Pixel", SecretStr("right")
+        db_engine,
+        f"{TEST_URL}/sub/1",
+        pub,
+        auth,
+        "Pixel",
+        SecretStr("right-secret-key-with-32-chars!!"),
     )
 
-    sent = await send_all(MESSAGE, db_engine, make_env(SecretStr("wrong")))
+    sent = await send_all(
+        MESSAGE, db_engine, make_env(SecretStr("wrong-secret-key-with-32-chars!!"))
+    )
 
     assert sent == "failed"
     assert "Cannot open Web Push secrets" in caplog.text

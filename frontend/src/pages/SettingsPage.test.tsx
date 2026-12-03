@@ -31,9 +31,11 @@ test("each secret shows as set or not set", async () => {
   expect(within(row("GitHub token")).getByText("not set")).toHaveAttribute("data-variant", "outline");
   expect(within(row("Push token")).getByText("set")).toHaveAttribute("data-variant", "success");
   expect(within(row("LLM API key")).getByText("not set")).toHaveAttribute("data-variant", "outline");
+  expect(within(row("Secret key")).getByText("not set")).toHaveAttribute("data-variant", "outline");
   expect(row("GitHub token")).toHaveTextContent("GitHub API");
   expect(row("Push token")).toHaveTextContent("/api/push/send");
   expect(row("LLM API key")).toHaveTextContent("summaries");
+  expect(row("Secret key")).toHaveTextContent("wt.db");
   expect(secrets.queryByRole("textbox")).not.toBeInTheDocument();
 });
 

@@ -112,24 +112,35 @@ def test_an_old_trusted_proxies_value_is_ignored(
 def test_secret_from_env(
     monkeypatch: pytest.MonkeyPatch, env_name: str, field: str
 ) -> None:
-    monkeypatch.setenv(env_name, "s3cret-value")
+    value = "s3cret-value-with-32-chars-minimum"
+    monkeypatch.setenv(env_name, value)
 
     secret = getattr(Env(), field)
 
-    assert secret.get_secret_value() == "s3cret-value"
+    assert secret.get_secret_value() == value
 
 
 @pytest.mark.parametrize(("env_name", "field"), SECRETS)
 def test_secret_from_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env_name: str, field: str
 ) -> None:
+    value = "s3cret-value-with-32-chars-minimum"
     secret_file = tmp_path / "secret"
-    secret_file.write_text("s3cret-value\n")
+    secret_file.write_text(f"{value}\n")
     monkeypatch.setenv(f"{env_name}_FILE", str(secret_file))
 
     secret = getattr(Env(), field)
 
-    assert secret.get_secret_value() == "s3cret-value"
+    assert secret.get_secret_value() == value
+
+
+def test_short_secret_key_fails_with_generate_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WT_SECRET_KEY", "too-short")
+
+    with pytest.raises(ValidationError, match="openssl rand -base64 32"):
+        Env()
 
 
 @pytest.mark.parametrize(("env_name", "field"), SECRETS)
@@ -190,7 +201,7 @@ def test_whitespace_secret_str_init_is_unset() -> None:
 
 def test_no_secret_value_in_repr_or_str(monkeypatch: pytest.MonkeyPatch) -> None:
     for env_name, _ in SECRETS:
-        monkeypatch.setenv(env_name, f"s3cret-{env_name}")
+        monkeypatch.setenv(env_name, f"s3cret-{env_name}-0123456789abcdef")
 
     env = Env()
 

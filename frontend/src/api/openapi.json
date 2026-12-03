@@ -3562,13 +3562,22 @@
               "not set"
             ],
             "title": "Llm Api Key"
+          },
+          "secret_key": {
+            "type": "string",
+            "enum": [
+              "set",
+              "not set"
+            ],
+            "title": "Secret Key"
           }
         },
         "type": "object",
         "required": [
           "github_token",
           "push_token",
-          "llm_api_key"
+          "llm_api_key",
+          "secret_key"
         ],
         "title": "SecretState",
         "description": "Env vars set the secrets. The UI shows only if each one is set."

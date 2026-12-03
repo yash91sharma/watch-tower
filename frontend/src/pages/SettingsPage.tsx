@@ -37,6 +37,7 @@ const SECRETS: { key: keyof SecretState; label: string; use: string }[] = [
   { key: "github_token", label: "GitHub token", use: "Gives a higher GitHub API rate limit for the update checks." },
   { key: "push_token", label: "Push token", use: "Lets scripts send Web Push notifications through POST /api/push/send." },
   { key: "llm_api_key", label: "LLM API key", use: "Lets WT use the LLM server for the release note summaries." },
+  { key: "secret_key", label: "Secret key", use: "Encrypts the TOTP secret and Web Push keys in wt.db." },
 ];
 
 export function SettingsPage() {

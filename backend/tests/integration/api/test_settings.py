@@ -43,6 +43,7 @@ async def test_get_gives_defaults_and_secret_state(
         "github_token": "not set",
         "push_token": "not set",
         "llm_api_key": "not set",
+        "secret_key": "not set",
     }
 
 
@@ -56,6 +57,7 @@ async def test_no_secret_value_in_a_response(
             "github_token": SecretStr("s3cret-github"),
             "push_token": SecretStr("s3cret-push"),
             "llm_api_key": SecretStr("s3cret-llm"),
+            "secret_key": SecretStr("s3cret-key-that-is-32-chars-long!"),
         }
     )
     app.state.ctx = replace(ctx, env=env)
@@ -72,6 +74,7 @@ async def test_no_secret_value_in_a_response(
             "github_token": "set",
             "push_token": "set",
             "llm_api_key": "set",
+            "secret_key": "set",
         }
 
 

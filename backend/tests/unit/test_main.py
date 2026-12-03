@@ -73,7 +73,9 @@ async def test_a_crashed_worker_is_logged_and_others_run(
 
 
 @pytest.mark.anyio
-async def test_lifespan_opens_the_db(tmp_path: Path) -> None:
+async def test_lifespan_opens_the_db(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     app = create_app(make_env(tmp_path), workers=[])
 
     async with app.router.lifespan_context(app):
@@ -84,6 +86,7 @@ async def test_lifespan_opens_the_db(tmp_path: Path) -> None:
             assert session.get(Host, 1) is not None
 
     assert (tmp_path / "wt.db").exists()
+    assert "WT_SECRET_KEY is not set" in caplog.text
 
 
 @pytest.mark.anyio

@@ -1140,6 +1140,11 @@ export interface components {
              * @enum {string}
              */
             llm_api_key: "set" | "not set";
+            /**
+             * Secret Key
+             * @enum {string}
+             */
+            secret_key: "set" | "not set";
         };
         /** SeriesOut */
         SeriesOut: {

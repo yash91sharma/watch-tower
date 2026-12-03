@@ -49,7 +49,7 @@ export function settingsOut(): SettingsOut {
       llm_model: null,
       metrics_interval_seconds: 10,
     },
-    secrets: { github_token: "not set", push_token: "set", llm_api_key: "not set" },
+    secrets: { github_token: "not set", push_token: "set", llm_api_key: "not set", secret_key: "not set" },
     metrics_intervals: [5, 10, 15, 30, 60],
   };
 }

@@ -28,6 +28,7 @@ class SecretState(BaseModel):
     github_token: SecretValue
     push_token: SecretValue
     llm_api_key: SecretValue
+    secret_key: SecretValue
 
 
 class SettingsOut(BaseModel):
@@ -48,6 +49,7 @@ def settings_out(env: Env, values: Settings) -> SettingsOut:
             github_token=_secret_state(env.github_token),
             push_token=_secret_state(env.push_token),
             llm_api_key=_secret_state(env.llm_api_key),
+            secret_key=_secret_state(env.secret_key),
         ),
         metrics_intervals=list(METRICS_INTERVALS),
     )

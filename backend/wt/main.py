@@ -20,6 +20,7 @@ from wt.auth.setup_token import SetupToken
 from wt.bus import Bus
 from wt.config import Env, load_settings
 from wt.context import AppContext, Worker
+from wt.crypto import reseal_secrets
 from wt.db import cleanup, open_db
 from wt.docker.client import DockerClient
 from wt.docker.connection import keep_connected
@@ -83,6 +84,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         engine = open_db(env.data_dir)
+        reseal_secrets(engine, env.secret_key)
         inventory = Inventory(engine)
         bus = Bus()
         ctx = AppContext(

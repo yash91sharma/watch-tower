@@ -34,6 +34,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
 from wt.bus import Bus, Topic
+from wt.crypto import KEYGEN_CMD, MIN_SECRET_KEY_LENGTH
 from wt.db.models import Setting
 from wt.net import parse_http_url
 
@@ -85,6 +86,16 @@ class Env(BaseSettings):
             return SecretStr(stripped) if stripped else None
         if isinstance(value, str):
             return value.strip() or None
+        return value
+
+    @field_validator("secret_key")
+    @classmethod
+    def _check_secret_key_length(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value()) < MIN_SECRET_KEY_LENGTH:
+            raise ValueError(
+                f"WT_SECRET_KEY must be at least {MIN_SECRET_KEY_LENGTH} characters. "
+                f"Generate a key with: {KEYGEN_CMD}"
+            )
         return value
 
     @classmethod
