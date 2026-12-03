@@ -51,8 +51,8 @@ export async function freshTotp(secret = savedSecret()): Promise<string> {
   return totp(secret, step);
 }
 
-/** The first setup on the setup page: token from the WT log, password, TOTP. Saves the secret. */
-export async function setUp(page: Page): Promise<void> {
+/** The first setup on the setup page: token from the WT log, password, TOTP. Saves the secret and returns `tab_token`. */
+export async function setUp(page: Page): Promise<string> {
   await page.goto("/setup");
   await page.getByLabel("Setup token").fill(setupToken());
   await page.getByRole("button", { name: "Next" }).click();
@@ -68,8 +68,13 @@ export async function setUp(page: Page): Promise<void> {
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByLabel("Password again").fill(PASSWORD);
   await page.getByLabel("TOTP code").fill(await freshTotp(secret));
-  await page.getByRole("button", { name: "Set up" }).click();
+  const [finishResponse] = await Promise.all([
+    page.waitForResponse((res) => res.url().endsWith("/api/auth/setup/finish") && res.status() === 200),
+    page.getByRole("button", { name: "Set up" }).click(),
+  ]);
+  const { tab_token: tabToken } = (await finishResponse.json()) as { tab_token: string };
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  return tabToken;
 }
 
 /** Log in on the login page with the admin password and a fresh TOTP code. */
@@ -80,16 +85,29 @@ export async function logIn(page: Page, password = PASSWORD): Promise<void> {
   await page.getByRole("button", { name: "Log in" }).click();
 }
 
-/** Log in and wait for the Overview (the home page). */
-export async function logInOk(page: Page): Promise<void> {
-  await logIn(page);
+/** Log in, wait for the Overview (the home page), and return `tab_token`. */
+export async function logInOk(page: Page): Promise<string> {
+  await page.goto("/login");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("TOTP code").fill(await freshTotp());
+  const [loginResponse] = await Promise.all([
+    page.waitForResponse((res) => res.url().endsWith("/api/auth/login") && res.status() === 200),
+    page.getByRole("button", { name: "Log in" }).click(),
+  ]);
+  const { tab_token: tabToken } = (await loginResponse.json()) as { tab_token: string };
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  return tabToken;
 }
 
-/** A saved login (cookies). useSession() puts it in each test. */
+/** A saved login (browser cookie + per-tab Bearer token). useSession() puts both in each test. */
 const SESSION_FILE = "/tmp/wt-e2e-session.json";
+const TOKEN_FILE = "/tmp/wt-e2e-tab-token.txt";
 
 type Cookies = Parameters<BrowserContext["addCookies"]>[0];
+
+function readTabToken(): string {
+  return readFileSync(TOKEN_FILE, "utf8").trim();
+}
 
 /** Call it in a spec file: each test of the file starts logged in. */
 export function useSession(): void {
@@ -97,6 +115,7 @@ export function useSession(): void {
     await saveSession(browser);
     const { cookies } = JSON.parse(readFileSync(SESSION_FILE, "utf8")) as { cookies: Cookies };
     await context.addCookies(cookies);
+    await context.setExtraHTTPHeaders({ Authorization: `Bearer ${readTabToken()}` });
   });
 }
 
@@ -110,6 +129,7 @@ export async function withSessionRequest(
     baseURL: BASE_URL,
     ignoreHTTPSErrors: true,
     storageState: SESSION_FILE,
+    extraHTTPHeaders: { Authorization: `Bearer ${readTabToken()}` },
   });
   try {
     await action(context.request);
@@ -161,23 +181,28 @@ export async function withVirtualAuthenticator(
 }
 
 /**
- * Make SESSION_FILE hold a valid session. It logs in only if the saved session does not
- * work any more, so that the flows do not wait for a new TOTP step each time.
+ * Make SESSION_FILE + TOKEN_FILE hold a valid session and extend its 5-minute idle timer.
+ * It logs in only if the saved session does not work any more, so that the flows do not
+ * wait for a new TOTP step each time.
  */
 async function saveSession(browser: Browser): Promise<void> {
   const options = { baseURL: BASE_URL, ignoreHTTPSErrors: true };
-  if (existsSync(SESSION_FILE)) {
-    const saved = await browser.newContext({ ...options, storageState: SESSION_FILE });
-    const state = (await (await saved.request.get("/api/auth/state")).json()) as { logged_in: boolean };
+  if (existsSync(SESSION_FILE) && existsSync(TOKEN_FILE)) {
+    const saved = await browser.newContext({
+      ...options,
+      storageState: SESSION_FILE,
+      extraHTTPHeaders: { Authorization: `Bearer ${readTabToken()}` },
+    });
+    const keepalive = await saved.request.post("/api/auth/keepalive");
     await saved.close();
-    if (state.logged_in) return;
+    if (keepalive.ok()) return;
   }
   const context = await browser.newContext(options);
   const page = await context.newPage();
   // A new WT (for example the footprint run, with no flows first): set up the admin.
   const state = (await (await context.request.get("/api/auth/state")).json()) as { setup_required: boolean };
-  if (state.setup_required) await setUp(page);
-  else await logInOk(page);
+  const tabToken = state.setup_required ? await setUp(page) : await logInOk(page);
   await context.storageState({ path: SESSION_FILE });
+  writeFileSync(TOKEN_FILE, tabToken);
   await context.close();
 }

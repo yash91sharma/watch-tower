@@ -16,8 +16,10 @@ from wt.context import AppContext
 pytestmark = pytest.mark.anyio
 
 
-def session_cookie(ctx: AppContext) -> str:
-    return f"{sessions.COOKIE}={sessions.create_session(ctx.engine)}"
+def session_auth(ctx: AppContext) -> tuple[str, str]:
+    browser = sessions.new_browser_token()
+    tab, _ = sessions.create_session(ctx.engine, browser)
+    return f"{sessions.BROWSER_COOKIE}={browser}", f"Bearer {tab}"
 
 
 def parse(chunk: str) -> tuple[str, object]:
@@ -29,7 +31,7 @@ async def test_first_event_is_the_docker_state(app: FastAPI) -> None:
     ctx: AppContext = app.state.ctx
     ctx.docker_state.connected = True
 
-    async with open_stream(app, "/api/stream", session_cookie(ctx)) as stream:
+    async with open_stream(app, "/api/stream", *session_auth(ctx)) as stream:
         assert stream.status == 200
         assert stream.headers["content-type"].startswith("text/event-stream")
         assert stream.headers["cache-control"] == "no-store, no-cache, private"
@@ -39,7 +41,7 @@ async def test_first_event_is_the_docker_state(app: FastAPI) -> None:
 
 async def test_bus_events_arrive(app: FastAPI) -> None:
     ctx: AppContext = app.state.ctx
-    async with open_stream(app, "/api/stream", session_cookie(ctx)) as stream:
+    async with open_stream(app, "/api/stream", *session_auth(ctx)) as stream:
         await stream.next_chunk()
 
         ctx.bus.publish(Topic.CONTAINER, {"name": "web"})
@@ -54,7 +56,7 @@ async def test_bus_events_arrive(app: FastAPI) -> None:
 
 async def test_keep_alive_comment(app: FastAPI, clock: FakeClock) -> None:
     ctx: AppContext = app.state.ctx
-    async with open_stream(app, "/api/stream", session_cookie(ctx)) as stream:
+    async with open_stream(app, "/api/stream", *session_auth(ctx)) as stream:
         await stream.next_chunk()
 
         assert await stream.next_chunk() == ": keep-alive\n\n"
@@ -62,7 +64,7 @@ async def test_keep_alive_comment(app: FastAPI, clock: FakeClock) -> None:
 
 async def test_disconnect_removes_the_subscriber(app: FastAPI) -> None:
     ctx: AppContext = app.state.ctx
-    async with open_stream(app, "/api/stream", session_cookie(ctx)) as stream:
+    async with open_stream(app, "/api/stream", *session_auth(ctx)) as stream:
         await stream.next_chunk()
         assert ctx.bus.subscriber_count == 1  # No workers run in this test app.
 
@@ -85,18 +87,27 @@ async def test_logout_closes_only_the_revoked_stream(
     app: FastAPI, client: httpx.AsyncClient
 ) -> None:
     ctx: AppContext = app.state.ctx
-    token = sessions.create_session(ctx.engine)
-    other = sessions.create_session(ctx.engine)
-    async with open_stream(app, "/api/stream", f"{sessions.COOKIE}={token}") as stream:
+    browser = sessions.new_browser_token()
+    tab, _ = sessions.create_session(ctx.engine, browser)
+    other, _ = sessions.create_session(ctx.engine, browser)
+    cookie = f"{sessions.BROWSER_COOKIE}={browser}"
+    async with open_stream(app, "/api/stream", cookie, f"Bearer {tab}") as stream:
         await stream.next_chunk()
 
-        client.cookies.set(sessions.COOKIE, other)
-        assert (await client.post("/api/auth/logout")).status_code == 204
+        client.cookies.set(sessions.BROWSER_COOKIE, browser)
+        assert (
+            await client.post(
+                "/api/auth/logout", headers={"Authorization": f"Bearer {other}"}
+            )
+        ).status_code == 204
         ctx.bus.publish(Topic.CONTAINER, {"name": "web"})
         assert parse(await stream.next_chunk()) == ("container", {"name": "web"})
 
-        client.cookies.set(sessions.COOKIE, token)
-        assert (await client.post("/api/auth/logout")).status_code == 204
+        assert (
+            await client.post(
+                "/api/auth/logout", headers={"Authorization": f"Bearer {tab}"}
+            )
+        ).status_code == 204
         await asyncio.wait_for(stream.closed.wait(), timeout=2)
 
     assert await wait_for_count(ctx, 0)
@@ -106,10 +117,12 @@ async def test_deleted_session_closes_stream_on_keep_alive(
     app: FastAPI, clock: FakeClock
 ) -> None:
     ctx: AppContext = app.state.ctx
-    token = sessions.create_session(ctx.engine)
-    async with open_stream(app, "/api/stream", f"{sessions.COOKIE}={token}") as stream:
+    browser = sessions.new_browser_token()
+    tab, _ = sessions.create_session(ctx.engine, browser)
+    cookie = f"{sessions.BROWSER_COOKIE}={browser}"
+    async with open_stream(app, "/api/stream", cookie, f"Bearer {tab}") as stream:
         await stream.next_chunk()
-        sessions.delete_session(ctx.engine, token)
+        sessions.delete_session(ctx.engine, browser, tab)
 
         await asyncio.wait_for(stream.closed.wait(), timeout=2)
 
@@ -137,8 +150,10 @@ async def test_session_check_runs_even_when_messages_arrive(
 
     clock.sleep = gated_sleep  # type: ignore[method-assign]
     ctx: AppContext = app.state.ctx
-    token = sessions.create_session(ctx.engine)
-    async with open_stream(app, "/api/stream", f"{sessions.COOKIE}={token}") as stream:
+    browser = sessions.new_browser_token()
+    tab, _ = sessions.create_session(ctx.engine, browser)
+    cookie = f"{sessions.BROWSER_COOKIE}={browser}"
+    async with open_stream(app, "/api/stream", cookie, f"Bearer {tab}") as stream:
         await stream.next_chunk()
         await asyncio.wait_for(tick_started.wait(), timeout=2)
 
@@ -152,7 +167,7 @@ async def test_session_check_runs_even_when_messages_arrive(
         await asyncio.wait_for(tick_started.wait(), timeout=2)
 
         # Delete the session, publish another message, then release the next timer.
-        sessions.delete_session(ctx.engine, token)
+        sessions.delete_session(ctx.engine, browser, tab)
         ctx.bus.publish(Topic.METRICS, {"kind": "current"})
         assert parse(await stream.next_chunk()) == ("metrics", {"kind": "current"})
         assert cancelled == 0

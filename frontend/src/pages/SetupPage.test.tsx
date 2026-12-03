@@ -32,7 +32,14 @@ beforeEach(() => {
         return HttpResponse.json({ error: "Bad Request", detail: "The TOTP code is not correct" }, { status: 400 });
       }
       setUp = true;
-      return HttpResponse.json({ setup_required: false, logged_in: true });
+      return HttpResponse.json({
+        setup_required: false,
+        logged_in: true,
+        has_passkeys: false,
+        idle_timeout_seconds: 300,
+        expires_at: "2026-01-01T00:05:00Z",
+        tab_token: "setup-tab-token",
+      });
     }),
   );
 });

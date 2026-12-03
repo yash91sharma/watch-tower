@@ -14,6 +14,7 @@ import { FormError } from "@/components/FormError";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { usePageTitle } from "@/lib/pageTitle";
+import { setTabToken } from "@/lib/sessionLock";
 
 /** The result of step 1: the token (step 2 sends it again) and the new TOTP key. */
 interface Started {
@@ -78,7 +79,8 @@ function FinishStep({ token, totp }: Started) {
   const finish = useMutation({
     mutationFn: async () =>
       unwrap(await api.POST("/api/auth/setup/finish", { body: { token, password, totp_code: code } })),
-    onSuccess: (state) => {
+    onSuccess: ({ tab_token, ...state }) => {
+      setTabToken(tab_token);
       queryClient.setQueryData(authStateQuery.queryKey, state);
     },
   });

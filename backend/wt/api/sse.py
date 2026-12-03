@@ -3,13 +3,24 @@
 import asyncio
 from collections.abc import AsyncGenerator
 
+from fastapi import Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import Engine
 
+from wt.api.deps import bearer_token
 from wt.auth import sessions
 from wt.bus import Message
 
 SESSION_CHECK_SECONDS = 15
+
+
+def session_hashes(request: Request, wt_browser: str | None) -> tuple[str, str]:
+    """Return `(browser_hash, token_hash)` for an already-authenticated SSE request."""
+    tab_token = bearer_token(request.headers.get("authorization"))
+    return (
+        sessions.hash_token(wt_browser or ""),
+        sessions.hash_token(tab_token or ""),
+    )
 
 
 def is_revoked(message: Message, token_hash: str) -> bool:
@@ -30,9 +41,11 @@ def sse_response(events: AsyncGenerator[str]) -> StreamingResponse:
     )
 
 
-async def session_is_valid(engine: Engine, token_hash: str) -> bool:
+async def session_is_valid(engine: Engine, browser_hash: str, token_hash: str) -> bool:
     """Check in a worker thread that the session still exists and has not expired."""
-    return await asyncio.to_thread(sessions.is_session_valid, engine, token_hash)
+    return await asyncio.to_thread(
+        sessions.is_session_valid, engine, browser_hash, token_hash
+    )
 
 
 async def cancel_tasks(*tasks: asyncio.Task[object]) -> None:

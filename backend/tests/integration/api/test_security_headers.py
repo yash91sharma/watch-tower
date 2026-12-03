@@ -35,9 +35,11 @@ async def test_security_headers_on_api_responses(
 @pytest.mark.anyio
 async def test_sse_keeps_its_own_cache_control(app: FastAPI) -> None:
     ctx: AppContext = app.state.ctx
-    cookie = f"{sessions.COOKIE}={sessions.create_session(ctx.engine)}"
+    browser = sessions.new_browser_token()
+    tab, _ = sessions.create_session(ctx.engine, browser)
+    cookie = f"{sessions.BROWSER_COOKIE}={browser}"
 
-    async with open_stream(app, "/api/stream", cookie) as stream:
+    async with open_stream(app, "/api/stream", cookie, f"Bearer {tab}") as stream:
         assert stream.headers["cache-control"] == "no-store, no-cache, private"
         assert stream.headers["strict-transport-security"] == "max-age=31536000"
 

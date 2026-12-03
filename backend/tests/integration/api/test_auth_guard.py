@@ -1,34 +1,42 @@
-"""Tests for the auth guard: all /api routes need a session, except the public ones."""
+"""Tests for the auth guard: all /api routes need a split-token session, except public ones."""
 
 import re
+from datetime import timedelta
 
 import httpx
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.routing import APIRoute
+from sqlmodel import Session, select
 
 from wt.api.deps import require_session
 from wt.auth import sessions
+from wt.clock import FakeClock
 from wt.context import AppContext
+from wt.db.models import AuthSession
 
-PUBLIC = re.compile(r"^/api/(health|auth/.*)$")
+PUBLIC = re.compile(r"^/api/(health|auth/(?!keepalive$).*)$")
 
 
-def add_dummy_route(app: FastAPI) -> None:
+def add_dummy_routes(app: FastAPI) -> None:
     router = APIRouter(prefix="/api", dependencies=[Depends(require_session)])
 
     @router.get("/test/dummy")
-    def dummy() -> dict[str, bool]:
+    def dummy_get() -> dict[str, bool]:
+        return {"ok": True}
+
+    @router.post("/test/dummy")
+    def dummy_post() -> dict[str, bool]:
         return {"ok": True}
 
     app.include_router(router)
 
 
 @pytest.mark.anyio
-async def test_dummy_route_gives_401_with_no_cookie(
+async def test_dummy_route_gives_401_with_no_credentials(
     app: FastAPI, client: httpx.AsyncClient
 ) -> None:
-    add_dummy_route(app)
+    add_dummy_routes(app)
 
     response = await client.get("/api/test/dummy")
 
@@ -37,41 +45,73 @@ async def test_dummy_route_gives_401_with_no_cookie(
 
 
 @pytest.mark.anyio
-async def test_dummy_route_gives_401_with_a_bad_cookie(
+async def test_dummy_route_gives_401_with_missing_or_mismatched_half(
     app: FastAPI, client: httpx.AsyncClient
 ) -> None:
-    add_dummy_route(app)
-    client.cookies.set(sessions.COOKIE, "not-a-session")
+    add_dummy_routes(app)
+    ctx: AppContext = app.state.ctx
+    browser = sessions.new_browser_token()
+    tab, _ = sessions.create_session(ctx.engine, browser)
 
+    # Cookie alone without Bearer token -> 401.
+    client.cookies.set(sessions.BROWSER_COOKIE, browser)
     assert (await client.get("/api/test/dummy")).status_code == 401
+
+    # Bearer alone without cookie -> 401.
+    client.cookies.clear()
+    assert (
+        await client.get("/api/test/dummy", headers={"Authorization": f"Bearer {tab}"})
+    ).status_code == 401
+
+    # Mismatched cookie -> 401.
+    client.cookies.set(sessions.BROWSER_COOKIE, sessions.new_browser_token())
+    assert (
+        await client.get("/api/test/dummy", headers={"Authorization": f"Bearer {tab}"})
+    ).status_code == 401
 
 
 @pytest.mark.anyio
-async def test_dummy_route_works_with_a_session_and_renews_the_cookie(
-    app: FastAPI, client: httpx.AsyncClient
+async def test_get_is_read_only_and_post_extends_expiry(
+    app: FastAPI, client: httpx.AsyncClient, clock: FakeClock
 ) -> None:
-    add_dummy_route(app)
+    add_dummy_routes(app)
     ctx: AppContext = app.state.ctx
-    client.cookies.set(sessions.COOKIE, sessions.create_session(ctx.engine))
+    browser = sessions.new_browser_token()
+    tab, initial_expiry = sessions.create_session(ctx.engine, browser)
+    client.cookies.set(sessions.BROWSER_COOKIE, browser)
+    headers = {"Authorization": f"Bearer {tab}"}
 
-    response = await client.get("/api/test/dummy")
+    # GET does not extend session expiry and does not re-set the cookie.
+    clock.advance(timedelta(minutes=2).total_seconds())
+    get_res = await client.get("/api/test/dummy", headers=headers)
+    assert get_res.status_code == 200
+    assert "set-cookie" not in get_res.headers
+    with Session(ctx.engine) as session:
+        assert session.exec(select(AuthSession)).one().expires == initial_expiry
 
-    assert response.status_code == 200
-    assert "Max-Age=2592000" in response.headers["set-cookie"]
+    # POST (user write) extends expiry.
+    post_res = await client.post("/api/test/dummy", headers=headers)
+    assert post_res.status_code == 200
+    with Session(ctx.engine) as session:
+        assert (
+            session.exec(select(AuthSession)).one().expires
+            == clock.now() + sessions.MAX_IDLE
+        )
 
 
 @pytest.mark.anyio
-async def test_old_cookie_gives_401_after_logout(
+async def test_old_session_gives_401_after_logout(
     app: FastAPI, client: httpx.AsyncClient
 ) -> None:
-    add_dummy_route(app)
+    add_dummy_routes(app)
     ctx: AppContext = app.state.ctx
-    token = sessions.create_session(ctx.engine)
-    client.cookies.set(sessions.COOKIE, token)
-    await client.post("/api/auth/logout")
+    browser = sessions.new_browser_token()
+    tab, _ = sessions.create_session(ctx.engine, browser)
+    client.cookies.set(sessions.BROWSER_COOKIE, browser)
+    headers = {"Authorization": f"Bearer {tab}"}
 
-    client.cookies.set(sessions.COOKIE, token)
-    assert (await client.get("/api/test/dummy")).status_code == 401
+    assert (await client.post("/api/auth/logout", headers=headers)).status_code == 204
+    assert (await client.get("/api/test/dummy", headers=headers)).status_code == 401
 
 
 def protected_routes(app: FastAPI) -> list[tuple[str, str]]:
@@ -88,7 +128,7 @@ def protected_routes(app: FastAPI) -> list[tuple[str, str]]:
 
 
 @pytest.mark.anyio
-async def test_each_route_that_is_not_public_gives_401_with_no_cookie(
+async def test_each_route_that_is_not_public_gives_401_with_no_credentials(
     app: FastAPI, client: httpx.AsyncClient
 ) -> None:
     for method, path in protected_routes(app):

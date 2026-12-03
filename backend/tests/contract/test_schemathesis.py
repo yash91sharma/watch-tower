@@ -64,7 +64,12 @@ def close_engine() -> Iterator[None]:
 @schema.exclude(path=["/api/stream", "/api/push/test"]).parametrize()
 @settings(max_examples=EXAMPLES, deadline=None)
 def test_no_server_errors(case: schemathesis.Case[Any]) -> None:
-    response = case.call(cookies={sessions.COOKIE: sessions.create_session(ENGINE)})
+    browser = sessions.new_browser_token()
+    tab, _ = sessions.create_session(ENGINE, browser)
+    response = case.call(
+        cookies={sessions.BROWSER_COOKIE: browser},
+        headers={"Authorization": f"Bearer {tab}"},
+    )
 
     assert response.status_code < 500, (
         f"{case.method} {case.formatted_path}: {response.text}"

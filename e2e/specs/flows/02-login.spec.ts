@@ -50,10 +50,19 @@ test("the login limit blocks with the wait time, and a WT restart clears it", as
   await logInOk(page);
 });
 
-test("an old session is not valid: the app opens the login page", async ({ page }) => {
+test("an old session is not valid: the app locks and opens the login page", async ({ page }) => {
   await logInOk(page);
 
-  ageSessions(31);
+  ageSessions(1);
+  // Navigating in the SPA calls the API with the expired session -> 401 -> /login.
+  await page.getByRole("link", { name: "Settings" }).click();
+
+  await expect(page).toHaveURL(/\/login$/);
+});
+
+test("reloading the page locks the session and opens the login page", async ({ page }) => {
+  await logInOk(page);
+
   await page.reload();
 
   await expect(page).toHaveURL(/\/login$/);

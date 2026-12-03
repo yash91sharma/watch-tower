@@ -1,10 +1,14 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const FILE = { format_version: 1, settings: {}, containers: [] };
 
@@ -36,13 +40,29 @@ async function upload(text: string) {
   return { user, section };
 }
 
-test("export links to the export file", async () => {
+test("export downloads the config file and shows an error on failure", async () => {
+  let hits = 0;
+  server.use(
+    http.get("*/api/config/export", () => {
+      hits += 1;
+      return new HttpResponse('{"format_version":1}', {
+        headers: { "Content-Disposition": 'attachment; filename="wt.json"' },
+      });
+    }),
+  );
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:cfg");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+
+  const user = userEvent.setup();
   renderRoute("/settings");
+  const button = await screen.findByRole("button", { name: "Export" });
+  await user.click(button);
+  expect(hits).toBe(1);
 
-  const link = await screen.findByRole("link", { name: "Export" });
-
-  expect(link).toHaveAttribute("href", "/api/config/export");
-  expect(link).toHaveAttribute("download");
+  server.use(http.get("*/api/config/export", () => new HttpResponse(null, { status: 500, statusText: "Server Error" })));
+  await user.click(button);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Server Error");
 });
 
 test("import sends the file to the dry run, shows the counts, then imports on confirm", async () => {

@@ -35,7 +35,14 @@ beforeEach(() => {
     http.post("*/api/auth/login", async ({ request }) => {
       loginBody = await request.json();
       loggedIn = true;
-      return HttpResponse.json({ setup_required: false, logged_in: true, has_passkeys: hasPasskeys });
+      return HttpResponse.json({
+        setup_required: false,
+        logged_in: true,
+        has_passkeys: hasPasskeys,
+        idle_timeout_seconds: 300,
+        expires_at: "2026-01-01T00:05:00Z",
+        tab_token: "login-tab-token",
+      });
     }),
     http.post("*/api/auth/logout", () => {
       loggedIn = false;
@@ -136,7 +143,14 @@ test("adding a passkey on Settings then logging out immediately shows Use a pass
     http.post("*/api/auth/passkey/begin", () => HttpResponse.json(FAKE_LOGIN_OPTIONS)),
     http.post("*/api/auth/passkey/finish", () => {
       loggedIn = true;
-      return HttpResponse.json({ setup_required: false, logged_in: true, has_passkeys: true });
+      return HttpResponse.json({
+        setup_required: false,
+        logged_in: true,
+        has_passkeys: true,
+        idle_timeout_seconds: 300,
+        expires_at: "2026-01-01T00:05:00Z",
+        tab_token: "pk-tab-token",
+      });
     }),
   );
 
@@ -205,7 +219,14 @@ test("one-tap passkey login opens the app, and password fallback still works", a
     http.post("*/api/auth/passkey/finish", async ({ request }) => {
       passkeyBody = await request.json();
       loggedIn = true;
-      return HttpResponse.json({ setup_required: false, logged_in: true, has_passkeys: true });
+      return HttpResponse.json({
+        setup_required: false,
+        logged_in: true,
+        has_passkeys: true,
+        idle_timeout_seconds: 300,
+        expires_at: "2026-01-01T00:05:00Z",
+        tab_token: "pk-tab-token-2",
+      });
     }),
   );
 

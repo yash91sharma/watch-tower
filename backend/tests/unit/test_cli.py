@@ -94,7 +94,7 @@ def test_revoke_sessions_deletes_sessions_and_keeps_admin(
     monkeypatch.setenv("WT_DATA_DIR", str(tmp_path))
     engine = open_db(tmp_path)
     create_admin(engine, "hash", "SECRET", 1)
-    sessions.create_session(engine)
+    sessions.create_session(engine, sessions.new_browser_token())
     with Session(engine) as session:
         session.add(
             PushSubscription(

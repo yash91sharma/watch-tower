@@ -3,11 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { FakeEventSource } from "@/test/eventSource";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
+import { FakeSse } from "@/test/sse";
 
-const logStream = () => FakeEventSource.instances.filter((source) => source.url.includes("/logs?")).at(-1);
+const logStream = () => FakeSse.instances.filter((source) => source.url.includes("/logs?")).at(-1);
 
 // jsdom has no layout. TanStack Virtual needs sizes to show rows, and scrollTo.
 beforeEach(() => {
@@ -25,6 +25,9 @@ async function openWithLines(texts: string[]) {
   const user = userEvent.setup();
   renderRoute("/containers/web/logs");
   await screen.findByRole("heading", { level: 1, name: "Logs: web" });
+  await waitFor(() => {
+    expect(logStream()).toBeDefined();
+  });
   act(() => {
     for (const text of texts) logStream()?.emit("message", { time: null, stream: "stdout", text });
   });
@@ -38,22 +41,29 @@ test("the page reads the log with the tail size from the select", async () => {
   const user = userEvent.setup();
   renderRoute("/containers/web/logs");
   await screen.findByRole("heading", { level: 1, name: "Logs: web" });
-  expect(logStream()?.url).toBe("/api/containers/web/logs?tail=500");
+  await waitFor(() => {
+    expect(logStream()?.url).toBe("/api/containers/web/logs?tail=500");
+  });
 
   await user.selectOptions(screen.getByLabelText("Tail"), "5000");
 
-  expect(logStream()?.url).toBe("/api/containers/web/logs?tail=5000");
+  await waitFor(() => {
+    expect(logStream()?.url).toBe("/api/containers/web/logs?tail=5000");
+  });
 });
 
 test("the page shows a stream error", async () => {
   renderRoute("/containers/web/logs");
   await screen.findByRole("heading", { level: 1, name: "Logs: web" });
+  await waitFor(() => {
+    expect(logStream()).toBeDefined();
+  });
 
   act(() => {
     logStream()?.emit("error", "Docker is not connected");
   });
 
-  expect(screen.getByRole("alert")).toHaveTextContent("Docker is not connected");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Docker is not connected");
 });
 
 test("an unknown container shows the API error, not the stream error", async () => {
@@ -61,13 +71,10 @@ test("an unknown container shows the API error, not the stream error", async () 
     http.get("*/api/containers/:name", () =>
       HttpResponse.json({ error: "Not Found", detail: "No container 'web'" }, { status: 404 }),
     ),
+    http.get("*/api/containers/:name/logs", () => new HttpResponse(null, { status: 404 })),
   );
   renderRoute("/containers/web/logs");
   await screen.findByRole("heading", { level: 1, name: "Logs: web" });
-
-  act(() => {
-    logStream()?.fail();
-  });
 
   await waitFor(() => {
     expect(screen.getByRole("alert")).toHaveTextContent("No container 'web'");
@@ -131,13 +138,32 @@ test("the JSON toggle formats JSON object lines only", async () => {
   expect(rows()).toEqual(['{\n  "level": "info"\n}', "plain"]);
 });
 
-test("the download link opens logs.txt", async () => {
+test("the download button fetches logs.txt and shows an error on failure", async () => {
+  let requestedUrl = "";
+  server.use(
+    http.get("*/api/containers/:name/logs.txt", ({ request }) => {
+      requestedUrl = new URL(request.url).pathname;
+      return new HttpResponse("log line\n", {
+        headers: { "Content-Disposition": 'attachment; filename="my app.log"' },
+      });
+    }),
+  );
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:logs");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+
+  const user = userEvent.setup();
   renderRoute("/containers/my app/logs");
+  const button = await screen.findByRole("button", { name: "Download" });
+  await user.click(button);
 
-  const link = await screen.findByRole("link", { name: "Download" });
+  expect(requestedUrl).toBe("/api/containers/my%20app/logs.txt");
 
-  expect(link).toHaveAttribute("href", "/api/containers/my%20app/logs.txt");
-  expect(link).toHaveAttribute("download");
+  server.use(
+    http.get("*/api/containers/:name/logs.txt", () => new HttpResponse(null, { status: 500, statusText: "Server Error" })),
+  );
+  await user.click(button);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Server Error");
 });
 
 test("the breadcrumb goes back to the container page", async () => {
@@ -174,5 +200,5 @@ test("all log controls are in one toolbar", async () => {
   }
   expect(within(toolbar).getByLabelText("Search")).toBeInTheDocument();
   expect(within(toolbar).getByLabelText("Tail")).toBeInTheDocument();
-  expect(within(toolbar).getByRole("link", { name: "Download" })).toBeInTheDocument();
+  expect(within(toolbar).getByRole("button", { name: "Download" })).toBeInTheDocument();
 });

@@ -21,12 +21,19 @@ test("reset-admin deletes passkeys and a restart opens the setup page", async ({
   await restartWt();
 
   // The old session and passkeys do not work any more, and there is no admin.
+  await context.setExtraHTTPHeaders({});
   await page.goto("/");
   await expect(page).toHaveURL(/\/setup$/);
-  await setUp(page);
+  const tabToken = await setUp(page);
   await expect(page).toHaveURL(/\/$/);
 
-  const passkeys = (await (await page.request.get("/api/passkeys")).json()) as {
+  const passkeys = (
+    await (
+      await page.request.get("/api/passkeys", {
+        headers: { Authorization: `Bearer ${tabToken}` },
+      })
+    ).json()
+  ) as {
     passkeys: unknown[];
   };
   expect(passkeys.passkeys).toEqual([]);

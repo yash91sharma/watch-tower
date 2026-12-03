@@ -25,11 +25,16 @@ class Stream:
 
 @asynccontextmanager
 async def open_stream(
-    app: FastAPI, path: str, cookie: str = ""
+    app: FastAPI, path: str, cookie: str = "", authorization: str = ""
 ) -> AsyncGenerator[Stream]:
     stream = Stream()
     started = asyncio.Event()
     disconnect = asyncio.Event()
+    headers = [(b"host", b"wt")]
+    if cookie:
+        headers.append((b"cookie", cookie.encode()))
+    if authorization:
+        headers.append((b"authorization", authorization.encode()))
     scope = {
         "type": "http",
         # As Uvicorn: with spec 2.3, Starlette stops a stream when receive() gives a disconnect.
@@ -40,7 +45,7 @@ async def open_stream(
         "path": path.partition("?")[0],
         "raw_path": path.partition("?")[0].encode(),
         "query_string": path.partition("?")[2].encode(),
-        "headers": [(b"host", b"wt"), (b"cookie", cookie.encode())],
+        "headers": headers,
         "client": ("127.0.0.1", 1234),
         "server": ("wt", 443),
     }

@@ -5,10 +5,25 @@ import { http, HttpResponse, type HttpHandler } from "msw";
 import type { History } from "@/api/types";
 
 import { containerDetail, history, overview, passkeyStateOut, pushStateOut, settingsOut, sparklines } from "@/test/fixtures";
+import { FakeSse } from "@/test/sse";
 
 export const handlers: HttpHandler[] = [
   // The admin is logged in, so the auth guard opens the app.
-  http.get("*/api/auth/state", () => HttpResponse.json({ setup_required: false, logged_in: true, has_passkeys: false })),
+  http.get("*/api/auth/state", () =>
+    HttpResponse.json({
+      setup_required: false,
+      logged_in: true,
+      has_passkeys: false,
+      idle_timeout_seconds: 300,
+      expires_at: "2026-01-01T00:05:00Z",
+    }),
+  ),
+  http.post("*/api/auth/keepalive", () =>
+    HttpResponse.json({ expires_at: "2026-01-01T00:05:00Z", idle_timeout_seconds: 300 }),
+  ),
+  http.post("*/api/auth/logout", () => new HttpResponse(null, { status: 204 })),
+  http.get("*/api/stream", ({ request }) => FakeSse.handle(request)),
+  http.get("*/api/containers/:name/logs", ({ request }) => FakeSse.handle(request)),
   http.get("*/api/containers", () => HttpResponse.json([])),
   http.get("*/api/containers/:name", ({ params }) => HttpResponse.json(containerDetail({ name: String(params.name) }))),
   http.get("*/api/settings", () => HttpResponse.json(settingsOut())),

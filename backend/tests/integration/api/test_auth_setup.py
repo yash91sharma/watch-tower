@@ -51,6 +51,8 @@ async def test_state_before_setup(client: httpx.AsyncClient) -> None:
         "setup_required": True,
         "logged_in": False,
         "has_passkeys": False,
+        "idle_timeout_seconds": 300,
+        "expires_at": None,
     }
 
 
@@ -72,21 +74,30 @@ async def test_full_flow(app: FastAPI, client: httpx.AsyncClient) -> None:
     response = await full_setup(app, client)
 
     assert response.status_code == 200
-    assert response.json() == {
-        "setup_required": False,
-        "logged_in": True,
-        "has_passkeys": False,
-    }
-    cookie = response.headers["set-cookie"]
-    assert cookie.startswith("wt_session=")
-    assert "HttpOnly" in cookie
+    body = response.json()
+    assert body["setup_required"] is False
+    assert body["logged_in"] is True
+    assert body["has_passkeys"] is False
+    assert body["idle_timeout_seconds"] == 300
+    assert body["expires_at"] is not None
+    tab_token = body["tab_token"]
+    assert len(tab_token) >= 43
+    cookies = response.headers.get_list("set-cookie")
+    assert any(
+        c.startswith("wt_browser=") and "HttpOnly" in c and "Max-Age" not in c
+        for c in cookies
+    )
     assert ctx_of(app).setup_token.value is None
 
-    state = await client.get("/api/auth/state")
+    state = await client.get(
+        "/api/auth/state", headers={"Authorization": f"Bearer {tab_token}"}
+    )
     assert state.json() == {
         "setup_required": False,
         "logged_in": True,
         "has_passkeys": False,
+        "idle_timeout_seconds": 300,
+        "expires_at": body["expires_at"],
     }
 
 

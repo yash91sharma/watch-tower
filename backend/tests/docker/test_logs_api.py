@@ -68,11 +68,13 @@ async def test_since(ctx: AppContext, user_client: httpx.AsyncClient) -> None:
 async def test_follow_gets_new_lines_and_disconnect_ends_it(
     app: FastAPI, ctx: AppContext
 ) -> None:
-    cookie = f"{sessions.COOKIE}={sessions.create_session(ctx.engine)}"
+    browser = sessions.new_browser_token()
+    tab, _ = sessions.create_session(ctx.engine, browser)
+    cookie = f"{sessions.BROWSER_COOKIE}={browser}"
     start = clock.now().isoformat().replace("+00:00", "Z")
 
     async with open_stream(
-        app, "/api/containers/wt_test_healthy/logs?tail=0", cookie
+        app, "/api/containers/wt_test_healthy/logs?tail=0", cookie, f"Bearer {tab}"
     ) as stream:
         first = json.loads((await stream.next_chunk(timeout=5)).removeprefix("data: "))
 

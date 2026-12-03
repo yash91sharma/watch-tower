@@ -107,9 +107,13 @@ async def test_disconnect_stops_the_docker_stream(
     app: FastAPI, fake: FakeDocker
 ) -> None:
     ctx: AppContext = app.state.ctx
-    cookie = f"{sessions.COOKIE}={sessions.create_session(ctx.engine)}"
+    browser = sessions.new_browser_token()
+    tab, _ = sessions.create_session(ctx.engine, browser)
+    cookie = f"{sessions.BROWSER_COOKIE}={browser}"
 
-    async with open_stream(app, "/api/containers/web/logs", cookie) as stream:
+    async with open_stream(
+        app, "/api/containers/web/logs", cookie, f"Bearer {tab}"
+    ) as stream:
         assert "line 0" in await stream.next_chunk()
         assert fake.closed is False
 
@@ -178,19 +182,29 @@ async def test_logout_closes_only_the_revoked_log_stream(
     app: FastAPI, fake: FakeDocker, client: httpx.AsyncClient
 ) -> None:
     ctx: AppContext = app.state.ctx
-    token = sessions.create_session(ctx.engine)
-    other = sessions.create_session(ctx.engine)
-    cookie = f"{sessions.COOKIE}={token}"
+    browser = sessions.new_browser_token()
+    tab, _ = sessions.create_session(ctx.engine, browser)
+    other, _ = sessions.create_session(ctx.engine, browser)
+    cookie = f"{sessions.BROWSER_COOKIE}={browser}"
 
-    async with open_stream(app, "/api/containers/web/logs", cookie) as stream:
+    async with open_stream(
+        app, "/api/containers/web/logs", cookie, f"Bearer {tab}"
+    ) as stream:
         assert "line 0" in await stream.next_chunk()
 
-        client.cookies.set(sessions.COOKIE, other)
-        assert (await client.post("/api/auth/logout")).status_code == 204
+        client.cookies.set(sessions.BROWSER_COOKIE, browser)
+        assert (
+            await client.post(
+                "/api/auth/logout", headers={"Authorization": f"Bearer {other}"}
+            )
+        ).status_code == 204
         assert not stream.closed.is_set()
 
-        client.cookies.set(sessions.COOKIE, token)
-        assert (await client.post("/api/auth/logout")).status_code == 204
+        assert (
+            await client.post(
+                "/api/auth/logout", headers={"Authorization": f"Bearer {tab}"}
+            )
+        ).status_code == 204
         await asyncio.wait_for(stream.closed.wait(), timeout=2)
 
     assert fake.closed is True
@@ -200,13 +214,16 @@ async def test_deleted_session_closes_log_stream_on_check(
     app: FastAPI, fake: FakeDocker, clock: FakeClock
 ) -> None:
     ctx: AppContext = app.state.ctx
-    token = sessions.create_session(ctx.engine)
-    cookie = f"{sessions.COOKIE}={token}"
+    browser = sessions.new_browser_token()
+    tab, _ = sessions.create_session(ctx.engine, browser)
+    cookie = f"{sessions.BROWSER_COOKIE}={browser}"
 
-    async with open_stream(app, "/api/containers/web/logs", cookie) as stream:
+    async with open_stream(
+        app, "/api/containers/web/logs", cookie, f"Bearer {tab}"
+    ) as stream:
         for _ in range(4):
             await stream.next_chunk()
-        sessions.delete_session(ctx.engine, token)
+        sessions.delete_session(ctx.engine, browser, tab)
 
         await asyncio.wait_for(stream.closed.wait(), timeout=2)
 
@@ -216,15 +233,41 @@ async def test_deleted_session_closes_log_stream_on_check(
 async def test_log_stream_keeps_running_while_session_stays_valid(
     app: FastAPI, fake: FakeDocker, clock: FakeClock
 ) -> None:
-    ctx: AppContext = app.state.ctx
-    token = sessions.create_session(ctx.engine)
-    cookie = f"{sessions.COOKIE}={token}"
+    gate = asyncio.Event()
+    tick_count = 0
+    tick_done = asyncio.Event()
+    original_sleep = clock.sleep
 
-    async with open_stream(app, "/api/containers/web/logs", cookie) as stream:
+    async def gated_sleep(seconds: float) -> None:
+        nonlocal tick_count
+        await gate.wait()
+        gate.clear()
+        await original_sleep(seconds)
+        tick_count += 1
+        tick_done.set()
+
+    clock.sleep = gated_sleep  # type: ignore[method-assign]
+    ctx: AppContext = app.state.ctx
+    browser = sessions.new_browser_token()
+    tab, _ = sessions.create_session(ctx.engine, browser)
+    cookie = f"{sessions.BROWSER_COOKIE}={browser}"
+
+    async with open_stream(
+        app, "/api/containers/web/logs", cookie, f"Bearer {tab}"
+    ) as stream:
         for _ in range(4):
             await stream.next_chunk()
-        await asyncio.sleep(0.02)  # noqa: TID251  (let the fake clock tick run)
+        # First 15-second tick: session is still valid, so the stream stays open.
+        gate.set()
+        await asyncio.wait_for(tick_done.wait(), timeout=2)
+        await asyncio.sleep(0.01)  # noqa: TID251  (let session_is_valid return)
+        assert tick_count == 1
         assert not stream.closed.is_set()
+
+        # Advance past the 5-minute idle timeout: the next tick closes the stream.
+        clock.advance(300)
+        gate.set()
+        await asyncio.wait_for(stream.closed.wait(), timeout=2)
 
 
 async def test_too_many_log_streams_gives_429(

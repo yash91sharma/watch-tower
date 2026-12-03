@@ -3,6 +3,7 @@ import { http, HttpResponse } from "msw";
 import { expect, test, vi } from "vitest";
 
 import { api, ApiError, shouldRetry, unwrap } from "@/api/client";
+import { getTabToken, setTabToken } from "@/lib/sessionLock";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -33,11 +34,28 @@ test("a 401 from an auth route does not open /login", async () => {
   expect(router.state.location.pathname).toBe("/settings");
 });
 
-test("the client sends same-origin cookies", async () => {
+test("a 401 from /api/auth/keepalive clears RAM token and opens /login", async () => {
+  setTabToken("active-token");
+  server.use(http.post("*/api/auth/keepalive", unauthorized));
+  const { router } = renderRoute("/settings");
+  await screen.findByRole("heading", { level: 1, name: "Settings" });
+  server.use(http.get("*/api/auth/state", () => HttpResponse.json({ setup_required: false, logged_in: false })));
+
+  await api.POST("/api/auth/keepalive");
+
+  expect(await screen.findByRole("heading", { level: 1, name: "Log in" })).toBeInTheDocument();
+  expect(getTabToken()).toBeNull();
+  expect(router.state.location.pathname).toBe("/login");
+});
+
+test("the client sends same-origin cookies and the RAM Bearer token", async () => {
+  setTabToken("tab-secret");
   let credentials: RequestCredentials | undefined;
+  let authHeader: string | null = null;
   server.use(
     http.get("*/api/health", ({ request }) => {
       credentials = request.credentials;
+      authHeader = request.headers.get("authorization");
       return HttpResponse.json({ status: "ok" });
     }),
   );
@@ -45,6 +63,7 @@ test("the client sends same-origin cookies", async () => {
   await api.GET("/api/health");
 
   expect(credentials).toBe("same-origin");
+  expect(authHeader).toBe("Bearer tab-secret");
 });
 
 test("unwrap gives the data", async () => {

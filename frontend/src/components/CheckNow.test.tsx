@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { expect, test } from "vitest";
 
 import { formatTime } from "@/lib/time";
-import { FakeEventSource } from "@/test/eventSource";
+import { FakeSse } from "@/test/sse";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -67,7 +67,7 @@ test("Check now starts a run. The end of the run turns the button on", async () 
 
   running = false;
   act(() => {
-    FakeEventSource.last.emit("check", { running: false });
+    FakeSse.last.emit("check", { running: false });
   });
   await waitFor(() => {
     expect(screen.getByRole("button", { name: "Check now" })).toBeEnabled();

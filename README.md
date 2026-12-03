@@ -37,6 +37,15 @@ To enable 1-tap passkey login on the Android PWA (for example Pixel Chrome) or o
 2. In **Passkeys**, enter a name and click **Add passkey**.
 3. At the next login, click **Use a passkey**. Password and TOTP stay available below it as a fallback.
 
+### Session lock
+
+Every browser tab and PWA window gets its own session. WT requires two proofs on every API request: an `HttpOnly` browser-session cookie (`wt_browser`) and a per-tab Bearer token kept only in browser memory (RAM).
+
+ - Opening the PWA, opening a new tab, or reloading a page requires a passkey (or password and TOTP) unlock.
+ - Leaving the app idle or in the background for 5 minutes expires the session on the server and locks the app.
+ - Continuous active use keeps the tab unlocked with no prompts, up to a 12-hour maximum session lifetime.
+ - Switching away from the app shows an opaque privacy cover so the OS app switcher does not capture live data.
+
 ## Traefik
 
 WT must have HTTPS, because the session cookie is `Secure`. Let Traefik do TLS. Traefik gets to WT at `http://wt:8000` on the `traefik_internal` network. Add this route to the Traefik dynamic config (file provider) and set your host name:

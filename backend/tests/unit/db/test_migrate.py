@@ -116,6 +116,38 @@ def test_migration_0004_backfills_admin_passkey_user_id_and_downgrades(
     assert "passkey_user_id" not in admin_cols
 
 
+def test_migration_0005_clears_old_sessions_adds_browser_hash_and_downgrades(
+    empty_engine: Engine,
+) -> None:
+    with empty_engine.begin() as conn:
+        command.upgrade(alembic_config(conn), "0004")
+        conn.execute(
+            text(
+                "INSERT INTO session (token_hash, created, expires, last_seen) "
+                "VALUES ('old-hash', '2026-01-01 00:00:00', '2026-01-31 00:00:00', "
+                "'2026-01-01 00:00:00')"
+            )
+        )
+
+    upgrade(empty_engine)
+
+    with empty_engine.connect() as conn:
+        command.check(alembic_config(conn))
+        count = conn.execute(text("SELECT count(*) FROM session")).scalar_one()
+    assert count == 0
+    session_cols = {
+        col["name"]: col for col in inspect(empty_engine).get_columns("session")
+    }
+    assert "browser_hash" in session_cols
+    assert session_cols["browser_hash"]["nullable"] is False
+
+    with empty_engine.begin() as conn:
+        command.downgrade(alembic_config(conn), "0004")
+
+    session_cols = {col["name"] for col in inspect(empty_engine).get_columns("session")}
+    assert "browser_hash" not in session_cols
+
+
 @pytest.mark.parametrize(
     ("obj", "expected"),
     [

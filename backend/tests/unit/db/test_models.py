@@ -107,8 +107,12 @@ def test_primary_keys_reject_duplicates(db_engine: Engine) -> None:
     add_twice(db_engine, Setting(key="k", value=1), Setting(key="k", value=2))
     add_twice(
         db_engine,
-        AuthSession(token_hash="h", created=T0, expires=T0, last_seen=T0),
-        AuthSession(token_hash="h", created=T0, expires=T0, last_seen=T0),
+        AuthSession(
+            token_hash="h", browser_hash="b", created=T0, expires=T0, last_seen=T0
+        ),
+        AuthSession(
+            token_hash="h", browser_hash="b", created=T0, expires=T0, last_seen=T0
+        ),
     )
 
 
@@ -138,7 +142,11 @@ def test_naive_time_is_rejected(db_engine: Engine) -> None:
     with Session(db_engine) as session:
         session.add(
             AuthSession(
-                token_hash="h", created=T0, expires=T0, last_seen=datetime(2026, 1, 1)
+                token_hash="h",
+                browser_hash="b",
+                created=T0,
+                expires=T0,
+                last_seen=datetime(2026, 1, 1),
             )
         )
         with pytest.raises(Exception, match="timezone"):

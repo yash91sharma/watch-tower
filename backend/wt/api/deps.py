@@ -1,5 +1,5 @@
-"""Route dependencies and helpers: the app context, the container lookup and the session
-cookie.
+"""Route dependencies and helpers: the app context, container lookup, and split-token
+session auth (`wt_browser` cookie + `Authorization: Bearer <tab_token>`).
 """
 
 from typing import Annotated
@@ -13,6 +13,8 @@ from wt.db import find_container
 from wt.db.models import Container
 from wt.docker.inventory import Inventory, LiveContainer
 
+READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
 
 def get_ctx(request: Request) -> AppContext:
     """The app context from the lifespan."""
@@ -20,7 +22,18 @@ def get_ctx(request: Request) -> AppContext:
 
 
 Ctx = Annotated[AppContext, Depends(get_ctx)]
-SessionCookie = Annotated[str | None, Cookie(alias=sessions.COOKIE)]
+BrowserCookie = Annotated[str | None, Cookie(alias=sessions.BROWSER_COOKIE)]
+
+
+def bearer_token(header: str | None) -> str | None:
+    """Return the Bearer token from an HTTP Authorization header, or None."""
+    if not header:
+        return None
+    scheme, _, value = header.strip().partition(" ")
+    token = value.strip()
+    if scheme.lower() != "bearer" or not token or " " in token:
+        return None
+    return token
 
 
 def get_container(session: Session, name: str) -> Container:
@@ -45,12 +58,20 @@ def get_live(
 
 
 def require_session(
-    ctx: Ctx, response: Response, wt_session: SessionCookie = None
+    request: Request, ctx: Ctx, wt_browser: BrowserCookie = None
 ) -> None:
-    """401 with no valid session. Else renew the session and the cookie."""
-    if wt_session is None or not sessions.touch_session(ctx.engine, wt_session):
+    """401 with no valid split-token session. Read-only for GET; writes extend expiry."""
+    tab_token = bearer_token(request.headers.get("authorization"))
+    if wt_browser is None or tab_token is None:
         raise HTTPException(401, "Log in first")
-    set_cookie(response, wt_session)
+    if request.method in READ_ONLY_METHODS:
+        valid = (
+            sessions.get_valid_session(ctx.engine, wt_browser, tab_token) is not None
+        )
+    else:
+        valid = sessions.touch_session(ctx.engine, wt_browser, tab_token) is not None
+    if not valid:
+        raise HTTPException(401, "Log in first")
 
 
 def is_api_path(path: str) -> bool:
@@ -58,12 +79,11 @@ def is_api_path(path: str) -> bool:
     return path == "/api" or path.startswith("/api/")
 
 
-def set_cookie(response: Response, token: str) -> None:
-    """Set the session cookie. Set it again on each use, so that it lives as long as the session."""
+def set_browser_cookie(response: Response, token: str) -> None:
+    """Set the HttpOnly browser-session cookie (no Max-Age so browser close drops it)."""
     response.set_cookie(
-        sessions.COOKIE,
+        sessions.BROWSER_COOKIE,
         token,
-        max_age=int(sessions.MAX_IDLE.total_seconds()),
         httponly=True,
         secure=True,
         samesite="strict",
@@ -71,8 +91,23 @@ def set_cookie(response: Response, token: str) -> None:
     )
 
 
-def clear_cookie(response: Response) -> None:
-    """Delete the session cookie."""
+def clear_browser_cookie(response: Response) -> None:
+    """Delete the browser cookie."""
     response.delete_cookie(
-        sessions.COOKIE, httponly=True, secure=True, samesite="strict", path="/"
+        sessions.BROWSER_COOKIE,
+        httponly=True,
+        secure=True,
+        samesite="strict",
+        path="/",
+    )
+
+
+def clear_legacy_cookie(response: Response) -> None:
+    """Delete the legacy wt_session cookie from older WT releases."""
+    response.delete_cookie(
+        sessions.LEGACY_COOKIE,
+        httponly=True,
+        secure=True,
+        samesite="strict",
+        path="/",
     )

@@ -34,6 +34,7 @@ def add_rows(engine: Engine, clock: FakeClock) -> None:
             session.add(
                 AuthSession(
                     token_hash=name,
+                    browser_hash="browser-hash",
                     created=now - timedelta(days=30),
                     expires=expires,
                     last_seen=now,

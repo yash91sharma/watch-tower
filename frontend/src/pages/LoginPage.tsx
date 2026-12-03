@@ -16,6 +16,7 @@ import {
   usePasskeySupported,
 } from "@/lib/passkeys";
 import { usePageTitle } from "@/lib/pageTitle";
+import { setTabToken } from "@/lib/sessionLock";
 import { plural } from "@/lib/utils";
 
 /** The error text. After the login limit (429), the wait time from Retry-After. */
@@ -42,7 +43,8 @@ export function LoginPage() {
   const login = useMutation({
     mutationFn: async () =>
       unwrap(await api.POST("/api/auth/login", { body: { password, totp_code: code } })),
-    onSuccess: (state) => {
+    onSuccess: ({ tab_token, ...state }) => {
+      setTabToken(tab_token);
       queryClient.setQueryData(authStateQuery.queryKey, state);
     },
   });
@@ -60,7 +62,8 @@ export function LoginPage() {
         throw error;
       }
     },
-    onSuccess: (state) => {
+    onSuccess: ({ tab_token, ...state }) => {
+      setTabToken(tab_token);
       queryClient.setQueryData(authStateQuery.queryKey, state);
     },
   });

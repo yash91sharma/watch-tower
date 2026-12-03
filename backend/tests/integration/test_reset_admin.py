@@ -38,20 +38,21 @@ async def running_wt(
             yield app, client
 
 
-async def set_up_admin(app: FastAPI, client: httpx.AsyncClient) -> str:
-    """Set up the admin. Give the session token."""
+async def set_up_admin(app: FastAPI, client: httpx.AsyncClient) -> tuple[str, str]:
+    """Set up the admin. Give `(browser_cookie, tab_token)`."""
     ctx: AppContext = app.state.ctx
     token = ctx.setup_token.value
     assert token is not None
     begin = await client.post("/api/auth/setup/begin", json={"token": token})
     code = TOTP(begin.json()["totp_secret"]).now()
-    await client.post(
+    finish = await client.post(
         "/api/auth/setup/finish",
         json={"token": token, "password": PASSWORD, "totp_code": code},
     )
-    session_token = client.cookies.get("wt_session")
-    assert session_token is not None
-    return session_token
+    browser_token = client.cookies.get("wt_browser")
+    assert browser_token is not None
+    tab_token: str = finish.json()["tab_token"]
+    return browser_token, tab_token
 
 
 @pytest.mark.anyio
@@ -63,8 +64,12 @@ async def test_reset_then_restart_gives_setup(
 ) -> None:
     data_dir = tmp_path / "data"
     async with running_wt(data_dir) as (app, client):
-        old_session = await set_up_admin(app, client)
-        assert (await client.get("/api/test/dummy")).status_code == 200
+        old_browser, old_tab = await set_up_admin(app, client)
+        assert (
+            await client.get(
+                "/api/test/dummy", headers={"Authorization": f"Bearer {old_tab}"}
+            )
+        ).status_code == 200
         for _ in range(5):
             await client.post(
                 "/api/auth/login", json={"password": "wrong", "totp_code": "1"}
@@ -114,9 +119,15 @@ async def test_reset_then_restart_gives_setup(
             "setup_required": True,
             "logged_in": False,
             "has_passkeys": False,
+            "idle_timeout_seconds": 300,
+            "expires_at": None,
         }
-        client.cookies.set("wt_session", old_session)
-        assert (await client.get("/api/test/dummy")).status_code == 401
+        client.cookies.set("wt_browser", old_browser)
+        assert (
+            await client.get(
+                "/api/test/dummy", headers={"Authorization": f"Bearer {old_tab}"}
+            )
+        ).status_code == 401
         with Session(ctx.engine) as session:
             assert session.exec(select(Admin)).first() is None
             assert session.exec(select(AuthSession)).first() is None
