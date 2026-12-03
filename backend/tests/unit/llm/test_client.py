@@ -114,15 +114,19 @@ async def test_errors_give_no_result_and_a_warning(
 
 
 @pytest.mark.parametrize(
-    ("url", "docker_host"),
+    ("url", "docker_host", "api_key"),
     [
-        ("http://127.0.0.1:11434", None),
-        ("http://169.254.169.254", None),
-        ("http://wt-socket-proxy:2375", "tcp://wt-socket-proxy:2375"),
+        ("http://127.0.0.1:11434", None, None),
+        ("https://169.254.169.254", None, SecretStr("s3cret-key")),
+        ("http://wt-socket-proxy:2375", "tcp://wt-socket-proxy:2375", None),
+        ("https://missing.test", None, SecretStr("s3cret-key")),
     ],
 )
 async def test_blocked_url_sends_nothing(
-    url: str, docker_host: str | None, caplog: pytest.LogCaptureFixture
+    url: str,
+    docker_host: str | None,
+    api_key: SecretStr | None,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     with respx.mock(assert_all_called=False) as mock:
         route = mock.post(url__regex=r".*")
@@ -131,7 +135,7 @@ async def test_blocked_url_sends_nothing(
             url,
             "m",
             MESSAGES,
-            api_key=SecretStr("s3cret-key"),
+            api_key=api_key,
             docker_host=docker_host,
         )
 
