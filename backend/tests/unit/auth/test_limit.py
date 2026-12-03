@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 
-from wt.auth.limit import LoginLimit
+from wt.auth.limit import LoginLimit, WindowLimit
 from wt.clock import FakeClock
 
 
@@ -78,3 +78,15 @@ def test_attempt_allows_only_one_at_a_time() -> None:
 
     with limit.attempt() as after:
         assert after is True
+
+
+def test_window_limit_blocks_after_max_calls_and_recovers(clock: FakeClock) -> None:
+    limit = WindowLimit(max_calls=2, window=timedelta(seconds=60))
+
+    assert limit.take() is None
+    clock.advance(10)
+    assert limit.take() is None
+    assert limit.take() == 50
+
+    clock.advance(50)
+    assert limit.take() is None

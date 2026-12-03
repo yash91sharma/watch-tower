@@ -264,3 +264,19 @@ async def test_script_push_send_auth_validation_and_delivery(
     assert (
         await client.post("/api/push/send", json=good_payload, headers=headers)
     ).status_code == 401
+
+
+async def test_script_push_send_rate_limits_failed_tokens(
+    client: httpx.AsyncClient,
+) -> None:
+    payload = {"title": "Hi", "body": "Body"}
+    bad_headers = {"Authorization": "Bearer wrong"}
+    good_headers = {"Authorization": f"Bearer {PUSH_TOKEN}"}
+
+    for _ in range(5):
+        res = await client.post("/api/push/send", json=payload, headers=bad_headers)
+        assert res.status_code == 401
+
+    blocked = await client.post("/api/push/send", json=payload, headers=good_headers)
+    assert blocked.status_code == 429
+    assert int(blocked.headers["retry-after"]) >= 1

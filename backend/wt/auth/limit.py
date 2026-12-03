@@ -6,6 +6,7 @@ a restart of WT clears it.
 
 import math
 import threading
+from collections import deque
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -14,6 +15,8 @@ from wt import clock
 
 MAX_FAILURES = 5
 BLOCK_TIME = timedelta(minutes=15)
+PASSKEY_BEGIN_MAX_CALLS = 15
+PASSKEY_BEGIN_WINDOW = timedelta(minutes=1)
 
 
 class LoginLimit:
@@ -57,3 +60,30 @@ class LoginLimit:
         with self._lock:
             self._failures = 0
             self._blocked_until = None
+
+
+class WindowLimit:
+    """Sliding-window call cap (at most `max_calls` inside `window`)."""
+
+    def __init__(
+        self,
+        max_calls: int = PASSKEY_BEGIN_MAX_CALLS,
+        window: timedelta = PASSKEY_BEGIN_WINDOW,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._max_calls = max_calls
+        self._window = window
+        self._calls: deque[datetime] = deque()
+
+    def take(self) -> int | None:
+        """Record one call and return None, or return Retry-After seconds if capped."""
+        now = clock.now()
+        cutoff = now - self._window
+        with self._lock:
+            while self._calls and self._calls[0] <= cutoff:
+                self._calls.popleft()
+            if len(self._calls) >= self._max_calls:
+                left = (self._calls[0] + self._window - now).total_seconds()
+                return max(1, math.ceil(left))
+            self._calls.append(now)
+            return None

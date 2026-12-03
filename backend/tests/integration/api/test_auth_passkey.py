@@ -200,3 +200,24 @@ async def test_passkey_login_errors_and_rate_limit(
 
     blocked_finish = await client.post("/api/auth/passkey/finish", json=valid_assertion)
     assert blocked_finish.status_code == 429
+
+
+@pytest.mark.anyio
+async def test_passkey_login_begin_is_rate_limited(
+    app: FastAPI, client: httpx.AsyncClient, clock: FakeClock
+) -> None:
+    seed_admin(app)
+    auth = FakeAuthenticator()
+    seed_passkey(app, clock, auth)
+
+    for _ in range(15):
+        res = await client.post("/api/auth/passkey/begin", headers=ORIGIN_HEADERS)
+        assert res.status_code == 200
+
+    blocked = await client.post("/api/auth/passkey/begin", headers=ORIGIN_HEADERS)
+    assert blocked.status_code == 429
+    assert int(blocked.headers["retry-after"]) >= 1
+
+    clock.advance(60)
+    recovered = await client.post("/api/auth/passkey/begin", headers=ORIGIN_HEADERS)
+    assert recovered.status_code == 200

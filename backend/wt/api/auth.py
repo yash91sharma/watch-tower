@@ -194,6 +194,9 @@ def login(
 def passkey_login_begin(request: Request, ctx: Ctx) -> PasskeyLoginOptionsOut:
     """Create a one-time WebAuthn challenge for passkey login."""
     check_limit(ctx)
+    retry_after = ctx.passkey_begin_limit.take()
+    if retry_after is not None:
+        raise _too_many_attempts(retry_after)
     if not has_admin(ctx.engine):
         raise HTTPException(409, "Set up the admin first")
     try:

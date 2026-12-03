@@ -93,6 +93,13 @@ def _require_push_token(
     ctx: Ctx,
     authorization: Annotated[str | None, Header()] = None,
 ) -> None:
+    retry_after = ctx.push_limit.retry_after()
+    if retry_after is not None:
+        raise HTTPException(
+            429,
+            "Too many failed attempts. Try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
     expected = ctx.env.push_token
     if (
         expected is None
@@ -103,7 +110,9 @@ def _require_push_token(
             expected.get_secret_value().encode(),
         )
     ):
+        ctx.push_limit.failure()
         raise HTTPException(401, "Invalid or missing push token")
+    ctx.push_limit.success()
 
 
 @router.get("")

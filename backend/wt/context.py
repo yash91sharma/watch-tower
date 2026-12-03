@@ -6,7 +6,7 @@ from typing import Any
 
 from sqlalchemy import Engine
 
-from wt.auth.limit import LoginLimit
+from wt.auth.limit import LoginLimit, WindowLimit
 from wt.auth.passkeys import PasskeyChallenges
 from wt.auth.setup_token import SetupToken
 from wt.bus import Bus
@@ -36,6 +36,8 @@ class AppContext:
     sampler: Sampler
     docker_state: DockerState = field(default_factory=DockerState)
     login_limit: LoginLimit = field(default_factory=LoginLimit)
+    push_limit: LoginLimit = field(default_factory=LoginLimit)
+    passkey_begin_limit: WindowLimit = field(default_factory=WindowLimit)
     passkey_challenges: PasskeyChallenges = field(default_factory=PasskeyChallenges)
     active_log_streams: set[object] = field(default_factory=set[object])
 
