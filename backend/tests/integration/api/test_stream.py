@@ -32,7 +32,7 @@ async def test_first_event_is_the_docker_state(app: FastAPI) -> None:
     async with open_stream(app, "/api/stream", session_cookie(ctx)) as stream:
         assert stream.status == 200
         assert stream.headers["content-type"].startswith("text/event-stream")
-        assert stream.headers["cache-control"] == "no-cache"
+        assert stream.headers["cache-control"] == "no-store, no-cache, private"
         assert stream.headers["x-accel-buffering"] == "no"
         assert parse(await stream.next_chunk()) == ("docker", {"connected": True})
 

@@ -23,7 +23,10 @@ def sse_response(events: AsyncGenerator[str]) -> StreamingResponse:
     return StreamingResponse(
         events,
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-store, no-cache, private",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 

@@ -38,7 +38,7 @@ async def test_sse_keeps_its_own_cache_control(app: FastAPI) -> None:
     cookie = f"{sessions.COOKIE}={sessions.create_session(ctx.engine)}"
 
     async with open_stream(app, "/api/stream", cookie) as stream:
-        assert stream.headers["cache-control"] == "no-cache"
+        assert stream.headers["cache-control"] == "no-store, no-cache, private"
         assert stream.headers["strict-transport-security"] == "max-age=31536000"
 
 
