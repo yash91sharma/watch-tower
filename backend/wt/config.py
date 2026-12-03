@@ -77,6 +77,16 @@ class Env(BaseSettings):
     def _upper_log_level(cls, value: object) -> object:
         return value.upper() if isinstance(value, str) else value
 
+    @field_validator(*SECRET_FIELDS, mode="before")
+    @classmethod
+    def _strip_secret(cls, value: object) -> object:
+        if isinstance(value, SecretStr):
+            stripped = value.get_secret_value().strip()
+            return SecretStr(stripped) if stripped else None
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
     @classmethod
     def settings_customise_sources(
         cls,
@@ -109,9 +119,12 @@ class _SecretFiles(PydanticBaseSettingsSource):
             if os.environ.get(name):
                 raise ValueError(f"Set {name} or {name}_FILE, not both")
             try:
-                values[field] = Path(path).read_text().strip()
+                secret = Path(path).read_text().strip()
             except OSError as error:
                 raise ValueError(f"Cannot read {name}_FILE: {error.strerror}") from None
+            if not secret:
+                raise ValueError(f"{name}_FILE is empty: {path}")
+            values[field] = secret
         return values
 
 

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from wt.config import Env
 
@@ -152,6 +152,40 @@ def test_secret_file_that_does_not_exist_fails(
 
     with pytest.raises(ValueError, match="WT_GITHUB_TOKEN_FILE"):
         Env()
+
+
+@pytest.mark.parametrize(("env_name", "field"), SECRETS)
+@pytest.mark.parametrize("content", ["", "   \n\t "])
+def test_empty_secret_file_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    env_name: str,
+    field: str,
+    content: str,
+) -> None:
+    secret_file = tmp_path / "empty"
+    secret_file.write_text(content)
+    monkeypatch.setenv(f"{env_name}_FILE", str(secret_file))
+
+    with pytest.raises(ValueError, match=f"{env_name}_FILE is empty"):
+        Env()
+
+
+@pytest.mark.parametrize(("env_name", "field"), SECRETS)
+def test_whitespace_secret_env_is_unset(
+    monkeypatch: pytest.MonkeyPatch, env_name: str, field: str
+) -> None:
+    monkeypatch.setenv(env_name, "   \t ")
+
+    assert getattr(Env(), field) is None
+
+
+def test_whitespace_secret_str_init_is_unset() -> None:
+    env = Env(push_token=SecretStr("   "), github_token=SecretStr(" tok "))
+
+    assert env.push_token is None
+    assert env.github_token is not None
+    assert env.github_token.get_secret_value() == "tok"
 
 
 def test_no_secret_value_in_repr_or_str(monkeypatch: pytest.MonkeyPatch) -> None:
