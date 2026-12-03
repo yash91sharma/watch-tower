@@ -25,12 +25,14 @@ function normalizeExport(text: string): ExportPayload {
 }
 
 async function exportFile(page: Page): Promise<{ name: string; text: string }> {
-  await page.goto("/settings");
-  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Export" }).click()]);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Export" }).click(),
+  ]);
   return { name: download.suggestedFilename(), text: readFileSync(await download.path(), "utf8") };
 }
 
-test("export, a new install and an import give the same file", async ({ page }) => {
+test("export, a new install and an import give the same file", async ({ context, page }) => {
   await page.goto("/settings");
   await page.getByLabel("Check interval (hours)").fill("12");
   await page.getByLabel("LLM model").fill("fake-e2e");
@@ -46,11 +48,13 @@ test("export, a new install and an import give the same file", async ({ page }) 
   expect(first.text).not.toMatch(/token|api_key|password/i);
 
   await deleteWtData();
+  await context.setExtraHTTPHeaders({});
   await page.goto("/");
   await expect(page).toHaveURL(/\/setup$/);
   await setUp(page);
 
-  await page.goto("/settings");
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
   await page.getByLabel("Config file").setInputFiles({ name: "wt.json", mimeType: "application/json", buffer: Buffer.from(first.text) });
   await expect(page.getByText(/^\d+ settings, /)).toBeVisible();
   await page.getByRole("button", { name: "Import" }).click();

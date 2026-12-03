@@ -1,10 +1,10 @@
 // Page frame for the logged-in app: top nav, the sidebar, the page and a footer with the version.
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LogOut, PanelLeft } from "lucide-react";
-import { useId, type ReactNode } from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router";
+import { useCallback, useId, type ReactNode } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 
-import { clearSessionCache } from "@/api/queries";
+import { authStateQuery, clearSessionCache } from "@/api/queries";
 import { version } from "../../package.json";
 
 import { api, unwrap } from "@/api/client";
@@ -12,24 +12,43 @@ import { useEventStream } from "@/api/useEventStream";
 import { Logo } from "@/components/Logo";
 import { Sidebar, useSidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
+import { clearTabToken, markManualLogout, safeReturnPath, useSessionLock } from "@/lib/sessionLock";
+
+const DEFAULT_IDLE_SECONDS = 300;
 
 export function Layout() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const location = useLocation();
   const sidebar = useSidebar();
   const sidebarId = useId();
+  const authState = useQuery(authStateQuery);
+  const idleTimeoutSeconds = authState.data?.idle_timeout_seconds ?? DEFAULT_IDLE_SECONDS;
+
+  const lockSession = useCallback(() => {
+    const from = safeReturnPath(location.pathname + location.search);
+    clearTabToken();
+    clearSessionCache(queryClient);
+    void navigate("/login", { replace: true, state: { from } });
+  }, [location.pathname, location.search, navigate, queryClient]);
+
+  const { covered } = useSessionLock({ idleTimeoutSeconds, onLock: lockSession });
+
   const logout = useMutation({
     mutationFn: async () => {
       unwrap(await api.POST("/api/auth/logout"));
     },
     onSuccess: () => {
+      markManualLogout();
+      clearTabToken();
       clearSessionCache(queryClient);
-      void navigate("/login");
+      void navigate("/login", { replace: true });
     },
   });
 
   return (
     <div className="flex min-h-svh flex-col">
+      {covered && <PrivacyCover />}
       <header className="border-b bg-header">
         <div className="flex items-center justify-between gap-2 px-2 py-3 sm:px-4">
           <div className="flex items-center gap-1">
@@ -85,6 +104,19 @@ export function Layout() {
       </div>
       {/* The version of this build. The backend has the same version (a release test checks this). */}
       <footer className="border-t px-4 py-2 text-center text-xs text-muted-foreground">WT v{version}</footer>
+    </div>
+  );
+}
+
+// Opaque cover shown while the tab is hidden or verifying resume so app switchers capture no private data.
+function PrivacyCover() {
+  return (
+    <div
+      data-testid="privacy-cover"
+      aria-label="Session locked"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background"
+    >
+      <Logo className="size-12" />
     </div>
   );
 }

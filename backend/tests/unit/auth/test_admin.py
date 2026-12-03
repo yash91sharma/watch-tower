@@ -33,7 +33,15 @@ def test_reset_admin_deletes_admin_sessions_push_and_passkeys(
     t0 = datetime(2026, 1, 1, tzinfo=UTC)
     create_admin(db_engine, "hash", "SECRET", step=10)
     with Session(db_engine) as session:
-        session.add(AuthSession(token_hash="s1", created=t0, expires=t0, last_seen=t0))
+        session.add(
+            AuthSession(
+                token_hash="s1",
+                browser_hash="b1",
+                created=t0,
+                expires=t0,
+                last_seen=t0,
+            )
+        )
         session.add(
             PushSubscription(
                 endpoint_hash="h1",

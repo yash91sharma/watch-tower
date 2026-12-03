@@ -53,7 +53,7 @@
         "operationId": "state_api_auth_state_get",
         "parameters": [
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -65,7 +65,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -163,15 +163,33 @@
         "summary": "Setup Finish",
         "description": "Save the admin, end the setup token and log in.",
         "operationId": "setup_finish_api_auth_setup_finish_post",
+        "parameters": [
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/SetupFinishIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -179,7 +197,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthState"
+                  "$ref": "#/components/schemas/AuthSessionOut"
                 }
               }
             }
@@ -215,15 +233,33 @@
         "summary": "Login",
         "description": "Log in with the password and a TOTP code. All failures give the same message.",
         "operationId": "login_api_auth_login_post",
+        "parameters": [
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/LoginIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -231,7 +267,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthState"
+                  "$ref": "#/components/schemas/AuthSessionOut"
                 }
               }
             }
@@ -309,15 +345,33 @@
         "summary": "Passkey Login Finish",
         "description": "Verify a WebAuthn passkey assertion and log in.",
         "operationId": "passkey_login_finish_api_auth_passkey_finish_post",
+        "parameters": [
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AuthenticationCredentialIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -325,7 +379,67 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthState"
+                  "$ref": "#/components/schemas/AuthSessionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/keepalive": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Keepalive",
+        "description": "Extend the active tab session on real user input. Returns 401 when expired.",
+        "operationId": "keepalive_api_auth_keepalive_post",
+        "parameters": [
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeepaliveOut"
                 }
               }
             }
@@ -359,7 +473,7 @@
           "auth"
         ],
         "summary": "Logout",
-        "description": "Delete the current session (or all sessions with ?all=true) and the cookie.",
+        "description": "Delete the current tab session (or all sessions with ?all=true).",
         "operationId": "logout_api_auth_logout_post",
         "parameters": [
           {
@@ -373,7 +487,7 @@
             }
           },
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -385,7 +499,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -487,7 +601,7 @@
         "operationId": "get_settings_api_settings_get",
         "parameters": [
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -499,7 +613,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -545,7 +659,7 @@
         "operationId": "put_settings_api_settings_put",
         "parameters": [
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -557,7 +671,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -614,7 +728,7 @@
         "operationId": "get_passkey_state_api_passkeys_get",
         "parameters": [
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -626,7 +740,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -673,7 +787,7 @@
         "operationId": "register_passkey_begin_api_passkeys_begin_post",
         "parameters": [
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -685,7 +799,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -732,7 +846,7 @@
         "operationId": "register_passkey_finish_api_passkeys_finish_post",
         "parameters": [
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -744,7 +858,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -812,7 +926,7 @@
             }
           },
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -824,7 +938,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -864,7 +978,7 @@
         "operationId": "get_push_state_api_push_get",
         "parameters": [
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -876,7 +990,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -923,7 +1037,7 @@
         "operationId": "add_subscription_api_push_subscriptions_post",
         "parameters": [
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -935,7 +1049,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -1003,7 +1117,7 @@
             }
           },
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -1015,7 +1129,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -1055,7 +1169,7 @@
         "operationId": "send_test_push_api_push_test_post",
         "parameters": [
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -1067,7 +1181,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -1108,7 +1222,7 @@
         "operationId": "export_config_api_config_export_get",
         "parameters": [
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -1120,7 +1234,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -1178,7 +1292,7 @@
             }
           },
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -1190,7 +1304,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -1264,7 +1378,7 @@
             }
           },
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -1276,7 +1390,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -1323,7 +1437,7 @@
         "operationId": "check_status_api_checks_status_get",
         "parameters": [
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -1335,7 +1449,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -1392,7 +1506,7 @@
             }
           },
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -1404,7 +1518,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -1462,7 +1576,7 @@
         "operationId": "list_containers_api_containers_get",
         "parameters": [
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -1474,7 +1588,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -1535,7 +1649,7 @@
             }
           },
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -1547,7 +1661,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -1643,7 +1757,7 @@
             }
           },
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -1655,7 +1769,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -1705,7 +1819,7 @@
             }
           },
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -1717,7 +1831,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -1758,7 +1872,7 @@
         "operationId": "get_overview_api_metrics_overview_get",
         "parameters": [
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -1770,7 +1884,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -1818,7 +1932,7 @@
         "operationId": "get_sparklines_api_metrics_sparklines_get",
         "parameters": [
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -1830,7 +1944,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -1894,7 +2008,7 @@
             }
           },
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -1906,7 +2020,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -1979,7 +2093,7 @@
             }
           },
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -1991,7 +2105,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -2038,7 +2152,7 @@
         "operationId": "stream_api_stream_get",
         "parameters": [
           {
-            "name": "wt_session",
+            "name": "wt_browser",
             "in": "cookie",
             "required": false,
             "schema": {
@@ -2050,7 +2164,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Wt Session"
+              "title": "Wt Browser"
             }
           }
         ],
@@ -2084,6 +2198,52 @@
   },
   "components": {
     "schemas": {
+      "AuthSessionOut": {
+        "properties": {
+          "setup_required": {
+            "type": "boolean",
+            "title": "Setup Required"
+          },
+          "logged_in": {
+            "type": "boolean",
+            "title": "Logged In"
+          },
+          "has_passkeys": {
+            "type": "boolean",
+            "title": "Has Passkeys",
+            "default": false
+          },
+          "idle_timeout_seconds": {
+            "type": "integer",
+            "title": "Idle Timeout Seconds",
+            "default": 300
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "tab_token": {
+            "type": "string",
+            "title": "Tab Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "setup_required",
+          "logged_in",
+          "tab_token"
+        ],
+        "title": "AuthSessionOut",
+        "description": "Returned once on setup finish or login so the browser tab keeps `tab_token` in RAM."
+      },
       "AuthState": {
         "properties": {
           "setup_required": {
@@ -2098,6 +2258,23 @@
             "type": "boolean",
             "title": "Has Passkeys",
             "default": false
+          },
+          "idle_timeout_seconds": {
+            "type": "integer",
+            "title": "Idle Timeout Seconds",
+            "default": 300
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
           }
         },
         "type": "object",
@@ -2911,6 +3088,25 @@
         "title": "ImportResult"
       },
       "JsonValue": {},
+      "KeepaliveOut": {
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "idle_timeout_seconds": {
+            "type": "integer",
+            "title": "Idle Timeout Seconds",
+            "default": 300
+          }
+        },
+        "type": "object",
+        "required": [
+          "expires_at"
+        ],
+        "title": "KeepaliveOut"
+      },
       "LoginIn": {
         "properties": {
           "password": {

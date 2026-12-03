@@ -7,21 +7,21 @@ from contextlib import aclosing
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import TypeAdapter
 from sqlmodel import Session
 
 from wt import clock
-from wt.api.deps import Ctx, SessionCookie, get_live
+from wt.api.deps import BrowserCookie, Ctx, get_live
 from wt.api.sse import (
     SESSION_CHECK_SECONDS,
     cancel_tasks,
     is_revoked,
+    session_hashes,
     session_is_valid,
     sse_response,
 )
-from wt.auth import sessions
 from wt.bus import Topic
 from wt.context import AppContext
 from wt.docker.inventory import LiveContainer
@@ -61,11 +61,12 @@ async def _log_lines(
 @router.get("/{name}/logs", response_class=StreamingResponse)
 async def container_logs(
     name: str,
+    request: Request,
     ctx: Ctx,
     tail: Annotated[int, Query(ge=0, le=MAX_TAIL)] = 500,
     follow: bool = True,
     since: datetime | None = None,
-    wt_session: SessionCookie = None,
+    wt_browser: BrowserCookie = None,
 ) -> StreamingResponse:
     """The log as SSE: one event per line, {time, stream, text}.
 
@@ -76,7 +77,7 @@ async def container_logs(
         raise HTTPException(429, "Too many log streams")
     slot = object()
     ctx.active_log_streams.add(slot)
-    token_hash = sessions.hash_token(wt_session or "")
+    browser_hash, token_hash = session_hashes(request, wt_browser)
 
     async def events() -> AsyncGenerator[str]:
         try:
@@ -111,7 +112,9 @@ async def container_logs(
                                 if is_revoked(message, token_hash):
                                     return
                             if tick in done:
-                                if not await session_is_valid(ctx.engine, token_hash):
+                                if not await session_is_valid(
+                                    ctx.engine, browser_hash, token_hash
+                                ):
                                     return
                                 tick = asyncio.create_task(
                                     clock.sleep(SESSION_CHECK_SECONDS)

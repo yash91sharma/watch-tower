@@ -70,6 +70,8 @@ async def test_passkey_login_sets_cookie_clears_failures_and_survives_revoke_ses
         "setup_required": False,
         "logged_in": False,
         "has_passkeys": True,
+        "idle_timeout_seconds": 300,
+        "expires_at": None,
     }
     # Different host with no passkeys reports has_passkeys=False.
     other_state = await client.get(
@@ -91,16 +93,31 @@ async def test_passkey_login_sets_cookie_clears_failures_and_survives_revoke_ses
     )
     finish = await client.post("/api/auth/passkey/finish", json=assertion)
     assert finish.status_code == 200
-    assert finish.json() == {
-        "setup_required": False,
-        "logged_in": True,
-        "has_passkeys": True,
-    }
-    assert finish.headers["set-cookie"].startswith("wt_session=")
+    finish_body = finish.json()
+    assert finish_body["setup_required"] is False
+    assert finish_body["logged_in"] is True
+    assert finish_body["has_passkeys"] is True
+    assert finish_body["idle_timeout_seconds"] == 300
+    assert finish_body["expires_at"] is not None
+    tab_token = finish_body["tab_token"]
+    assert len(tab_token) >= 43
+    assert any(
+        c.startswith("wt_browser=") and "Max-Age" not in c
+        for c in finish.headers.get_list("set-cookie")
+    )
+    assert (
+        await client.get(
+            "/api/auth/state", headers={"Authorization": f"Bearer {tab_token}"}
+        )
+    ).json()["logged_in"] is True
 
-    # Revoking sessions logs out the cookie, while passkey login keeps working.
+    # Revoking sessions logs out the tab, while passkey login keeps working.
     sessions.delete_all_sessions(ctx.engine)
-    assert (await client.get("/api/auth/state")).json()["logged_in"] is False
+    assert (
+        await client.get(
+            "/api/auth/state", headers={"Authorization": f"Bearer {tab_token}"}
+        )
+    ).json()["logged_in"] is False
 
     begin_2 = await client.post("/api/auth/passkey/begin", headers=ORIGIN_HEADERS)
     assertion_2 = auth.authenticate(

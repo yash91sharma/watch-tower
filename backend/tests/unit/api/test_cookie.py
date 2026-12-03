@@ -1,29 +1,46 @@
-"""Tests for the session cookie helpers in wt.api.deps."""
+"""Tests for the browser cookie and Bearer token helpers in wt.api.deps."""
 
 from fastapi import Response
 
-from wt.api.deps import clear_cookie, set_cookie
+from wt.api.deps import (
+    bearer_token,
+    clear_browser_cookie,
+    clear_legacy_cookie,
+    set_browser_cookie,
+)
 
 
-def test_cookie_flags() -> None:
+def test_browser_cookie_flags_have_no_max_age() -> None:
     response = Response()
 
-    set_cookie(response, "tok")
+    set_browser_cookie(response, "tok")
 
     cookie = response.headers["set-cookie"]
-    assert cookie.startswith("wt_session=tok;")
+    assert cookie.startswith("wt_browser=tok;")
     assert "HttpOnly" in cookie
     assert "Secure" in cookie
     assert "SameSite=strict" in cookie
     assert "Path=/" in cookie
-    assert "Max-Age=2592000" in cookie
+    assert "Max-Age" not in cookie
+    assert "expires" not in cookie.lower()
 
 
-def test_clear_cookie() -> None:
+def test_clear_browser_and_legacy_cookies() -> None:
     response = Response()
 
-    clear_cookie(response)
+    clear_browser_cookie(response)
+    clear_legacy_cookie(response)
 
-    cookie = response.headers["set-cookie"]
-    assert cookie.startswith('wt_session="";')
-    assert "Max-Age=0" in cookie
+    cookies = response.headers.getlist("set-cookie")
+    assert any(c.startswith('wt_browser="";') and "Max-Age=0" in c for c in cookies)
+    assert any(c.startswith('wt_session="";') and "Max-Age=0" in c for c in cookies)
+
+
+def test_bearer_token_parsing() -> None:
+    assert bearer_token("Bearer abc123") == "abc123"
+    assert bearer_token("bearer   abc123  ") == "abc123"
+    assert bearer_token(None) is None
+    assert bearer_token("") is None
+    assert bearer_token("Basic abc123") is None
+    assert bearer_token("Bearer ") is None
+    assert bearer_token("Bearer a b") is None

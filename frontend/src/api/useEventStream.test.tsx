@@ -1,17 +1,23 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { onUnauthorized } from "@/api/client";
 import { containerHistoryQuery, overviewQuery, sparklinesQuery, vmHistoryQuery } from "@/api/queries";
 import { useEventStream } from "@/api/useEventStream";
-import { FakeEventSource } from "@/test/eventSource";
+import { server } from "@/test/server";
+import { FakeSse } from "@/test/sse";
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
+  Object.defineProperty(document, "hidden", { configurable: true, value: false });
 });
 afterEach(() => {
   vi.useRealTimers();
+  Object.defineProperty(document, "hidden", { configurable: true, value: false });
+  onUnauthorized(() => undefined);
 });
 
 /** The hook with 3 queries (the app keys) that count their fetches. */
@@ -32,6 +38,7 @@ async function renderStream() {
   );
   await waitFor(() => {
     expect(fetches).toEqual({ containers: 1, checks: 1, settings: 1 });
+    expect(FakeSse.instances).toHaveLength(1);
   });
   return { ...hook, fetches };
 }
@@ -39,14 +46,14 @@ async function renderStream() {
 test("the hook opens /api/stream", async () => {
   await renderStream();
 
-  expect(FakeEventSource.last.url).toBe("/api/stream");
+  expect(FakeSse.last.url).toBe("/api/stream");
 });
 
 test("a container event refetches the containers", async () => {
   const { fetches } = await renderStream();
 
   act(() => {
-    FakeEventSource.last.emit("container", { name: "web" });
+    FakeSse.last.emit("container", { name: "web" });
   });
 
   await waitFor(() => {
@@ -58,7 +65,7 @@ test("a check event refetches the check status and the containers", async () => 
   const { fetches } = await renderStream();
 
   act(() => {
-    FakeEventSource.last.emit("check", { running: false });
+    FakeSse.last.emit("check", { running: false });
   });
 
   await waitFor(() => {
@@ -71,88 +78,85 @@ test("a docker event gives the Docker state and refetches the containers", async
   expect(result.current.docker).toBe(true);
 
   act(() => {
-    FakeEventSource.last.emit("docker", { connected: false });
+    FakeSse.last.emit("docker", { connected: false });
   });
-  expect(result.current.docker).toBe(false);
+  await waitFor(() => {
+    expect(result.current.docker).toBe(false);
+  });
 
   act(() => {
-    FakeEventSource.last.emit("docker", { connected: true });
+    FakeSse.last.emit("docker", { connected: true });
   });
-  expect(result.current.docker).toBe(true);
-  // Only the reconnect of Docker refetches.
   await waitFor(() => {
+    expect(result.current.docker).toBe(true);
     expect(fetches).toEqual({ containers: 2, checks: 1, settings: 1 });
   });
 });
 
-test("the first open refetches nothing", async () => {
-  const { fetches } = await renderStream();
-
-  act(() => {
-    FakeEventSource.last.emit("open");
-  });
-
-  await vi.advanceTimersByTimeAsync(100);
-  expect(fetches).toEqual({ containers: 1, checks: 1, settings: 1 });
-});
-
-test("after an error, the hook connects again and refetches all queries", async () => {
+test("after a drop, the hook connects again and refetches all queries", async () => {
   const { result, fetches } = await renderStream();
-  const first = FakeEventSource.last;
+  const first = FakeSse.last;
 
   act(() => {
-    first.emit("open");
-    first.emit("error");
+    first.disconnect();
   });
-  expect(result.current.wt).toBe(false);
-  expect(first.closed).toBe(true);
+  await waitFor(() => {
+    expect(result.current.wt).toBe(false);
+  });
 
   await act(() => vi.advanceTimersByTimeAsync(3000));
-  expect(FakeEventSource.instances).toHaveLength(2);
-  act(() => {
-    FakeEventSource.last.emit("open");
-  });
-
-  expect(result.current.wt).toBe(true);
   await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(2);
+    expect(result.current.wt).toBe(true);
     expect(fetches).toEqual({ containers: 2, checks: 2, settings: 2 });
   });
 });
 
 test("unmount closes the stream", async () => {
   const { unmount } = await renderStream();
+  const stream = FakeSse.last;
 
   unmount();
 
-  expect(FakeEventSource.last.closed).toBe(true);
+  expect(stream.closed).toBe(true);
 });
 
-test("an error refetches the auth state at once", async () => {
-  // EventSource does not give the HTTP status. When the session is gone (401), the new auth
-  // state makes the auth guard open /login, and the stream stops with the unmount.
+test("hiding the tab pauses the stream and returning reconnects and refetches", async () => {
+  const { fetches } = await renderStream();
+  const first = FakeSse.last;
+
+  act(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(first.closed).toBe(true);
+
+  act(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(2);
+    expect(fetches).toEqual({ containers: 2, checks: 2, settings: 2 });
+  });
+});
+
+test("a 401 triggers unauthorized and stops retrying", async () => {
+  const unauthorized = vi.fn();
+  onUnauthorized(unauthorized);
+  server.use(http.get("*/api/stream", () => new HttpResponse(null, { status: 401 })));
+
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  let authFetches = 0;
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
-  renderHook(
-    () => {
-      useQuery({ queryKey: ["auth", "state"], queryFn: () => ++authFetches });
-      return useEventStream();
-    },
-    { wrapper },
-  );
-  await waitFor(() => {
-    expect(authFetches).toBe(1);
-  });
-
-  act(() => {
-    FakeEventSource.last.emit("error");
-  });
+  renderHook(() => useEventStream(), { wrapper });
 
   await waitFor(() => {
-    expect(authFetches).toBe(2);
+    expect(unauthorized).toHaveBeenCalledTimes(1);
   });
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(unauthorized).toHaveBeenCalledTimes(1);
 });
 
 /** The hook with the metric queries, which count their fetches. */
@@ -175,6 +179,7 @@ async function renderMetrics() {
   );
   await waitFor(() => {
     expect(fetches).toEqual({ overview: 1, sparklines: 1, vm: 1, container: 1, containers: 1 });
+    expect(FakeSse.instances).toHaveLength(1);
   });
   return fetches;
 }
@@ -183,7 +188,7 @@ test("a metrics current event refetches only the overview", async () => {
   const fetches = await renderMetrics();
 
   act(() => {
-    FakeEventSource.last.emit("metrics", { kind: "current" });
+    FakeSse.last.emit("metrics", { kind: "current" });
   });
 
   await waitFor(() => {
@@ -195,10 +200,22 @@ test("a metrics history event refetches the sparklines and the charts", async ()
   const fetches = await renderMetrics();
 
   act(() => {
-    FakeEventSource.last.emit("metrics", { kind: "history" });
+    FakeSse.last.emit("metrics", { kind: "history" });
+    FakeSse.last.emit("unknown", {});
   });
 
   await waitFor(() => {
     expect(fetches).toEqual({ overview: 1, sparklines: 2, vm: 2, container: 2, containers: 1 });
   });
+});
+
+test("mounting while hidden does not open the stream until visible", () => {
+  Object.defineProperty(document, "hidden", { configurable: true, value: true });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+  renderHook(() => useEventStream(), { wrapper });
+
+  expect(FakeSse.instances).toHaveLength(0);
 });

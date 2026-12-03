@@ -189,7 +189,7 @@ async def test_script_push_send_auth_validation_and_delivery(
     }
 
     # `client` must stay unauthenticated even when `user_client` is in the same test.
-    assert sessions.COOKIE not in client.cookies
+    assert sessions.BROWSER_COOKIE not in client.cookies
 
     # Missing, non-bearer, wrong or non-ASCII bearer token -> 401 (no session cookie required).
     assert (await client.post("/api/push/send", json=good_payload)).status_code == 401

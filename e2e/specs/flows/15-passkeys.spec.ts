@@ -25,8 +25,9 @@ test("register passkey, log in with one click, keep passkey across revoke-sessio
     await expect(section.getByText("Pixel 10 Pro")).toBeVisible();
     await expect(section.getByText(/Never used/)).toBeVisible();
 
-    // Log out -> Login page shows "Use a passkey" above Password + TOTP.
+    // Log out -> clear test extra headers so passkey login uses real browser RAM token.
     await page.getByRole("button", { name: "Log out" }).click();
+    await context.setExtraHTTPHeaders({});
     await expect(page).toHaveURL(/\/login$/);
     const passkeyButton = page.getByRole("button", { name: "Use a passkey" });
     await expect(passkeyButton).toBeVisible();
@@ -43,17 +44,16 @@ test("register passkey, log in with one click, keep passkey across revoke-sessio
     await passkeyButton.click();
     await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
 
-    // `wt revoke-sessions` revokes the cookie, while the passkey still works.
+    // `wt revoke-sessions` revokes the session, while the passkey still works.
     const revokeOut = docker("exec", WT, "wt", "revoke-sessions");
     expect(revokeOut).toContain("All sessions are revoked.");
-    await page.reload();
+    await page.getByRole("link", { name: "Settings" }).click();
     await expect(page).toHaveURL(/\/login$/);
 
     await page.getByRole("button", { name: "Use a passkey" }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
 
     // Settings now shows "Last used", and removing deletes the passkey.
-    await page.goto("/settings");
     await expect(section.getByText(/Last used/)).toBeVisible();
     await section.getByRole("button", { name: "Remove Pixel 10 Pro" }).click();
     await expect(section.getByText("No passkeys saved.")).toBeVisible();

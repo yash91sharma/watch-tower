@@ -141,6 +141,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/keepalive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keepalive
+         * @description Extend the active tab session on real user input. Returns 401 when expired.
+         */
+        post: operations["keepalive_api_auth_keepalive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/logout": {
         parameters: {
             query?: never;
@@ -152,7 +172,7 @@ export interface paths {
         put?: never;
         /**
          * Logout
-         * @description Delete the current session (or all sessions with ?all=true) and the cookie.
+         * @description Delete the current tab session (or all sessions with ?all=true).
          */
         post: operations["logout_api_auth_logout_post"];
         delete?: never;
@@ -625,6 +645,30 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AuthSessionOut
+         * @description Returned once on setup finish or login so the browser tab keeps `tab_token` in RAM.
+         */
+        AuthSessionOut: {
+            /** Setup Required */
+            setup_required: boolean;
+            /** Logged In */
+            logged_in: boolean;
+            /**
+             * Has Passkeys
+             * @default false
+             */
+            has_passkeys: boolean;
+            /**
+             * Idle Timeout Seconds
+             * @default 300
+             */
+            idle_timeout_seconds: number;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Tab Token */
+            tab_token: string;
+        };
         /** AuthState */
         AuthState: {
             /** Setup Required */
@@ -636,6 +680,13 @@ export interface components {
              * @default false
              */
             has_passkeys: boolean;
+            /**
+             * Idle Timeout Seconds
+             * @default 300
+             */
+            idle_timeout_seconds: number;
+            /** Expires At */
+            expires_at?: string | null;
         };
         /** AuthenticationCredentialIn */
         AuthenticationCredentialIn: {
@@ -895,6 +946,19 @@ export interface components {
             errors: components["schemas"]["FieldError"][];
         };
         JsonValue: unknown;
+        /** KeepaliveOut */
+        KeepaliveOut: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Idle Timeout Seconds
+             * @default 300
+             */
+            idle_timeout_seconds: number;
+        };
         /** LoginIn */
         LoginIn: {
             /** Password */
@@ -1350,7 +1414,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -1431,7 +1495,9 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: never;
+            cookie?: {
+                wt_browser?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -1445,7 +1511,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthState"];
+                    "application/json": components["schemas"]["AuthSessionOut"];
                 };
             };
             /** @description Validation error */
@@ -1473,7 +1539,9 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: never;
+            cookie?: {
+                wt_browser?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -1487,7 +1555,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthState"];
+                    "application/json": components["schemas"]["AuthSessionOut"];
                 };
             };
             /** @description Validation error */
@@ -1553,7 +1621,9 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: never;
+            cookie?: {
+                wt_browser?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -1567,7 +1637,47 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthState"];
+                    "application/json": components["schemas"]["AuthSessionOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    keepalive_api_auth_keepalive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeepaliveOut"];
                 };
             };
             /** @description Validation error */
@@ -1598,7 +1708,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -1678,7 +1788,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -1718,7 +1828,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody: {
@@ -1762,7 +1872,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -1802,7 +1912,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -1842,7 +1952,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody: {
@@ -1888,7 +1998,7 @@ export interface operations {
                 passkey_id: number;
             };
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -1926,7 +2036,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -1966,7 +2076,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody: {
@@ -2012,7 +2122,7 @@ export interface operations {
                 subscription_id: number;
             };
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -2050,7 +2160,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -2088,7 +2198,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -2130,7 +2240,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody: {
@@ -2176,7 +2286,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -2216,7 +2326,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -2258,7 +2368,7 @@ export interface operations {
                 name: string;
             };
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody: {
@@ -2302,7 +2412,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -2344,7 +2454,7 @@ export interface operations {
                 name: string;
             };
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -2390,7 +2500,7 @@ export interface operations {
                 name: string;
             };
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -2430,7 +2540,7 @@ export interface operations {
                 name: string;
             };
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -2468,7 +2578,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -2508,7 +2618,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -2550,7 +2660,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -2594,7 +2704,7 @@ export interface operations {
                 name: string;
             };
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;
@@ -2634,7 +2744,7 @@ export interface operations {
             header?: never;
             path?: never;
             cookie?: {
-                wt_session?: string | null;
+                wt_browser?: string | null;
             };
         };
         requestBody?: never;

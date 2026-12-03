@@ -48,7 +48,7 @@ test("the JSON toggle formats the JSON lines only", async ({ page }) => {
 test("download gives the full log as a text file", async ({ page }) => {
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByRole("link", { name: "Download" }).click(),
+    page.getByRole("button", { name: "Download" }).click(),
   ]);
 
   expect(download.suggestedFilename()).toMatch(/^wt_test_e2e_json-\d{4}-\d{2}-\d{2}\.log$/);

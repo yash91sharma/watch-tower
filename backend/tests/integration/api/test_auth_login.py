@@ -56,20 +56,61 @@ async def login(client: httpx.AsyncClient, password: str, code: str) -> httpx.Re
 
 @pytest.mark.anyio
 @pytest.mark.usefixtures("admin")
-async def test_good_login_sets_the_cookie(
+async def test_good_login_sets_browser_cookie_returns_tab_token_and_reuses_browser(
     client: httpx.AsyncClient, clock: FakeClock
 ) -> None:
     response = await login(client, PASSWORD, code_now(clock))
 
     assert response.status_code == 200
-    assert response.json() == {
+    body = response.json()
+    assert body["setup_required"] is False
+    assert body["logged_in"] is True
+    assert body["has_passkeys"] is False
+    assert body["idle_timeout_seconds"] == 300
+    assert body["expires_at"] == (
+        clock.now() + timedelta(minutes=5)
+    ).isoformat().replace("+00:00", "Z")
+    tab_one = body["tab_token"]
+    assert len(tab_one) >= 43
+
+    set_cookies = response.headers.get_list("set-cookie")
+    assert any(c.startswith("wt_browser=") and "Max-Age" not in c for c in set_cookies)
+    assert any(c.startswith('wt_session="";') for c in set_cookies)
+    browser_cookie = client.cookies.get(sessions.BROWSER_COOKIE)
+    assert browser_cookie is not None
+
+    # Without Bearer header (new tab), state reports logged_in=False.
+    assert (await client.get("/api/auth/state")).json()["logged_in"] is False
+
+    # With Bearer header, state reports logged_in=True and expires_at.
+    state = await client.get(
+        "/api/auth/state", headers={"Authorization": f"Bearer {tab_one}"}
+    )
+    assert state.json() == {
         "setup_required": False,
         "logged_in": True,
         "has_passkeys": False,
+        "idle_timeout_seconds": 300,
+        "expires_at": body["expires_at"],
     }
-    assert response.headers["set-cookie"].startswith("wt_session=")
-    state = await client.get("/api/auth/state")
-    assert state.json()["logged_in"] is True
+
+    # Logging in on a second tab reuses the existing wt_browser cookie and keeps tab 1 alive.
+    clock.advance(30)
+    second = await login(client, PASSWORD, code_now(clock))
+    assert second.status_code == 200
+    assert client.cookies.get(sessions.BROWSER_COOKIE) == browser_cookie
+    tab_two = second.json()["tab_token"]
+    assert tab_two != tab_one
+    assert (
+        await client.get(
+            "/api/auth/state", headers={"Authorization": f"Bearer {tab_one}"}
+        )
+    ).json()["logged_in"] is True
+    assert (
+        await client.get(
+            "/api/auth/state", headers={"Authorization": f"Bearer {tab_two}"}
+        )
+    ).json()["logged_in"] is True
 
 
 @pytest.mark.anyio
@@ -169,21 +210,40 @@ async def test_concurrent_login_gets_429(
 
 @pytest.mark.anyio
 @pytest.mark.usefixtures("admin")
-async def test_auth_state_does_not_extend_session(
+async def test_auth_state_does_not_extend_and_keepalive_extends_session(
     app: FastAPI, client: httpx.AsyncClient, clock: FakeClock
 ) -> None:
     ctx: AppContext = app.state.ctx
-    token = sessions.create_session(ctx.engine)
-    client.cookies.set(sessions.COOKIE, token)
-    with Session(ctx.engine) as session:
-        before = session.exec(select(AuthSession)).one().expires
+    browser = sessions.new_browser_token()
+    tab, before = sessions.create_session(ctx.engine, browser)
+    client.cookies.set(sessions.BROWSER_COOKIE, browser)
+    headers = {"Authorization": f"Bearer {tab}"}
 
-    clock.advance(timedelta(days=5).total_seconds())
-    state = await client.get("/api/auth/state")
+    clock.advance(timedelta(minutes=2).total_seconds())
+    state = await client.get("/api/auth/state", headers=headers)
 
     assert state.json()["logged_in"] is True
     with Session(ctx.engine) as session:
         assert session.exec(select(AuthSession)).one().expires == before
+
+    keepalive = await client.post("/api/auth/keepalive", headers=headers)
+    assert keepalive.status_code == 200
+    expected = clock.now() + timedelta(minutes=5)
+    assert keepalive.json() == {
+        "expires_at": expected.isoformat().replace("+00:00", "Z"),
+        "idle_timeout_seconds": 300,
+    }
+    with Session(ctx.engine) as session:
+        assert session.exec(select(AuthSession)).one().expires == expected
+
+    # Missing Bearer header returns 401 on keepalive.
+    assert (await client.post("/api/auth/keepalive")).status_code == 401
+
+    # After 5 minutes idle, keepalive returns 401.
+    clock.advance(timedelta(minutes=5).total_seconds())
+    assert (
+        await client.post("/api/auth/keepalive", headers=headers)
+    ).status_code == 401
 
 
 @pytest.mark.anyio

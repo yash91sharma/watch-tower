@@ -1,15 +1,17 @@
 // Auth guard: shows its page only in the matching auth state. Else it opens the page for the state.
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { Navigate } from "react-router";
+import { Navigate, useLocation } from "react-router";
 
 import { authStateQuery } from "@/api/queries";
+import { consumeManualLogout, safeReturnPath } from "@/lib/sessionLock";
 
 type Area = "setup" | "login" | "app";
 
 const areaPath: Record<Area, string> = { setup: "/setup", login: "/login", app: "/" };
 
 export function AuthGuard({ area, children }: { area: Area; children: ReactNode }) {
+  const location = useLocation();
   const { data, error } = useQuery(authStateQuery);
   if (!data) {
     // The router error boundary shows the error page. A failed refetch keeps the old
@@ -19,6 +21,16 @@ export function AuthGuard({ area, children }: { area: Area; children: ReactNode 
   }
 
   const target: Area = data.setup_required ? "setup" : data.logged_in ? "app" : "login";
-  if (target !== area) return <Navigate to={areaPath[target]} replace />;
+  if (target !== area) {
+    if (target === "login" && area === "app") {
+      const from = consumeManualLogout() ? "/" : safeReturnPath(location.pathname + location.search);
+      return <Navigate to="/login" replace state={{ from }} />;
+    }
+    if (target === "app") {
+      const state = location.state as { from?: unknown } | null;
+      return <Navigate to={safeReturnPath(state?.from)} replace />;
+    }
+    return <Navigate to={areaPath[target]} replace />;
+  }
   return children;
 }

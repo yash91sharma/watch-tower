@@ -1,7 +1,8 @@
-// Typed API client (openapi-fetch with the generated types). Same-origin cookies.
+// Typed API client (openapi-fetch with the generated types). Same-origin cookies + per-tab Bearer token.
 import createClient, { type Middleware } from "openapi-fetch";
 
 import type { paths } from "@/api/schema";
+import { getTabToken } from "@/lib/sessionLock";
 
 /** A 422 error for one field. */
 interface FieldError {
@@ -30,15 +31,36 @@ export class ApiError extends Error {
 
 let unauthorized: () => void = () => undefined;
 
-/** The app sets what a 401 does (open /login). */
+/** The app sets what a 401 does (clear session cache and open /login). */
 export function onUnauthorized(handler: () => void) {
   unauthorized = handler;
 }
 
+/** Trigger the registered 401 handler (used by fetch SSE and download helpers too). */
+export function triggerUnauthorized() {
+  unauthorized();
+}
+
+const PUBLIC_AUTH_PREFIXES = ["/api/auth/login", "/api/auth/passkey/", "/api/auth/setup/"];
+
+function isPublicAuthPath(pathname: string): boolean {
+  return PUBLIC_AUTH_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+
+const attachAuth: Middleware = {
+  onRequest({ request }) {
+    const token = getTabToken();
+    if (token && !request.headers.has("Authorization")) {
+      request.headers.set("Authorization", `Bearer ${token}`);
+    }
+    return request;
+  },
+};
+
 const loginOn401: Middleware = {
   onResponse({ request, response }) {
-    // A failed login is also a 401. Only other routes open /login.
-    if (response.status === 401 && !new URL(request.url).pathname.startsWith("/api/auth/")) {
+    // A failed login is also a 401. All other routes (including /api/auth/keepalive) lock and open /login.
+    if (response.status === 401 && !isPublicAuthPath(new URL(request.url).pathname)) {
       unauthorized();
     }
   },
@@ -50,6 +72,7 @@ export const api = createClient<paths>({
   // Look up fetch at call time, so that test tools (MSW) can replace it.
   fetch: (request) => globalThis.fetch(request),
 });
+api.use(attachAuth);
 api.use(loginOn401);
 
 interface Result<T> {

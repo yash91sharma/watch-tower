@@ -1,8 +1,8 @@
-import { act, screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
-import { FakeEventSource } from "@/test/eventSource";
 import { renderRoute } from "@/test/render";
+import { FakeSse } from "@/test/sse";
 
 const WT_LOST = "Watch Tower is not connected. Trying again…";
 const DOCKER_LOST = "Docker is not connected. The data can be old.";
@@ -14,35 +14,40 @@ afterEach(() => {
 test("the banner shows when WT is not connected, and hides after the reconnect", async () => {
   renderRoute("/");
   await screen.findByRole("heading", { level: 1, name: "Overview" });
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(1);
+  });
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
 
-  vi.useFakeTimers();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   act(() => {
-    FakeEventSource.last.emit("error");
+    FakeSse.last.disconnect();
   });
-  expect(screen.getByRole("status")).toHaveTextContent(WT_LOST);
+  expect(await screen.findByRole("status")).toHaveTextContent(WT_LOST);
 
   // The hook connects again after 3 s.
-  act(() => {
-    vi.advanceTimersByTime(3000);
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  await waitFor(() => {
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
-  act(() => {
-    FakeEventSource.last.emit("open");
-  });
-  expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });
 
 test("the banner shows when Docker is not connected", async () => {
   renderRoute("/");
   await screen.findByRole("heading", { level: 1, name: "Overview" });
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(1);
+  });
 
   act(() => {
-    FakeEventSource.last.emit("docker", { connected: false });
+    FakeSse.last.emit("docker", { connected: false });
   });
-  expect(screen.getByRole("status")).toHaveTextContent(DOCKER_LOST);
+  expect(await screen.findByRole("status")).toHaveTextContent(DOCKER_LOST);
 
   act(() => {
-    FakeEventSource.last.emit("docker", { connected: true });
+    FakeSse.last.emit("docker", { connected: true });
   });
-  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  await waitFor(() => {
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
 });

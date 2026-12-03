@@ -59,9 +59,15 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 
 @pytest.fixture
 async def user_client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
-    """An independent client with a valid session cookie (logged in)."""
+    """An independent client with a valid browser cookie and tab Bearer token (logged in)."""
     ctx: AppContext = app.state.ctx
+    browser = sessions.new_browser_token()
+    tab_token, _ = sessions.create_session(ctx.engine, browser)
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="https://wt") as http:
-        http.cookies.set(sessions.COOKIE, sessions.create_session(ctx.engine))
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="https://wt",
+        headers={"Authorization": f"Bearer {tab_token}"},
+    ) as http:
+        http.cookies.set(sessions.BROWSER_COOKIE, browser)
         yield http

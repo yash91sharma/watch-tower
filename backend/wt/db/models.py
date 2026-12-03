@@ -251,11 +251,12 @@ class Admin(SQLModel, table=True):
 
 
 class AuthSession(SQLModel, table=True):
-    """A login session. WT stores only the SHA-256 hash of the token."""
+    """A per-tab login session. WT stores only the SHA-256 hashes of the tab and browser tokens."""
 
     __tablename__ = "session"  # pyright: ignore[reportAssignmentType]
 
     token_hash: str = Field(primary_key=True)
+    browser_hash: str
     created: datetime = _time()
     expires: datetime = _time()
     last_seen: datetime = _time()

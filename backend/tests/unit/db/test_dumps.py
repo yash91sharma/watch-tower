@@ -44,6 +44,9 @@ def check_dump(dump: str, data_dir: Path) -> None:
         removed_settings = conn.execute(
             f"SELECT count(*) FROM setting WHERE key IN ({_REMOVED_SQL})"  # noqa: S608
         ).fetchone()[0]
+        before_version = conn.execute(
+            "SELECT version_num FROM alembic_version"
+        ).fetchone()[0]
     before = row_counts(db_file)
 
     engine = open_db(data_dir)
@@ -69,8 +72,11 @@ def check_dump(dump: str, data_dir: Path) -> None:
     after = row_counts(db_file)
     for table, count in before.items():
         if table in tables_now and table != "alembic_version":
-            expected = count - removed_settings if table == "setting" else count
-            assert after[table] >= expected, table
+            if table == "session" and before_version < "0005":
+                assert after[table] == 0
+            else:
+                expected = count - removed_settings if table == "setting" else count
+                assert after[table] >= expected, table
 
 
 @pytest.mark.parametrize("dump", DUMPS, ids=[path.stem for path in DUMPS])

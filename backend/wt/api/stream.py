@@ -9,20 +9,20 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import Engine
 
 from wt import clock
-from wt.api.deps import Ctx, SessionCookie
+from wt.api.deps import BrowserCookie, Ctx
 from wt.api.sse import (
     SESSION_CHECK_SECONDS,
     cancel_tasks,
     is_revoked,
+    session_hashes,
     session_is_valid,
     sse_response,
 )
-from wt.auth import sessions
 from wt.bus import Message, Subscription, Topic
 
 router = APIRouter(tags=["stream"])
@@ -35,15 +35,23 @@ def _sse(message: Message) -> str:
 
 
 @router.get("/stream", response_class=StreamingResponse)
-async def stream(ctx: Ctx, wt_session: SessionCookie = None) -> StreamingResponse:
+async def stream(
+    request: Request, ctx: Ctx, wt_browser: BrowserCookie = None
+) -> StreamingResponse:
     subscription = ctx.bus.subscribe((*TOPICS, Topic.AUTH))
     first = Message(Topic.DOCKER, {"connected": ctx.docker_state.connected})
-    token_hash = sessions.hash_token(wt_session or "")
-    return sse_response(_events(subscription, first, ctx.engine, token_hash))
+    browser_hash, token_hash = session_hashes(request, wt_browser)
+    return sse_response(
+        _events(subscription, first, ctx.engine, browser_hash, token_hash)
+    )
 
 
 async def _events(
-    subscription: Subscription, first: Message, engine: Engine, token_hash: str
+    subscription: Subscription,
+    first: Message,
+    engine: Engine,
+    browser_hash: str,
+    token_hash: str,
 ) -> AsyncGenerator[str]:
     """Run until the client goes (Starlette cancels it) or the session ends."""
     with subscription:
@@ -66,7 +74,7 @@ async def _events(
                         idle = False
                         yield _sse(message)
                 if tick in done:
-                    if not await session_is_valid(engine, token_hash):
+                    if not await session_is_valid(engine, browser_hash, token_hash):
                         return
                     if idle:
                         yield ": keep-alive\n\n"

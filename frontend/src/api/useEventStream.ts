@@ -3,7 +3,8 @@
 import { type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { authStateQuery, checkStatusQuery, containersQuery, historyKey, overviewQuery, sparklinesQuery } from "@/api/queries";
+import { checkStatusQuery, containersQuery, historyKey, overviewQuery, sparklinesQuery } from "@/api/queries";
+import { connectSse, type SseConnection } from "@/api/sse";
 
 const RETRY_MS = 3000;
 
@@ -13,57 +14,75 @@ export function useEventStream(): { wt: boolean; docker: boolean } {
   const [docker, setDocker] = useState(true);
 
   useEffect(() => {
-    let source: EventSource;
+    let conn: SseConnection | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let lost = false;
+    let stopped = false;
     const refetch = (queryKey: QueryKey) => void queryClient.invalidateQueries({ queryKey });
 
+    function disconnect() {
+      clearTimeout(retry);
+      retry = undefined;
+      conn?.close();
+      conn = null;
+    }
+
     function connect() {
-      source = new EventSource("/api/stream");
-      source.addEventListener("open", () => {
-        setWt(true);
-        // The UI can have missed events while it was not connected: get all data again.
-        if (lost) void queryClient.invalidateQueries();
-        lost = false;
-      });
-      // The browser does not connect again after an HTTP error (for example a 502 while
-      // WT restarts). So close the stream and connect again here, for all errors.
-      source.addEventListener("error", () => {
-        source.close();
-        lost = true;
-        setWt(false);
-        // EventSource does not give the status. If the session is gone (401), the new auth
-        // state makes the auth guard open /login. That unmount stops the retry.
-        void queryClient.invalidateQueries({ queryKey: authStateQuery.queryKey });
-        retry = setTimeout(connect, RETRY_MS);
-      });
-      source.addEventListener("container", () => {
-        refetch(containersQuery.queryKey);
-      });
-      source.addEventListener("check", () => {
-        refetch(checkStatusQuery.queryKey);
-        refetch(containersQuery.queryKey);
-      });
-      source.addEventListener("metrics", (event: MessageEvent<string>) => {
-        const { kind } = JSON.parse(event.data) as { kind: "current" | "history" };
-        if (kind === "current") {
-          refetch(overviewQuery.queryKey);
-        } else {
-          refetch(sparklinesQuery.queryKey);
-          refetch(historyKey);
-        }
-      });
-      source.addEventListener("docker", (event: MessageEvent<string>) => {
-        const { connected } = JSON.parse(event.data) as { connected: boolean };
-        setDocker(connected);
-        if (connected) refetch(containersQuery.queryKey);
+      if (document.hidden) return;
+      disconnect();
+      conn = connectSse("/api/stream", {
+        onOpen: () => {
+          setWt(true);
+          // The UI can have missed events while it was disconnected or hidden: get all data again.
+          if (lost) void queryClient.invalidateQueries();
+          lost = false;
+        },
+        onEvent: (event, data) => {
+          if (event === "container") {
+            refetch(containersQuery.queryKey);
+          } else if (event === "check") {
+            refetch(checkStatusQuery.queryKey);
+            refetch(containersQuery.queryKey);
+          } else if (event === "metrics") {
+            const { kind } = JSON.parse(data) as { kind: "current" | "history" };
+            if (kind === "current") {
+              refetch(overviewQuery.queryKey);
+            } else {
+              refetch(sparklinesQuery.queryKey);
+              refetch(historyKey);
+            }
+          } else if (event === "docker") {
+            const { connected } = JSON.parse(data) as { connected: boolean };
+            setDocker(connected);
+            if (connected) refetch(containersQuery.queryKey);
+          }
+        },
+        onError: (status) => {
+          conn = null;
+          // 401 already triggered the global lock handler; stop retrying at once.
+          if (status === 401 || stopped) return;
+          lost = true;
+          setWt(false);
+          retry = setTimeout(connect, RETRY_MS);
+        },
       });
     }
 
+    function onVisibilityChange() {
+      if (document.hidden) {
+        lost = true;
+        disconnect();
+      } else {
+        connect();
+      }
+    }
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
     connect();
     return () => {
-      clearTimeout(retry);
-      source.close();
+      stopped = true;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      disconnect();
     };
   }, [queryClient]);
 

@@ -12,7 +12,7 @@ export const authStateQuery = queryOptions({
 
 /** Clear all cached private session data while keeping mounted auth-state observers attached. */
 export function clearSessionCache(queryClient: QueryClient): void {
-  const hasPasskeys = queryClient.getQueryData(authStateQuery.queryKey)?.has_passkeys ?? false;
+  const prev = queryClient.getQueryData(authStateQuery.queryKey);
   queryClient.removeQueries({
     predicate: (query) => query.queryKey[0] !== "auth",
   });
@@ -20,7 +20,9 @@ export function clearSessionCache(queryClient: QueryClient): void {
   queryClient.setQueryData(authStateQuery.queryKey, {
     setup_required: false,
     logged_in: false,
-    has_passkeys: hasPasskeys,
+    has_passkeys: prev?.has_passkeys ?? false,
+    idle_timeout_seconds: prev?.idle_timeout_seconds ?? 300,
+    expires_at: null,
   });
   void queryClient.invalidateQueries({ queryKey: authStateQuery.queryKey });
 }

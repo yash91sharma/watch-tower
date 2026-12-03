@@ -1,18 +1,22 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { useLogStream } from "@/api/useLogStream";
-import { FakeEventSource } from "@/test/eventSource";
+import { server } from "@/test/server";
+import { FakeSse } from "@/test/sse";
 
 let frames: FrameRequestCallback[] = [];
 
 // Run the animation frame callbacks only when the test says so.
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   frames = [];
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -26,127 +30,150 @@ function runFrames() {
 
 function send(text: string, stream = "stdout") {
   act(() => {
-    FakeEventSource.last.emit("message", { time: "2026-11-02T06:00:00Z", stream, text });
+    FakeSse.last.emit("message", { time: "2026-11-02T06:00:00Z", stream, text });
   });
 }
 
 const texts = (lines: { text: string }[]) => lines.map((item) => item.text);
 
-test("the hook opens the logs SSE with the tail size", () => {
+test("the hook opens the logs SSE with the tail size", async () => {
   renderHook(() => useLogStream("my app", 500));
 
-  expect(FakeEventSource.last.url).toBe("/api/containers/my%20app/logs?tail=500");
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(1);
+  });
+  expect(FakeSse.last.url).toBe("/api/containers/my%20app/logs?tail=500");
 });
 
-test("new lines are added once per animation frame", () => {
+test("new lines are added once per animation frame", async () => {
   const { result } = renderHook(() => useLogStream("web", 500));
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(1);
+  });
 
   send("a");
   send("b");
   send("c", "stderr");
+  await waitFor(() => {
+    expect(frames).toHaveLength(1);
+  });
   expect(result.current.lines).toEqual([]);
-  expect(frames).toHaveLength(1);
 
   runFrames();
   expect(texts(result.current.lines)).toEqual(["a", "b", "c"]);
   expect(result.current.lines[2]?.stream).toBe("stderr");
 });
 
-test("a reconnect clears the buffer, so the tail gives no duplicate lines", () => {
+test("a reconnect clears the buffer, so the tail gives no duplicate lines", async () => {
   const { result } = renderHook(() => useLogStream("web", 500));
-  act(() => {
-    FakeEventSource.last.emit("open");
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(1);
   });
   send("a");
   send("b");
+  await waitFor(() => {
+    expect(frames).toHaveLength(1);
+  });
   runFrames();
+  expect(texts(result.current.lines)).toEqual(["a", "b"]);
 
-  // The browser connects again. WT sends the tail again.
+  // Server drops the connection; hook reconnects after 3 s and WT sends the tail again.
   act(() => {
-    FakeEventSource.last.emit("open");
+    FakeSse.last.disconnect();
+  });
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(2);
   });
   send("a");
   send("b");
   send("c");
+  await waitFor(() => {
+    expect(frames).toHaveLength(1);
+  });
   runFrames();
 
   expect(texts(result.current.lines)).toEqual(["a", "b", "c"]);
 });
 
-test("open also drops lines that wait for a frame", () => {
+test("an error event from WT gives the error text", async () => {
   const { result } = renderHook(() => useLogStream("web", 500));
-  send("old");
-
-  act(() => {
-    FakeEventSource.last.emit("open");
-  });
-  send("new");
-  runFrames();
-
-  expect(texts(result.current.lines)).toEqual(["new"]);
-});
-
-test("an error event from WT gives the error text", () => {
-  const { result } = renderHook(() => useLogStream("web", 500));
-
-  act(() => {
-    FakeEventSource.last.emit("error", "Docker is not connected");
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(1);
   });
 
-  expect(result.current.error).toBe("Docker is not connected");
+  act(() => {
+    FakeSse.last.emit("error", "Docker is not connected");
+  });
+
+  await waitFor(() => {
+    expect(result.current.error).toBe("Docker is not connected");
+  });
 });
 
-test("a new tail size opens a new stream and closes the old one", () => {
+test("a new tail size opens a new stream and closes the old one", async () => {
   const { rerender } = renderHook(({ tail }) => useLogStream("web", tail), { initialProps: { tail: 500 } });
-  const first = FakeEventSource.last;
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(1);
+  });
+  const first = FakeSse.last;
 
   rerender({ tail: 1000 });
 
   expect(first.closed).toBe(true);
-  expect(FakeEventSource.last.url).toBe("/api/containers/web/logs?tail=1000");
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(2);
+  });
+  expect(FakeSse.last.url).toBe("/api/containers/web/logs?tail=1000");
 });
 
-test("switching containers clears old lines before the new stream opens", () => {
+test("switching containers clears old lines before the new stream opens", async () => {
   const { result, rerender } = renderHook(({ name }) => useLogStream(name, 500), { initialProps: { name: "web" } });
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(1);
+  });
   send("old line");
+  await waitFor(() => {
+    expect(frames).toHaveLength(1);
+  });
   runFrames();
   expect(texts(result.current.lines)).toEqual(["old line"]);
 
+  server.use(http.get("*/api/containers/db/logs", () => new HttpResponse(null, { status: 404 })));
   rerender({ name: "db" });
   expect(result.current.lines).toEqual([]);
   expect(result.current.error).toBeNull();
 
-  act(() => {
-    FakeEventSource.last.fail();
+  await waitFor(() => {
+    expect(result.current.error).toBe("The log stream stopped. Reload the page to try again.");
   });
-  expect(result.current.lines).toEqual([]);
-  expect(result.current.error).toBe("The log stream stopped. Reload the page to try again.");
 });
 
-test("a connection error (no data) gives no error text", () => {
-  const { result } = renderHook(() => useLogStream("web", 500));
+test("an HTTP 4xx error gives the stopped message and does not reconnect, while 401 stays silent", async () => {
+  server.use(http.get("*/api/containers/web/logs", () => new HttpResponse(null, { status: 404 })));
+  const { result, unmount } = renderHook(() => useLogStream("web", 500));
 
-  act(() => {
-    FakeEventSource.last.emit("error");
+  await waitFor(() => {
+    expect(result.current.error).toBe("The log stream stopped. Reload the page to try again.");
   });
+  unmount();
 
-  expect(result.current.error).toBeNull();
+  server.use(http.get("*/api/containers/web/logs", () => new HttpResponse(null, { status: 401 })));
+  const unauth = renderHook(() => useLogStream("web", 500));
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(unauth.result.current.error).toBeNull();
 });
 
-test("an HTTP error (the browser closes the stream) gives a text", () => {
-  const { result } = renderHook(() => useLogStream("web", 500));
-
-  act(() => {
-    FakeEventSource.last.fail();
-  });
-
-  expect(result.current.error).toBe("The log stream stopped. Reload the page to try again.");
-});
-
-test("unmount closes the stream and cancels a waiting frame", () => {
+test("unmount closes the stream and cancels a waiting frame", async () => {
   const { unmount } = renderHook(() => useLogStream("web", 500));
-  const source = FakeEventSource.last;
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(1);
+  });
+  const source = FakeSse.last;
   send("a");
+  await waitFor(() => {
+    expect(frames).toHaveLength(1);
+  });
 
   unmount();
 
@@ -154,8 +181,11 @@ test("unmount closes the stream and cancels a waiting frame", () => {
   expect(cancelAnimationFrame).toHaveBeenCalledTimes(1);
 });
 
-test("unmount with no waiting frame cancels nothing", () => {
+test("unmount with no waiting frame cancels nothing", async () => {
   const { unmount } = renderHook(() => useLogStream("web", 500));
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(1);
+  });
 
   unmount();
 

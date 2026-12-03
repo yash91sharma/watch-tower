@@ -1,13 +1,21 @@
-"""Auth routes: state, first setup, login and logout. No session is needed for them."""
+"""Auth routes: state, first setup, login, passkey login, keepalive and logout."""
 
 import logging
 from collections.abc import Generator
 from contextlib import contextmanager
+from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from wt.api.deps import Ctx, SessionCookie, clear_cookie, set_cookie
+from wt.api.deps import (
+    BrowserCookie,
+    Ctx,
+    bearer_token,
+    clear_browser_cookie,
+    clear_legacy_cookie,
+    set_browser_cookie,
+)
 from wt.api.passkeys import AuthenticationCredentialIn, PasskeyLoginOptionsOut
 from wt.auth import sessions, totp
 from wt.auth.admin import create_admin, has_admin, load_admin, use_totp_step
@@ -28,11 +36,26 @@ from wt.crypto import SecretKeyError, open_secret, seal_secret
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
+IDLE_TIMEOUT_SECONDS = int(sessions.MAX_IDLE.total_seconds())
+
 
 class AuthState(BaseModel):
     setup_required: bool
     logged_in: bool
     has_passkeys: bool = False
+    idle_timeout_seconds: int = IDLE_TIMEOUT_SECONDS
+    expires_at: datetime | None = None
+
+
+class AuthSessionOut(AuthState):
+    """Returned once on setup finish or login so the browser tab keeps `tab_token` in RAM."""
+
+    tab_token: str
+
+
+class KeepaliveOut(BaseModel):
+    expires_at: datetime
+    idle_timeout_seconds: int = IDLE_TIMEOUT_SECONDS
 
 
 class SetupBeginIn(BaseModel):
@@ -86,21 +109,49 @@ def check_setup_token(ctx: AppContext, token: str) -> None:
         raise HTTPException(403, "The setup token is not correct")
 
 
+def _issue_session(
+    ctx: AppContext,
+    response: Response,
+    wt_browser: str | None,
+    *,
+    has_keys: bool,
+) -> AuthSessionOut:
+    """Reuse a valid browser cookie (or create one), clear legacy cookie, and mint a tab token."""
+    if wt_browser is not None and sessions.is_valid_browser_token(wt_browser):
+        browser_token = wt_browser
+    else:
+        browser_token = sessions.new_browser_token()
+        set_browser_cookie(response, browser_token)
+    clear_legacy_cookie(response)
+    tab_token, expires = sessions.create_session(ctx.engine, browser_token)
+    return AuthSessionOut(
+        setup_required=False,
+        logged_in=True,
+        has_passkeys=has_keys,
+        expires_at=expires,
+        tab_token=tab_token,
+    )
+
+
 @router.get("/state")
 def state(
     request: Request,
     ctx: Ctx,
-    wt_session: SessionCookie = None,
+    wt_browser: BrowserCookie = None,
 ) -> AuthState:
-    logged_in = wt_session is not None and sessions.is_session_valid(
-        ctx.engine, sessions.hash_token(wt_session)
+    tab_token = bearer_token(request.headers.get("authorization"))
+    row = (
+        sessions.get_valid_session(ctx.engine, wt_browser, tab_token)
+        if wt_browser is not None and tab_token is not None
+        else None
     )
     return AuthState(
         setup_required=not has_admin(ctx.engine),
-        logged_in=logged_in,
+        logged_in=row is not None,
         has_passkeys=has_passkeys(
             ctx.engine, rp_id_from_host(request.headers.get("host"))
         ),
+        expires_at=row.expires if row is not None else None,
     )
 
 
@@ -118,7 +169,12 @@ def setup_begin(body: SetupBeginIn, ctx: Ctx) -> SetupBeginOut:
 
 
 @router.post("/setup/finish")
-def setup_finish(body: SetupFinishIn, ctx: Ctx, response: Response) -> AuthState:
+def setup_finish(
+    body: SetupFinishIn,
+    ctx: Ctx,
+    response: Response,
+    wt_browser: BrowserCookie = None,
+) -> AuthSessionOut:
     """Save the admin, end the setup token and log in."""
     with auth_attempt(ctx):
         check_setup_token(ctx, body.token)
@@ -137,8 +193,7 @@ def setup_finish(body: SetupFinishIn, ctx: Ctx, response: Response) -> AuthState
             raise HTTPException(409, "The admin is already set up")
         ctx.setup_token.use()
         ctx.login_limit.success()
-        set_cookie(response, sessions.create_session(ctx.engine))
-        return AuthState(setup_required=False, logged_in=True)
+        return _issue_session(ctx, response, wt_browser, has_keys=False)
 
 
 class LoginIn(BaseModel):
@@ -156,7 +211,8 @@ def login(
     request: Request,
     ctx: Ctx,
     response: Response,
-) -> AuthState:
+    wt_browser: BrowserCookie = None,
+) -> AuthSessionOut:
     """Log in with the password and a TOTP code. All failures give the same message."""
     with auth_attempt(ctx):
         check_limit(ctx)
@@ -180,11 +236,11 @@ def login(
             raise HTTPException(401, LOGIN_FAILED)
 
         ctx.login_limit.success()
-        set_cookie(response, sessions.create_session(ctx.engine))
-        return AuthState(
-            setup_required=False,
-            logged_in=True,
-            has_passkeys=has_passkeys(
+        return _issue_session(
+            ctx,
+            response,
+            wt_browser,
+            has_keys=has_passkeys(
                 ctx.engine, rp_id_from_host(request.headers.get("host"))
             ),
         )
@@ -213,7 +269,8 @@ def passkey_login_finish(
     body: AuthenticationCredentialIn,
     ctx: Ctx,
     response: Response,
-) -> AuthState:
+    wt_browser: BrowserCookie = None,
+) -> AuthSessionOut:
     """Verify a WebAuthn passkey assertion and log in."""
     with auth_attempt(ctx):
         check_limit(ctx)
@@ -233,24 +290,46 @@ def passkey_login_finish(
             raise HTTPException(401, PASSKEY_LOGIN_FAILED) from None
 
         ctx.login_limit.success()
-        set_cookie(response, sessions.create_session(ctx.engine))
-        return AuthState(setup_required=False, logged_in=True, has_passkeys=True)
+        return _issue_session(ctx, response, wt_browser, has_keys=True)
+
+
+@router.post("/keepalive")
+def keepalive(
+    request: Request,
+    ctx: Ctx,
+    wt_browser: BrowserCookie = None,
+) -> KeepaliveOut:
+    """Extend the active tab session on real user input. Returns 401 when expired."""
+    tab_token = bearer_token(request.headers.get("authorization"))
+    if wt_browser is None or tab_token is None:
+        raise HTTPException(401, "Log in first")
+    expires = sessions.touch_session(ctx.engine, wt_browser, tab_token)
+    if expires is None:
+        raise HTTPException(401, "Log in first")
+    return KeepaliveOut(expires_at=expires)
 
 
 @router.post("/logout", status_code=204)
 def logout(
+    request: Request,
     ctx: Ctx,
     response: Response,
     all: bool = False,
-    wt_session: SessionCookie = None,
+    wt_browser: BrowserCookie = None,
 ) -> None:
-    """Delete the current session (or all sessions with ?all=true) and the cookie."""
-    if wt_session is not None:
-        token_hash = sessions.hash_token(wt_session)
-        if all and sessions.is_session_valid(ctx.engine, token_hash):
-            sessions.delete_all_sessions(ctx.engine)
-            ctx.bus.publish(Topic.AUTH, {"token_hash": None})
+    """Delete the current tab session (or all sessions with ?all=true)."""
+    tab_token = bearer_token(request.headers.get("authorization"))
+    if wt_browser is not None and tab_token is not None:
+        if all:
+            if (
+                sessions.get_valid_session(ctx.engine, wt_browser, tab_token)
+                is not None
+            ):
+                sessions.delete_all_sessions(ctx.engine)
+                ctx.bus.publish(Topic.AUTH, {"token_hash": None})
+                clear_browser_cookie(response)
         else:
-            sessions.delete_session(ctx.engine, wt_session)
-            ctx.bus.publish(Topic.AUTH, {"token_hash": token_hash})
-    clear_cookie(response)
+            token_hash = sessions.delete_session(ctx.engine, wt_browser, tab_token)
+            if token_hash is not None:
+                ctx.bus.publish(Topic.AUTH, {"token_hash": token_hash})
+    clear_legacy_cookie(response)
