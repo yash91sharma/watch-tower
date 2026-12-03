@@ -5,8 +5,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from urllib.parse import quote, urlsplit
 
-# "owner/repo" on GitHub. Owners have letters, digits and "-". Repos also "." and "_".
-_GITHUB_REPO = r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+"
+# "owner/repo" on GitHub. Owners have letters, digits and "-". Repos also "." and "_"
+# (at least one non-dot character, so "." and ".." are rejected).
+_GITHUB_REPO = r"[A-Za-z0-9-]+/[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*"
 # "namespace/repo" on Docker Hub: lower case. Namespaces have letters and digits only.
 _HUB_REPO = r"[a-z0-9]+/[a-z0-9]+(?:[._-][a-z0-9]+)*"
 # A stored release source: "owner/repo" (GitHub) or "dockerhub:namespace/repo".
