@@ -62,6 +62,8 @@ test("safePushPath allows only relative WT paths", () => {
   expect(safePushPath("/apps?group=demo")).toBe("/apps?group=demo");
   expect(safePushPath("https://evil.example")).toBe("/");
   expect(safePushPath("//evil.example")).toBe("/");
+  expect(safePushPath("/\\evil.example")).toBe("/");
+  expect(safePushPath("/foo\\bar")).toBe("/");
   expect(safePushPath("/bad path")).toBe("/");
   expect(safePushPath(null)).toBe("/");
   expect(safePushPath(123)).toBe("/");
@@ -159,6 +161,16 @@ test("openNotificationTarget focuses client without navigate method or opens a n
     "https://evil.example",
   );
   expect(openWindow).toHaveBeenCalledWith("https://wt.test/");
+
+  await openNotificationTarget(
+    {
+      matchAll: vi.fn().mockResolvedValue([]),
+      openWindow,
+    },
+    "https://wt.test/",
+    "/\\evil.example",
+  );
+  expect(openWindow).toHaveBeenLastCalledWith("https://wt.test/");
 });
 
 test("push and notificationclick listeners wire to registration and clients", async () => {
