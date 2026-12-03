@@ -132,6 +132,10 @@ def configure_logging(level: LogLevel) -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(formatter)
     logging.basicConfig(level=level, handlers=[handler], force=True)
+    # Suppress httpx/httpcore request logs so push URLs and Bearer headers stay out of logs.
+    http_level = max(logging.WARNING, logging.getLogger().level)
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(http_level)
 
 
 def _empty_to_none(value: object) -> object:

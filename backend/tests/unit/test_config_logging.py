@@ -16,9 +16,14 @@ LINE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z (\w+) ([\w.]+): (.*)
 def restore_logging() -> Iterator[None]:
     root = logging.getLogger()
     handlers, level = root.handlers[:], root.level
+    http_levels = {
+        name: logging.getLogger(name).level for name in ("httpx", "httpcore")
+    }
     yield
     root.handlers[:] = handlers
     root.setLevel(level)
+    for name, saved in http_levels.items():
+        logging.getLogger(name).setLevel(saved)
 
 
 def test_one_line_with_time_level_and_module(
@@ -76,3 +81,31 @@ def test_a_log_of_the_config_shows_no_secret(
     out = capsys.readouterr().out
     assert "github_token=SecretStr" in out
     assert "s3cret" not in out
+
+
+def test_http_client_loggers_suppress_info_and_debug(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging("DEBUG")
+
+    logging.getLogger("httpx").info("POST https://fcm.googleapis.com/secret-token")
+    logging.getLogger("httpcore").debug("Authorization: Bearer s3cret")
+    logging.getLogger("httpx").warning("kept warning")
+
+    out = capsys.readouterr().out
+    assert "secret-token" not in out
+    assert "s3cret" not in out
+    assert "kept warning" in out
+
+
+def test_http_client_loggers_respect_error_level(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging("ERROR")
+
+    logging.getLogger("httpx").warning("hidden warning")
+    logging.getLogger("httpx").error("shown error")
+
+    out = capsys.readouterr().out
+    assert "hidden warning" not in out
+    assert "shown error" in out
