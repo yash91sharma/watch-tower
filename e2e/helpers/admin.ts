@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 import { type APIRequestContext, type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
 
-import { BASE_URL, clearPushSubscriptions, resetPush, setupToken } from "./stack";
+import { BASE_URL, clearPasskeys, clearPushSubscriptions, resetPush, setupToken } from "./stack";
 import { totp } from "./totp";
 
 const STATE_FILE = "/tmp/wt-e2e-state.json";
@@ -124,6 +124,40 @@ export function clearPushAfterAll(): void {
     await resetPush();
     await withSessionRequest(browser, clearPushSubscriptions);
   });
+}
+
+/** Remove all WT passkeys after a spec file. */
+export function clearPasskeysAfterAll(): void {
+  test.afterAll(async ({ browser }) => {
+    await withSessionRequest(browser, clearPasskeys);
+  });
+}
+
+/** Attach a Chromium CTAP2 virtual passkey authenticator to `page` for the duration of `run`. */
+export async function withVirtualAuthenticator(
+  context: BrowserContext,
+  page: Page,
+  run: () => Promise<void>,
+): Promise<void> {
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable", { enableUI: false });
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  try {
+    await run();
+  } finally {
+    await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId });
+    await cdp.send("WebAuthn.disable");
+    await cdp.detach();
+  }
 }
 
 /**

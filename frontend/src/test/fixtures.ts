@@ -6,6 +6,7 @@ import type {
   GroupUsage,
   History,
   Overview,
+  PasskeyState,
   PushState,
   SettingsOut,
   Sparklines,
@@ -58,6 +59,16 @@ export function pushStateOut(fields: Partial<PushState> = {}): PushState {
   return {
     vapid_public_key: "SGVsbG8tX34",
     subscriptions: [],
+    ...fields,
+  };
+}
+
+/** Passkey state: domain RP ID, valid Base64URL user ID and no saved passkeys. */
+export function passkeyStateOut(fields: Partial<PasskeyState> = {}): PasskeyState {
+  return {
+    rp_id: "localhost",
+    user_id: "MDEyMzQ1Njc4OWFiY2RlZg",
+    passkeys: [],
     ...fields,
   };
 }

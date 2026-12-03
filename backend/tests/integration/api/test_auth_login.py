@@ -62,7 +62,11 @@ async def test_good_login_sets_the_cookie(
     response = await login(client, PASSWORD, code_now(clock))
 
     assert response.status_code == 200
-    assert response.json() == {"setup_required": False, "logged_in": True}
+    assert response.json() == {
+        "setup_required": False,
+        "logged_in": True,
+        "has_passkeys": False,
+    }
     assert response.headers["set-cookie"].startswith("wt_session=")
     state = await client.get("/api/auth/state")
     assert state.json()["logged_in"] is True

@@ -47,7 +47,11 @@ async def full_setup(app: FastAPI, client: httpx.AsyncClient) -> httpx.Response:
 async def test_state_before_setup(client: httpx.AsyncClient) -> None:
     response = await client.get("/api/auth/state")
 
-    assert response.json() == {"setup_required": True, "logged_in": False}
+    assert response.json() == {
+        "setup_required": True,
+        "logged_in": False,
+        "has_passkeys": False,
+    }
 
 
 @pytest.mark.anyio
@@ -68,14 +72,22 @@ async def test_full_flow(app: FastAPI, client: httpx.AsyncClient) -> None:
     response = await full_setup(app, client)
 
     assert response.status_code == 200
-    assert response.json() == {"setup_required": False, "logged_in": True}
+    assert response.json() == {
+        "setup_required": False,
+        "logged_in": True,
+        "has_passkeys": False,
+    }
     cookie = response.headers["set-cookie"]
     assert cookie.startswith("wt_session=")
     assert "HttpOnly" in cookie
     assert ctx_of(app).setup_token.value is None
 
     state = await client.get("/api/auth/state")
-    assert state.json() == {"setup_required": False, "logged_in": True}
+    assert state.json() == {
+        "setup_required": False,
+        "logged_in": True,
+        "has_passkeys": False,
+    }
 
 
 @pytest.mark.anyio

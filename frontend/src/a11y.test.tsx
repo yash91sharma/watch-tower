@@ -6,6 +6,7 @@ import { expect, test } from "vitest";
 
 import { container, containerDetail } from "@/test/fixtures";
 import { setDesktop } from "@/test/media";
+import { stubBrowserPasskeys } from "@/test/passkeys";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -47,12 +48,17 @@ test.each([
 });
 
 test.each([
-  ["/login", { setup_required: false, logged_in: false }, "Log in"],
-  ["/setup", { setup_required: true, logged_in: false }, "Set up Watch Tower"],
+  ["/login", { setup_required: false, logged_in: false, has_passkeys: false }, "Log in"],
+  ["/login", { setup_required: false, logged_in: false, has_passkeys: true }, "Log in"],
+  ["/setup", { setup_required: true, logged_in: false, has_passkeys: false }, "Set up Watch Tower"],
 ])("all controls on %s have a name", async (path, state, heading) => {
+  stubBrowserPasskeys();
   server.use(http.get("*/api/auth/state", () => HttpResponse.json(state)));
   renderRoute(path);
   await screen.findByRole("heading", { level: 1, name: heading });
+  if (state.has_passkeys) {
+    await screen.findByRole("button", { name: "Use a passkey" });
+  }
 
   expectNamedControls();
 });

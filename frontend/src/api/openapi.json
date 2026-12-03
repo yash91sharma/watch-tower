@@ -259,6 +259,100 @@
         }
       }
     },
+    "/api/auth/passkey/begin": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Passkey Login Begin",
+        "description": "Create a one-time WebAuthn challenge for passkey login.",
+        "operationId": "passkey_login_begin_api_auth_passkey_begin_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyLoginOptionsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/passkey/finish": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Passkey Login Finish",
+        "description": "Verify a WebAuthn passkey assertion and log in.",
+        "operationId": "passkey_login_finish_api_auth_passkey_finish_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthenticationCredentialIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/logout": {
       "post": {
         "tags": [
@@ -487,6 +581,256 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/passkeys": {
+      "get": {
+        "tags": [
+          "passkeys"
+        ],
+        "summary": "Get Passkey State",
+        "operationId": "get_passkey_state_api_passkeys_get",
+        "parameters": [
+          {
+            "name": "wt_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyStateOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/passkeys/begin": {
+      "post": {
+        "tags": [
+          "passkeys"
+        ],
+        "summary": "Register Passkey Begin",
+        "operationId": "register_passkey_begin_api_passkeys_begin_post",
+        "parameters": [
+          {
+            "name": "wt_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyRegisterOptionsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/passkeys/finish": {
+      "post": {
+        "tags": [
+          "passkeys"
+        ],
+        "summary": "Register Passkey Finish",
+        "operationId": "register_passkey_finish_api_passkeys_finish_post",
+        "parameters": [
+          {
+            "name": "wt_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyRegisterFinishIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/passkeys/{passkey_id}": {
+      "delete": {
+        "tags": [
+          "passkeys"
+        ],
+        "summary": "Remove Passkey",
+        "operationId": "remove_passkey_api_passkeys__passkey_id__delete",
+        "parameters": [
+          {
+            "name": "passkey_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Passkey Id"
+            }
+          },
+          {
+            "name": "wt_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Session"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation error",
@@ -1749,6 +2093,11 @@
           "logged_in": {
             "type": "boolean",
             "title": "Logged In"
+          },
+          "has_passkeys": {
+            "type": "boolean",
+            "title": "Has Passkeys",
+            "default": false
           }
         },
         "type": "object",
@@ -1757,6 +2106,91 @@
           "logged_in"
         ],
         "title": "AuthState"
+      },
+      "AuthenticationCredentialIn": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "rawId": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Rawid"
+          },
+          "type": {
+            "type": "string",
+            "const": "public-key",
+            "title": "Type"
+          },
+          "authenticatorAttachment": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authenticatorattachment"
+          },
+          "response": {
+            "$ref": "#/components/schemas/AuthenticationResponseIn"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "rawId",
+          "type",
+          "response"
+        ],
+        "title": "AuthenticationCredentialIn"
+      },
+      "AuthenticationResponseIn": {
+        "properties": {
+          "clientDataJSON": {
+            "type": "string",
+            "maxLength": 8192,
+            "minLength": 1,
+            "title": "Clientdatajson"
+          },
+          "authenticatorData": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Authenticatordata"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Signature"
+          },
+          "userHandle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Userhandle"
+          }
+        },
+        "type": "object",
+        "required": [
+          "clientDataJSON",
+          "authenticatorData",
+          "signature"
+        ],
+        "title": "AuthenticationResponseIn"
       },
       "ChartOut": {
         "properties": {
@@ -2536,6 +2970,322 @@
         ],
         "title": "OverviewOut"
       },
+      "PasskeyAuthenticatorSelectionOut": {
+        "properties": {
+          "residentKey": {
+            "type": "string",
+            "enum": [
+              "discouraged",
+              "preferred",
+              "required"
+            ],
+            "title": "Residentkey"
+          },
+          "requireResidentKey": {
+            "type": "boolean",
+            "title": "Requireresidentkey"
+          },
+          "userVerification": {
+            "type": "string",
+            "enum": [
+              "discouraged",
+              "preferred",
+              "required"
+            ],
+            "title": "Userverification"
+          }
+        },
+        "type": "object",
+        "required": [
+          "residentKey",
+          "requireResidentKey",
+          "userVerification"
+        ],
+        "title": "PasskeyAuthenticatorSelectionOut"
+      },
+      "PasskeyDescriptorOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "public-key",
+            "title": "Type"
+          },
+          "transports": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Transports"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "type"
+        ],
+        "title": "PasskeyDescriptorOut"
+      },
+      "PasskeyLoginOptionsOut": {
+        "properties": {
+          "challenge": {
+            "type": "string",
+            "title": "Challenge"
+          },
+          "timeout": {
+            "type": "integer",
+            "title": "Timeout"
+          },
+          "rpId": {
+            "type": "string",
+            "title": "Rpid"
+          },
+          "allowCredentials": {
+            "items": {
+              "$ref": "#/components/schemas/PasskeyDescriptorOut"
+            },
+            "type": "array",
+            "title": "Allowcredentials"
+          },
+          "userVerification": {
+            "type": "string",
+            "enum": [
+              "discouraged",
+              "preferred",
+              "required"
+            ],
+            "title": "Userverification"
+          }
+        },
+        "type": "object",
+        "required": [
+          "challenge",
+          "timeout",
+          "rpId",
+          "allowCredentials",
+          "userVerification"
+        ],
+        "title": "PasskeyLoginOptionsOut"
+      },
+      "PasskeyOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "credential_id": {
+            "type": "string",
+            "title": "Credential Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "rp_id": {
+            "type": "string",
+            "title": "Rp Id"
+          },
+          "backed_up": {
+            "type": "boolean",
+            "title": "Backed Up"
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created"
+          },
+          "last_used": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "credential_id",
+          "label",
+          "rp_id",
+          "backed_up",
+          "created",
+          "last_used"
+        ],
+        "title": "PasskeyOut"
+      },
+      "PasskeyPubKeyParamOut": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "public-key",
+            "title": "Type"
+          },
+          "alg": {
+            "type": "integer",
+            "title": "Alg"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "alg"
+        ],
+        "title": "PasskeyPubKeyParamOut"
+      },
+      "PasskeyRegisterFinishIn": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Label"
+          },
+          "credential": {
+            "$ref": "#/components/schemas/RegistrationCredentialIn"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "label",
+          "credential"
+        ],
+        "title": "PasskeyRegisterFinishIn"
+      },
+      "PasskeyRegisterOptionsOut": {
+        "properties": {
+          "rp": {
+            "$ref": "#/components/schemas/PasskeyRpOut"
+          },
+          "user": {
+            "$ref": "#/components/schemas/PasskeyUserOut"
+          },
+          "challenge": {
+            "type": "string",
+            "title": "Challenge"
+          },
+          "pubKeyCredParams": {
+            "items": {
+              "$ref": "#/components/schemas/PasskeyPubKeyParamOut"
+            },
+            "type": "array",
+            "title": "Pubkeycredparams"
+          },
+          "timeout": {
+            "type": "integer",
+            "title": "Timeout"
+          },
+          "excludeCredentials": {
+            "items": {
+              "$ref": "#/components/schemas/PasskeyDescriptorOut"
+            },
+            "type": "array",
+            "title": "Excludecredentials"
+          },
+          "authenticatorSelection": {
+            "$ref": "#/components/schemas/PasskeyAuthenticatorSelectionOut"
+          },
+          "attestation": {
+            "type": "string",
+            "title": "Attestation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rp",
+          "user",
+          "challenge",
+          "pubKeyCredParams",
+          "timeout",
+          "excludeCredentials",
+          "authenticatorSelection",
+          "attestation"
+        ],
+        "title": "PasskeyRegisterOptionsOut"
+      },
+      "PasskeyRpOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "PasskeyRpOut"
+      },
+      "PasskeyStateOut": {
+        "properties": {
+          "rp_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rp Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "passkeys": {
+            "items": {
+              "$ref": "#/components/schemas/PasskeyOut"
+            },
+            "type": "array",
+            "title": "Passkeys"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rp_id",
+          "user_id",
+          "passkeys"
+        ],
+        "title": "PasskeyStateOut"
+      },
+      "PasskeyUserOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "displayName": {
+            "type": "string",
+            "title": "Displayname"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "displayName"
+        ],
+        "title": "PasskeyUserOut"
+      },
       "PushSendIn": {
         "properties": {
           "title": {
@@ -2647,6 +3397,89 @@
           "label"
         ],
         "title": "RangeOut"
+      },
+      "RegistrationCredentialIn": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "rawId": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Rawid"
+          },
+          "type": {
+            "type": "string",
+            "const": "public-key",
+            "title": "Type"
+          },
+          "authenticatorAttachment": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authenticatorattachment"
+          },
+          "response": {
+            "$ref": "#/components/schemas/RegistrationResponseIn"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "rawId",
+          "type",
+          "response"
+        ],
+        "title": "RegistrationCredentialIn"
+      },
+      "RegistrationResponseIn": {
+        "properties": {
+          "clientDataJSON": {
+            "type": "string",
+            "maxLength": 8192,
+            "minLength": 1,
+            "title": "Clientdatajson"
+          },
+          "attestationObject": {
+            "type": "string",
+            "maxLength": 16384,
+            "minLength": 1,
+            "title": "Attestationobject"
+          },
+          "transports": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 32,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 16
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transports"
+          }
+        },
+        "type": "object",
+        "required": [
+          "clientDataJSON",
+          "attestationObject"
+        ],
+        "title": "RegistrationResponseIn"
       },
       "ReleaseSourceIn": {
         "properties": {

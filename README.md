@@ -1,6 +1,6 @@
 # Watch Tower
 
-Watch Tower (WT) watches the Docker containers of a home-lab server. It shows the state and the health of each container. It finds new versions on GitHub and Docker Hub and tells you which updates are important. It sends end-to-end encrypted Web Push notifications to browsers and to the Android PWA. It shows the live logs. It shows the CPU, memory, disk and network use of the Docker VM and of each container.
+Watch Tower (WT) watches the Docker containers of a home-lab server. It shows the state and the health of each container. It finds new versions on GitHub and Docker Hub and tells you which updates are important. It sends end-to-end encrypted Web Push notifications to browsers and to the Android PWA. It supports 1-tap passkey login (WebAuthn / FIDO2) with password and TOTP as a fallback. It shows the live logs. It shows the CPU, memory, disk and network use of the Docker VM and of each container.
 
 WT is for 1 admin and some tens of containers on one Docker host.
 
@@ -30,6 +30,12 @@ WT reads Docker through a read-only socket proxy on the internal network `wt_doc
 3. Add the TOTP key to your authenticator app. Set a password (12 characters or more). Enter a TOTP code.
 
 The token works one time only. WT then asks for the password and a TOTP code at each login.
+
+To enable 1-tap passkey login on the Android PWA (for example Pixel Chrome) or on desktop browsers:
+
+1. Open **Settings** through WT's HTTPS domain name.
+2. In **Passkeys**, enter a name and click **Add passkey**.
+3. At the next login, click **Use a passkey**. Password and TOTP stay available below it as a fallback.
 
 ## Traefik
 
@@ -62,9 +68,9 @@ docker restart wt
 docker logs wt
 ```
 
-The reset deletes the password, the TOTP key, all sessions and all push subscriptions. After the restart, the log has a new setup token. Do the first setup again. The settings and the container data stay.
+The reset deletes the password, the TOTP key, all passkeys, all sessions and all push subscriptions. After the restart, the log has a new setup token. Do the first setup again. The settings and the container data stay.
 
-To revoke all login sessions without resetting the admin:
+To revoke all login sessions without resetting the admin or deleting passkeys:
 
 ```sh
 docker exec wt wt revoke-sessions

@@ -2,22 +2,32 @@
 // opens the setup page. The flow then sets up the admin again for the next flows.
 import { expect, test } from "@playwright/test";
 
-import { setUp, useSession } from "../../helpers/admin";
+import { setUp, useSession, withVirtualAuthenticator } from "../../helpers/admin";
 import { docker, restartWt, WT } from "../../helpers/stack";
 
 useSession();
 
-test("reset-admin and a restart open the setup page", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+test("reset-admin deletes passkeys and a restart opens the setup page", async ({ context, page }) => {
+  await withVirtualAuthenticator(context, page, async () => {
+    await page.goto("/settings");
+    const section = page.getByRole("region", { name: "Passkeys" });
+    await section.getByLabel("Passkey name").fill("Reset Key");
+    await section.getByRole("button", { name: "Add passkey" }).click();
+    await expect(section.getByText("Reset Key")).toBeVisible();
+  });
 
   const output = docker("exec", WT, "wt", "reset-admin");
   expect(output).toContain("Restart WT (docker restart wt)");
   await restartWt();
 
-  // The old session does not work any more, and there is no admin.
+  // The old session and passkeys do not work any more, and there is no admin.
   await page.goto("/");
   await expect(page).toHaveURL(/\/setup$/);
   await setUp(page);
   await expect(page).toHaveURL(/\/$/);
+
+  const passkeys = (await (await page.request.get("/api/passkeys")).json()) as {
+    passkeys: unknown[];
+  };
+  expect(passkeys.passkeys).toEqual([]);
 });

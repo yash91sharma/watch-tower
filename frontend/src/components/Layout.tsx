@@ -4,7 +4,7 @@ import { LogOut, PanelLeft } from "lucide-react";
 import { useId, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router";
 
-import { authStateQuery } from "@/api/queries";
+import { clearSessionCache } from "@/api/queries";
 import { version } from "../../package.json";
 
 import { api, unwrap } from "@/api/client";
@@ -23,9 +23,7 @@ export function Layout() {
       unwrap(await api.POST("/api/auth/logout"));
     },
     onSuccess: () => {
-      // Remove all data of the session from the cache.
-      queryClient.clear();
-      queryClient.setQueryData(authStateQuery.queryKey, { setup_required: false, logged_in: false });
+      clearSessionCache(queryClient);
       void navigate("/login");
     },
   });

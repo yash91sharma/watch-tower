@@ -11,6 +11,7 @@ import { Field } from "@/components/Field";
 import { FormError } from "@/components/FormError";
 import { LeaveGuard } from "@/components/LeaveGuard";
 import { Notifications } from "@/components/Notifications";
+import { Passkeys } from "@/components/Passkeys";
 import { QueryPending } from "@/components/QueryPending";
 import { Section } from "@/components/Section";
 import { Badge } from "@/components/ui/badge";
@@ -49,6 +50,7 @@ export function SettingsPage() {
       ) : (
         <>
           <SettingsForm values={data.values} intervals={data.metrics_intervals} />
+          <Passkeys />
           <Notifications />
           <Secrets secrets={data.secrets} />
         </>

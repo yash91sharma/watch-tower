@@ -125,6 +125,18 @@ export async function clearPushSubscriptions(request: APIRequestContext): Promis
   }
 }
 
+/** Delete all WT passkeys through the API. */
+export async function clearPasskeys(request: APIRequestContext): Promise<void> {
+  const response = await request.get("/api/passkeys");
+  if (!response.ok()) throw new Error(`GET /api/passkeys: ${String(response.status())}`);
+  const state = (await response.json()) as {
+    passkeys: { id: number }[];
+  };
+  for (const item of state.passkeys) {
+    await request.delete(`/api/passkeys/${String(item.id)}`);
+  }
+}
+
 /** Fake Web Push: all decrypted messages received on `channel`. */
 export async function pushMessages(channel: string): Promise<PushMessage[]> {
   const response = await controlFetch("Fake Push messages", `${PUSH_URL}/_control/messages/${channel}`);

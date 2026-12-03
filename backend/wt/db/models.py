@@ -4,6 +4,7 @@ Host data links to a `host` row, so that more hosts can come later. The containe
 is (host_id, name): Compose makes a new Docker id on each recreate, but the name stays.
 """
 
+import secrets
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
@@ -230,6 +231,12 @@ class ContainerSample(SQLModel, table=True):
 
 # The one admin row always has this id, so that there cannot be two admins.
 ADMIN_ID = 1
+USER_HANDLE_BYTES = 16
+
+
+def _new_user_handle() -> str:
+    """Make a random unpadded Base64URL user ID for WebAuthn."""
+    return secrets.token_urlsafe(USER_HANDLE_BYTES)
 
 
 class Admin(SQLModel, table=True):
@@ -240,6 +247,7 @@ class Admin(SQLModel, table=True):
     totp_secret: str
     # The last TOTP step that WT accepted. WT rejects it and older steps (replay).
     last_totp_step: int
+    passkey_user_id: str = Field(default_factory=_new_user_handle)
 
 
 class AuthSession(SQLModel, table=True):
@@ -266,6 +274,26 @@ class PushSubscription(SQLModel, table=True):
     auth: str
     label: str
     created: datetime = _time()
+
+
+class Passkey(SQLModel, table=True):
+    """A WebAuthn passkey of the admin."""
+
+    __tablename__ = "passkey"  # pyright: ignore[reportAssignmentType]
+    __table_args__ = (UniqueConstraint("credential_id"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    credential_id: str
+    public_key: str
+    sign_count: int
+    rp_id: str
+    transports: list[str] = Field(
+        default_factory=list, sa_column=Column(JSON, nullable=False)
+    )
+    backed_up: bool
+    label: str
+    created: datetime = _time()
+    last_used: datetime | None = _time(nullable=True)
 
 
 # All tables. Alembic and the tests use it.

@@ -1,5 +1,5 @@
 // Queries for the API data. useEventStream refetches them by key.
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
 
 import { api, unwrap } from "@/api/client";
 import type { RangeKey } from "@/api/types";
@@ -9,6 +9,21 @@ export const authStateQuery = queryOptions({
   queryKey: ["auth", "state"],
   queryFn: async () => unwrap(await api.GET("/api/auth/state")),
 });
+
+/** Clear all cached private session data while keeping mounted auth-state observers attached. */
+export function clearSessionCache(queryClient: QueryClient): void {
+  const hasPasskeys = queryClient.getQueryData(authStateQuery.queryKey)?.has_passkeys ?? false;
+  queryClient.removeQueries({
+    predicate: (query) => query.queryKey[0] !== "auth",
+  });
+  queryClient.getMutationCache().clear();
+  queryClient.setQueryData(authStateQuery.queryKey, {
+    setup_required: false,
+    logged_in: false,
+    has_passkeys: hasPasskeys,
+  });
+  void queryClient.invalidateQueries({ queryKey: authStateQuery.queryKey });
+}
 
 export const containersQuery = queryOptions({
   queryKey: ["containers"],
@@ -35,6 +50,11 @@ export const settingsQuery = queryOptions({
 export const pushQuery = queryOptions({
   queryKey: ["push"],
   queryFn: async () => unwrap(await api.GET("/api/push")),
+});
+
+export const passkeysQuery = queryOptions({
+  queryKey: ["passkeys"],
+  queryFn: async () => unwrap(await api.GET("/api/passkeys")),
 });
 
 // Metrics. The `metrics` event with kind "current" refetches the overview, with kind

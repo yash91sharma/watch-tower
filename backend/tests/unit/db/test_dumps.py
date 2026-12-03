@@ -13,7 +13,7 @@ from sqlmodel import Session
 
 from wt.db import LOCAL_HOST_ID, open_db
 from wt.db.migrate import alembic_config
-from wt.db.models import Container, Event, EventKind
+from wt.db.models import ADMIN_ID, Admin, Container, Event, EventKind, Passkey
 
 DUMPS = sorted((Path(__file__).parents[2] / "fixtures" / "db").glob("*.sql"))
 
@@ -93,6 +93,26 @@ def test_check_dump_with_a_dump_of_head(tmp_path: Path) -> None:
                 container_id=container.id,
                 kind=EventKind.RESTART_LOOP,
                 time=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        )
+        session.add(
+            Admin(
+                id=ADMIN_ID,
+                password_hash="hash",
+                totp_secret="JBSWY3DPEHPK3PXP",
+                last_totp_step=1,
+            )
+        )
+        session.add(
+            Passkey(
+                credential_id="dGVzdC1jcmVkLTE",
+                public_key="cHVibGljLWtleS0x",
+                sign_count=0,
+                rp_id="wt.example.com",
+                transports=["internal"],
+                backed_up=True,
+                label="Pixel 10 Pro",
+                created=datetime(2026, 1, 1, tzinfo=UTC),
             )
         )
         session.commit()

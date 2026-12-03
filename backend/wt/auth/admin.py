@@ -4,7 +4,7 @@ from sqlalchemy import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, delete, update
 
-from wt.db.models import ADMIN_ID, Admin, AuthSession, PushSubscription
+from wt.db.models import ADMIN_ID, Admin, AuthSession, Passkey, PushSubscription
 
 
 def has_admin(engine: Engine) -> bool:
@@ -51,9 +51,10 @@ def use_totp_step(engine: Engine, step: int) -> bool:
 
 
 def reset_admin(engine: Engine) -> None:
-    """Delete the admin, all sessions, and all push subscriptions."""
+    """Delete the admin, all passkeys, all sessions, and all push subscriptions."""
     with Session(engine) as session:
         session.exec(delete(Admin))
+        session.exec(delete(Passkey))
         session.exec(delete(AuthSession))
         session.exec(delete(PushSubscription))
         session.commit()

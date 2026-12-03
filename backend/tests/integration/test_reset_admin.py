@@ -15,7 +15,7 @@ from wt.cli import main
 from wt.clock import now
 from wt.config import Env
 from wt.context import AppContext
-from wt.db.models import Admin, AuthSession, PushSubscription
+from wt.db.models import Admin, AuthSession, Passkey, PushSubscription
 from wt.main import create_app
 
 PASSWORD = "a long admin password"
@@ -82,6 +82,18 @@ async def test_reset_then_restart_gives_setup(
                     created=now(),
                 )
             )
+            session.add(
+                Passkey(
+                    credential_id="dGVzdC1jcmVkLTE",
+                    public_key="cHVibGljLWtleS0x",
+                    sign_count=0,
+                    rp_id="wt",
+                    transports=["internal"],
+                    backed_up=True,
+                    label="Pixel 10 Pro",
+                    created=now(),
+                )
+            )
             session.commit()
 
     monkeypatch.setenv("WT_DATA_DIR", str(data_dir))
@@ -98,10 +110,15 @@ async def test_reset_then_restart_gives_setup(
         assert ctx.setup_token.value in caplog.text
         assert ctx.login_limit.retry_after() is None
         state = await client.get("/api/auth/state")
-        assert state.json() == {"setup_required": True, "logged_in": False}
+        assert state.json() == {
+            "setup_required": True,
+            "logged_in": False,
+            "has_passkeys": False,
+        }
         client.cookies.set("wt_session", old_session)
         assert (await client.get("/api/test/dummy")).status_code == 401
         with Session(ctx.engine) as session:
             assert session.exec(select(Admin)).first() is None
             assert session.exec(select(AuthSession)).first() is None
             assert session.exec(select(PushSubscription)).first() is None
+            assert session.exec(select(Passkey)).first() is None

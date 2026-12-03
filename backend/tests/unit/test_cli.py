@@ -89,7 +89,7 @@ def test_revoke_sessions_deletes_sessions_and_keeps_admin(
     from wt.auth.admin import create_admin
     from wt.clock import now
     from wt.db import open_db
-    from wt.db.models import Admin, AuthSession, PushSubscription
+    from wt.db.models import Admin, AuthSession, Passkey, PushSubscription
 
     monkeypatch.setenv("WT_DATA_DIR", str(tmp_path))
     engine = open_db(tmp_path)
@@ -106,6 +106,18 @@ def test_revoke_sessions_deletes_sessions_and_keeps_admin(
                 created=now(),
             )
         )
+        session.add(
+            Passkey(
+                credential_id="dGVzdC1jcmVkLTE",
+                public_key="cHVibGljLWtleS0x",
+                sign_count=0,
+                rp_id="wt.example.com",
+                transports=["internal"],
+                backed_up=True,
+                label="Pixel 10 Pro",
+                created=now(),
+            )
+        )
         session.commit()
     engine.dispose()
 
@@ -119,6 +131,7 @@ def test_revoke_sessions_deletes_sessions_and_keeps_admin(
             assert session.exec(select(Admin)).first() is not None
             assert session.exec(select(AuthSession)).first() is None
             assert session.exec(select(PushSubscription)).first() is not None
+            assert session.exec(select(Passkey)).first() is not None
     finally:
         engine.dispose()
 

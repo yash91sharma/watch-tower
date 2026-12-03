@@ -4,12 +4,22 @@ import logging
 from collections.abc import Generator
 from contextlib import contextmanager
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from wt.api.deps import Ctx, SessionCookie, clear_cookie, set_cookie
+from wt.api.passkeys import AuthenticationCredentialIn, PasskeyLoginOptionsOut
 from wt.auth import sessions, totp
 from wt.auth.admin import create_admin, has_admin, load_admin, use_totp_step
+from wt.auth.passkeys import (
+    PasskeyError,
+    PasskeyNotFoundError,
+    begin_authentication,
+    finish_authentication,
+    has_passkeys,
+    rp_id_from_host,
+    webauthn_origin,
+)
 from wt.auth.password import MIN_LENGTH, hash_password, verify_password
 from wt.bus import Topic
 from wt.context import AppContext
@@ -22,6 +32,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 class AuthState(BaseModel):
     setup_required: bool
     logged_in: bool
+    has_passkeys: bool = False
 
 
 class SetupBeginIn(BaseModel):
@@ -76,11 +87,21 @@ def check_setup_token(ctx: AppContext, token: str) -> None:
 
 
 @router.get("/state")
-def state(ctx: Ctx, wt_session: SessionCookie = None) -> AuthState:
+def state(
+    request: Request,
+    ctx: Ctx,
+    wt_session: SessionCookie = None,
+) -> AuthState:
     logged_in = wt_session is not None and sessions.is_session_valid(
         ctx.engine, sessions.hash_token(wt_session)
     )
-    return AuthState(setup_required=not has_admin(ctx.engine), logged_in=logged_in)
+    return AuthState(
+        setup_required=not has_admin(ctx.engine),
+        logged_in=logged_in,
+        has_passkeys=has_passkeys(
+            ctx.engine, rp_id_from_host(request.headers.get("host"))
+        ),
+    )
 
 
 @router.post("/setup/begin")
@@ -126,10 +147,16 @@ class LoginIn(BaseModel):
 
 
 LOGIN_FAILED = "The password or the TOTP code is not correct"
+PASSKEY_LOGIN_FAILED = "Passkey login failed. Try again or use password and TOTP."
 
 
 @router.post("/login")
-def login(body: LoginIn, ctx: Ctx, response: Response) -> AuthState:
+def login(
+    body: LoginIn,
+    request: Request,
+    ctx: Ctx,
+    response: Response,
+) -> AuthState:
     """Log in with the password and a TOTP code. All failures give the same message."""
     with auth_attempt(ctx):
         check_limit(ctx)
@@ -154,7 +181,60 @@ def login(body: LoginIn, ctx: Ctx, response: Response) -> AuthState:
 
         ctx.login_limit.success()
         set_cookie(response, sessions.create_session(ctx.engine))
-        return AuthState(setup_required=False, logged_in=True)
+        return AuthState(
+            setup_required=False,
+            logged_in=True,
+            has_passkeys=has_passkeys(
+                ctx.engine, rp_id_from_host(request.headers.get("host"))
+            ),
+        )
+
+
+@router.post("/passkey/begin")
+def passkey_login_begin(request: Request, ctx: Ctx) -> PasskeyLoginOptionsOut:
+    """Create a one-time WebAuthn challenge for passkey login."""
+    check_limit(ctx)
+    if not has_admin(ctx.engine):
+        raise HTTPException(409, "Set up the admin first")
+    try:
+        rp_id, expected_origin = webauthn_origin(
+            request.headers.get("origin"), request.headers.get("host")
+        )
+        options = begin_authentication(
+            ctx.engine, ctx.passkey_challenges, rp_id, expected_origin
+        )
+    except PasskeyError as error:
+        raise HTTPException(400, str(error)) from None
+    return PasskeyLoginOptionsOut.model_validate(options)
+
+
+@router.post("/passkey/finish")
+def passkey_login_finish(
+    body: AuthenticationCredentialIn,
+    ctx: Ctx,
+    response: Response,
+) -> AuthState:
+    """Verify a WebAuthn passkey assertion and log in."""
+    with auth_attempt(ctx):
+        check_limit(ctx)
+        if not has_admin(ctx.engine):
+            raise HTTPException(409, "Set up the admin first")
+        try:
+            finish_authentication(
+                ctx.engine,
+                ctx.passkey_challenges,
+                body.model_dump(exclude_none=True),
+            )
+        except PasskeyNotFoundError:
+            ctx.login_limit.failure()
+            raise HTTPException(404, "Passkey not found") from None
+        except PasskeyError:
+            ctx.login_limit.failure()
+            raise HTTPException(401, PASSKEY_LOGIN_FAILED) from None
+
+        ctx.login_limit.success()
+        set_cookie(response, sessions.create_session(ctx.engine))
+        return AuthState(setup_required=False, logged_in=True, has_passkeys=True)
 
 
 @router.post("/logout", status_code=204)

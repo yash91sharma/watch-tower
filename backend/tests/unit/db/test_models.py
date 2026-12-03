@@ -16,6 +16,7 @@ from wt.db.models import (
     EventKind,
     Host,
     MetricTier,
+    Passkey,
     PushSubscription,
     RepoCache,
     Setting,
@@ -270,3 +271,28 @@ def test_push_subscription_endpoint_hash_is_unique(db_engine: Engine) -> None:
         )
 
     add_twice(db_engine, sub(), sub())
+
+
+def test_passkey_credential_id_is_unique_and_round_trips(db_engine: Engine) -> None:
+    def key(last_used: datetime | None = None) -> Passkey:
+        return Passkey(
+            credential_id="dGVzdC1jcmVkLTE",
+            public_key="cHVibGljLWtleS0x",
+            sign_count=0,
+            rp_id="wt.example.com",
+            transports=["internal", "hybrid"],
+            backed_up=True,
+            label="Pixel 10 Pro",
+            created=T0,
+            last_used=last_used,
+        )
+
+    add_twice(db_engine, key(), key(last_used=T0))
+    with Session(db_engine) as session:
+        saved = session.exec(select(Passkey)).one()
+
+    assert saved.id is not None
+    assert saved.transports == ["internal", "hybrid"]
+    assert saved.backed_up is True
+    assert saved.created == T0
+    assert saved.last_used is None

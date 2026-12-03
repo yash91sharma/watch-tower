@@ -1,8 +1,13 @@
 """Tests for wt.auth.admin: the one admin row (DB)."""
 
-from sqlalchemy import Engine
+import re
+from datetime import UTC, datetime
 
-from wt.auth.admin import create_admin, load_admin, use_totp_step
+from sqlalchemy import Engine
+from sqlmodel import Session, select
+
+from wt.auth.admin import create_admin, load_admin, reset_admin, use_totp_step
+from wt.db.models import AuthSession, Passkey, PushSubscription
 
 
 def test_no_admin_on_a_new_db(db_engine: Engine) -> None:
@@ -19,6 +24,47 @@ def test_create_admin_saves_the_row(db_engine: Engine) -> None:
         "SECRET",
         10,
     )
+    assert re.fullmatch(r"[A-Za-z0-9_-]{22}", admin.passkey_user_id)
+
+
+def test_reset_admin_deletes_admin_sessions_push_and_passkeys(
+    db_engine: Engine,
+) -> None:
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    create_admin(db_engine, "hash", "SECRET", step=10)
+    with Session(db_engine) as session:
+        session.add(AuthSession(token_hash="s1", created=t0, expires=t0, last_seen=t0))
+        session.add(
+            PushSubscription(
+                endpoint_hash="h1",
+                endpoint="https://fcm.googleapis.com/fcm/send/1",
+                p256dh="p",
+                auth="a",
+                label="Pixel",
+                created=t0,
+            )
+        )
+        session.add(
+            Passkey(
+                credential_id="dGVzdC1jcmVkLTE",
+                public_key="cHVibGljLWtleS0x",
+                sign_count=0,
+                rp_id="wt.example.com",
+                transports=["internal"],
+                backed_up=True,
+                label="Pixel 10 Pro",
+                created=t0,
+            )
+        )
+        session.commit()
+
+    reset_admin(db_engine)
+
+    with Session(db_engine) as session:
+        assert load_admin(db_engine) is None
+        assert session.exec(select(AuthSession)).all() == []
+        assert session.exec(select(PushSubscription)).all() == []
+        assert session.exec(select(Passkey)).all() == []
 
 
 def test_a_second_admin_is_not_created(db_engine: Engine) -> None:

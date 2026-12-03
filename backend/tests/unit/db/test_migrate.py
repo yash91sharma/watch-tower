@@ -84,6 +84,38 @@ def test_downgrade_to_base_removes_all_tables(empty_engine: Engine) -> None:
     assert set(inspect(empty_engine).get_table_names()) == {"alembic_version"}
 
 
+def test_migration_0004_backfills_admin_passkey_user_id_and_downgrades(
+    empty_engine: Engine,
+) -> None:
+    with empty_engine.begin() as conn:
+        command.upgrade(alembic_config(conn), "0003")
+        conn.execute(
+            text(
+                "INSERT INTO admin (id, password_hash, totp_secret, last_totp_step) "
+                "VALUES (1, 'hash', 'secret', 10)"
+            )
+        )
+
+    upgrade(empty_engine)
+
+    with empty_engine.connect() as conn:
+        command.check(alembic_config(conn))
+        user_id = conn.execute(
+            text("SELECT passkey_user_id FROM admin WHERE id = 1")
+        ).scalar_one()
+    assert isinstance(user_id, str)
+    assert len(user_id) == 22
+    assert "passkey" in inspect(empty_engine).get_table_names()
+
+    with empty_engine.begin() as conn:
+        command.downgrade(alembic_config(conn), "0003")
+
+    tables = set(inspect(empty_engine).get_table_names())
+    assert "passkey" not in tables
+    admin_cols = {col["name"] for col in inspect(empty_engine).get_columns("admin")}
+    assert "passkey_user_id" not in admin_cols
+
+
 @pytest.mark.parametrize(
     ("obj", "expected"),
     [

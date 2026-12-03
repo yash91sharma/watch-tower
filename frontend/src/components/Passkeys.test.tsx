@@ -1,0 +1,186 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { afterEach, expect, test, vi } from "vitest";
+
+import type { PasskeyItem } from "@/api/types";
+import { FAKE_REG_CREDENTIAL, FAKE_REG_OPTIONS, stubBrowserPasskeys } from "@/test/passkeys";
+import { renderRoute } from "@/test/render";
+import { server } from "@/test/server";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+test("unsupported browser shows help text and existing passkeys", async () => {
+  stubBrowserPasskeys({ supported: false });
+  server.use(
+    http.get("*/api/passkeys", () =>
+      HttpResponse.json({
+        rp_id: "wt.example.com",
+        user_id: "MDEyMzQ1Njc4OWFiY2RlZg",
+        passkeys: [
+          {
+            id: 1,
+            credential_id: "dGVzdC1jcmVkLTE",
+            label: "Pixel 10 Pro",
+            rp_id: "wt.example.com",
+            backed_up: true,
+            created: "2026-12-01T10:00:00Z",
+            last_used: "2026-12-02T11:00:00Z",
+          },
+        ],
+      }),
+    ),
+  );
+  renderRoute("/settings");
+
+  const section = within(await screen.findByRole("region", { name: "Passkeys" }));
+  expect(await section.findByText(/does not support passkeys/)).toBeInTheDocument();
+  expect(section.getByText("Pixel 10 Pro")).toBeInTheDocument();
+  expect(section.getByText("Synced")).toBeInTheDocument();
+  expect(section.getByText(/Last used/)).toBeInTheDocument();
+});
+
+test("IP address host hides add form and explains domain requirement", async () => {
+  stubBrowserPasskeys();
+  server.use(
+    http.get("*/api/passkeys", () =>
+      HttpResponse.json({
+        rp_id: null,
+        user_id: "MDEyMzQ1Njc4OWFiY2RlZg",
+        passkeys: [],
+      }),
+    ),
+  );
+  renderRoute("/settings");
+
+  const section = within(await screen.findByRole("region", { name: "Passkeys" }));
+  expect(await section.findByText(/domain name/)).toBeInTheDocument();
+  expect(section.getByText("No passkeys saved.")).toBeInTheDocument();
+});
+
+test("add, sync accepted credentials, cancel, error signal, and remove work end to end", async () => {
+  const { signalAllAcceptedCredentials, signalUnknownCredential } = stubBrowserPasskeys();
+  let passkeys: PasskeyItem[] = [];
+  let finishBody: unknown;
+
+  server.use(
+    http.get("*/api/passkeys", () =>
+      HttpResponse.json({
+        rp_id: "localhost",
+        user_id: "MDEyMzQ1Njc4OWFiY2RlZg",
+        passkeys,
+      }),
+    ),
+    http.post("*/api/passkeys/begin", () => HttpResponse.json(FAKE_REG_OPTIONS)),
+    http.post("*/api/passkeys/finish", async ({ request }) => {
+      finishBody = await request.json();
+      const item: PasskeyItem = {
+        id: 3,
+        credential_id: FAKE_REG_CREDENTIAL.id,
+        label: "Pixel 10 Pro",
+        rp_id: "localhost",
+        backed_up: false,
+        created: "2026-12-02T12:00:00Z",
+        last_used: null,
+      };
+      passkeys = [
+        item,
+        {
+          id: 4,
+          credential_id: "b3RoZXItaG9zdC1rZXk",
+          label: "Other Host Key",
+          rp_id: "other.example.com",
+          backed_up: true,
+          created: "2026-12-02T12:00:00Z",
+          last_used: null,
+        },
+      ];
+      return HttpResponse.json(item, { status: 201 });
+    }),
+    http.delete("*/api/passkeys/:id", () => {
+      passkeys = [];
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+
+  const user = userEvent.setup();
+  renderRoute("/settings");
+
+  const section = within(await screen.findByRole("region", { name: "Passkeys" }));
+  const input = await section.findByLabelText("Passkey name");
+  await waitFor(() => {
+    expect(signalAllAcceptedCredentials).toHaveBeenCalledWith({
+      rpId: "localhost",
+      userId: "MDEyMzQ1Njc4OWFiY2RlZg",
+      allAcceptedCredentialIds: [],
+    });
+  });
+
+  await user.clear(input);
+  await user.type(input, "Pixel 10 Pro");
+  await user.click(section.getByRole("button", { name: "Add passkey" }));
+
+  expect(await section.findByText("Pixel 10 Pro")).toBeInTheDocument();
+  expect(section.getAllByText(/Never used/)).toHaveLength(2);
+  expect(finishBody).toEqual({
+    label: "Pixel 10 Pro",
+    credential: FAKE_REG_CREDENTIAL,
+  });
+
+  // Syncs only credential IDs matching rp_id="localhost".
+  await waitFor(() => {
+    expect(signalAllAcceptedCredentials).toHaveBeenLastCalledWith({
+      rpId: "localhost",
+      userId: "MDEyMzQ1Njc4OWFiY2RlZg",
+      allAcceptedCredentialIds: [FAKE_REG_CREDENTIAL.id],
+    });
+  });
+
+  // Remove deletes the passkey and syncs the empty list.
+  await user.click(section.getByRole("button", { name: "Remove Pixel 10 Pro" }));
+  expect(await section.findByText("No passkeys saved.")).toBeInTheDocument();
+  expect(signalUnknownCredential).not.toHaveBeenCalled();
+});
+
+test("cancelled prompt shows no alert, and failed server finish signals unknown credential", async () => {
+  stubBrowserPasskeys({ createError: new DOMException("Cancelled", "NotAllowedError") });
+  server.use(http.post("*/api/passkeys/begin", () => HttpResponse.json(FAKE_REG_OPTIONS)));
+
+  const user = userEvent.setup();
+  renderRoute("/settings");
+
+  const section = within(await screen.findByRole("region", { name: "Passkeys" }));
+  await user.click(await section.findByRole("button", { name: "Add passkey" }));
+  expect(section.queryByRole("alert")).not.toBeInTheDocument();
+
+  // Now server finish fails -> signals unknown credential and renders error.
+  const { signalUnknownCredential } = stubBrowserPasskeys();
+  server.use(
+    http.post("*/api/passkeys/finish", () =>
+      HttpResponse.json({ error: "Conflict", detail: "This passkey is already saved." }, { status: 409 }),
+    ),
+  );
+  await user.click(section.getByRole("button", { name: "Add passkey" }));
+
+  expect(await section.findByRole("alert")).toHaveTextContent("This passkey is already saved.");
+  expect(signalUnknownCredential).toHaveBeenCalledWith({
+    rpId: "localhost",
+    credentialId: FAKE_REG_CREDENTIAL.id,
+  });
+});
+
+test("passkey load error shows inside the Passkeys section", async () => {
+  stubBrowserPasskeys();
+  server.use(
+    http.get("*/api/passkeys", () =>
+      HttpResponse.json({ error: "Internal Server Error", detail: "Cannot load passkeys." }, { status: 500 }),
+    ),
+  );
+  renderRoute("/settings");
+
+  const section = within(await screen.findByRole("region", { name: "Passkeys" }));
+  expect(await section.findByRole("alert")).toHaveTextContent("Cannot load passkeys.");
+});
