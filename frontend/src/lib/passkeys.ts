@@ -32,6 +32,29 @@ export class PasskeyCancelledError extends Error {
 }
 
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+const AUTO_PASSKEY_KEY = "wt.autoPasskey";
+
+/** True when this device starts the passkey prompt automatically on the Login page. */
+export function isAutoPasskeyEnabled(): boolean {
+  try {
+    return localStorage.getItem(AUTO_PASSKEY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Save or clear the automatic passkey prompt preference for this device. */
+export function setAutoPasskeyEnabled(enabled: boolean): void {
+  try {
+    if (enabled) {
+      localStorage.setItem(AUTO_PASSKEY_KEY, "1");
+    } else {
+      localStorage.removeItem(AUTO_PASSKEY_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted browser modes.
+  }
+}
 
 /** True when `value` is a non-empty unpadded Base64URL text (required by Signal API). */
 export function isValidBase64Url(value: string): boolean {
@@ -113,11 +136,12 @@ export async function createBrowserPasskey(
 /** Open the browser prompt to sign in with an existing passkey and serialize it as JSON. */
 export async function getBrowserPasskey(
   options: PasskeyLoginOptions,
+  signal?: AbortSignal,
 ): Promise<AuthenticationCredentialIn> {
   const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options);
   let credential: Credential | null;
   try {
-    credential = await navigator.credentials.get({ publicKey });
+    credential = await navigator.credentials.get(signal ? { publicKey, signal } : { publicKey });
   } catch (error) {
     const name = errorName(error);
     if (name === "NotAllowedError" || name === "AbortError") {

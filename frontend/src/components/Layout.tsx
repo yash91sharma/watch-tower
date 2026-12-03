@@ -42,7 +42,7 @@ export function Layout() {
       markManualLogout();
       clearTabToken();
       clearSessionCache(queryClient);
-      void navigate("/login", { replace: true });
+      void navigate("/login", { replace: true, state: { skipAutoPasskey: true } });
     },
   });
 

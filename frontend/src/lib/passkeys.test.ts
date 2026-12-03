@@ -3,9 +3,11 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   createBrowserPasskey,
   getBrowserPasskey,
+  isAutoPasskeyEnabled,
   isPasskeySupported,
   isValidBase64Url,
   PasskeyCancelledError,
+  setAutoPasskeyEnabled,
   signalUnknownPasskey,
   syncAcceptedPasskeys,
 } from "@/lib/passkeys";
@@ -89,6 +91,41 @@ test("createBrowserPasskey and getBrowserPasskey serialize credentials and map e
 
   stubBrowserPasskeys({ getError: new Error("boom") });
   await expect(getBrowserPasskey(FAKE_LOGIN_OPTIONS)).rejects.toThrow("Could not read the passkey.");
+
+  const { get } = stubBrowserPasskeys();
+  const controller = new AbortController();
+  await getBrowserPasskey(FAKE_LOGIN_OPTIONS, controller.signal);
+  expect(get).toHaveBeenCalledWith({
+    publicKey: FAKE_LOGIN_OPTIONS,
+    signal: controller.signal,
+  });
+});
+
+test("auto-passkey device preference persists in localStorage and tolerates storage errors", () => {
+  expect(isAutoPasskeyEnabled()).toBe(false);
+
+  setAutoPasskeyEnabled(true);
+  expect(localStorage.getItem("wt.autoPasskey")).toBe("1");
+  expect(isAutoPasskeyEnabled()).toBe(true);
+
+  setAutoPasskeyEnabled(false);
+  expect(localStorage.getItem("wt.autoPasskey")).toBeNull();
+  expect(isAutoPasskeyEnabled()).toBe(false);
+
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  expect(isAutoPasskeyEnabled()).toBe(false);
+  expect(() => {
+    setAutoPasskeyEnabled(true);
+    setAutoPasskeyEnabled(false);
+  }).not.toThrow();
 });
 
 test("Signal API helpers sync when supported, validate Base64URL, and warn on errors", async () => {

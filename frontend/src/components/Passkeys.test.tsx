@@ -130,6 +130,14 @@ test("add, sync accepted credentials, cancel, error signal, and remove work end 
     credential: FAKE_REG_CREDENTIAL,
   });
 
+  // Adding a passkey turns on automatic passkey login for this device, and the checkbox toggles it.
+  const autoCheckbox = section.getByRole("checkbox", { name: "Use a passkey automatically on this device" });
+  expect(autoCheckbox).toBeChecked();
+  expect(localStorage.getItem("wt.autoPasskey")).toBe("1");
+  await user.click(autoCheckbox);
+  expect(autoCheckbox).not.toBeChecked();
+  expect(localStorage.getItem("wt.autoPasskey")).toBeNull();
+
   // Syncs only credential IDs matching rp_id="localhost".
   await waitFor(() => {
     expect(signalAllAcceptedCredentials).toHaveBeenLastCalledWith({

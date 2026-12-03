@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -276,4 +276,186 @@ test("passkey cancel shows no alert, 404 signals unknown credential, and 429 sho
   );
   await user.click(screen.getByRole("button", { name: "Use a passkey" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Too many failed attempts. Try again in 15 minutes.");
+});
+
+test("auto-passkey prompts automatically on visible /login when enabled for this device", async () => {
+  hasPasskeys = true;
+  localStorage.setItem("wt.autoPasskey", "1");
+  const { get } = stubBrowserPasskeys();
+  server.use(
+    http.post("*/api/auth/passkey/begin", () => HttpResponse.json(FAKE_LOGIN_OPTIONS)),
+    http.post("*/api/auth/passkey/finish", () => {
+      loggedIn = true;
+      return HttpResponse.json({
+        setup_required: false,
+        logged_in: true,
+        has_passkeys: true,
+        idle_timeout_seconds: 300,
+        expires_at: "2026-01-01T00:05:00Z",
+        tab_token: "auto-pk-token",
+      });
+    }),
+  );
+
+  renderRoute("/login");
+
+  expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
+  expect(get).toHaveBeenCalledTimes(1);
+});
+
+test("auto-passkey waits until a hidden tab becomes visible before prompting", async () => {
+  hasPasskeys = true;
+  localStorage.setItem("wt.autoPasskey", "1");
+  const { get } = stubBrowserPasskeys();
+  Object.defineProperty(document, "hidden", { configurable: true, value: true });
+  server.use(
+    http.post("*/api/auth/passkey/begin", () => HttpResponse.json(FAKE_LOGIN_OPTIONS)),
+    http.post("*/api/auth/passkey/finish", () => {
+      loggedIn = true;
+      return HttpResponse.json({
+        setup_required: false,
+        logged_in: true,
+        has_passkeys: true,
+        idle_timeout_seconds: 300,
+        expires_at: "2026-01-01T00:05:00Z",
+        tab_token: "visible-pk-token",
+      });
+    }),
+  );
+
+  try {
+    renderRoute("/login");
+    expect(await screen.findByRole("button", { name: "Use a passkey" })).toBeInTheDocument();
+    expect(get).not.toHaveBeenCalled();
+
+    act(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
+    expect(get).toHaveBeenCalledTimes(1);
+  } finally {
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+  }
+});
+
+test("auto-passkey falls back silently when blocked or cancelled, and password login clears the device flag", async () => {
+  hasPasskeys = true;
+  localStorage.setItem("wt.autoPasskey", "1");
+  const { get } = stubBrowserPasskeys({ getError: new DOMException("No user gesture", "NotAllowedError") });
+  server.use(http.post("*/api/auth/passkey/begin", () => HttpResponse.json(FAKE_LOGIN_OPTIONS)));
+
+  const user = userEvent.setup();
+  renderRoute("/login");
+
+  const checkbox = await screen.findByRole("checkbox", { name: "Use a passkey automatically on this device" });
+  expect(checkbox).toBeChecked();
+  await waitFor(() => {
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+  // Password + TOTP fallback works and turns off auto-passkey for this device.
+  await user.type(screen.getByLabelText("Password"), "a-long-password");
+  await user.type(screen.getByLabelText("TOTP code"), "123456");
+  await user.click(screen.getByRole("button", { name: "Log in" }));
+
+  expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
+  expect(localStorage.getItem("wt.autoPasskey")).toBeNull();
+});
+
+test("manual Log out skips auto-passkey on /login, and manual passkey login turns it back on", async () => {
+  hasPasskeys = true;
+  loggedIn = true;
+  localStorage.setItem("wt.autoPasskey", "1");
+  const { get } = stubBrowserPasskeys();
+  server.use(
+    http.post("*/api/auth/passkey/begin", () => HttpResponse.json(FAKE_LOGIN_OPTIONS)),
+    http.post("*/api/auth/passkey/finish", () => {
+      loggedIn = true;
+      return HttpResponse.json({
+        setup_required: false,
+        logged_in: true,
+        has_passkeys: true,
+        idle_timeout_seconds: 300,
+        expires_at: "2026-01-01T00:05:00Z",
+        tab_token: "manual-pk-token",
+      });
+    }),
+  );
+
+  const user = userEvent.setup();
+  renderRoute("/");
+  await user.click(await screen.findByRole("button", { name: "Log out" }));
+
+  const checkbox = await screen.findByRole("checkbox", { name: "Use a passkey automatically on this device" });
+  expect(checkbox).toBeChecked();
+  // Still on /login: auto-prompt did not fire right after explicit Log out.
+  expect(get).not.toHaveBeenCalled();
+
+  // Toggling the checkbox updates localStorage; manual passkey login turns it back on.
+  await user.click(checkbox);
+  expect(localStorage.getItem("wt.autoPasskey")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Use a passkey" }));
+
+  expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
+  expect(localStorage.getItem("wt.autoPasskey")).toBe("1");
+});
+
+test("submitting password aborts a pending auto-passkey prompt", async () => {
+  hasPasskeys = true;
+  localStorage.setItem("wt.autoPasskey", "1");
+  let capturedSignal: AbortSignal | undefined;
+  const { get } = stubBrowserPasskeys();
+  get.mockImplementation((options?: CredentialRequestOptions) => {
+    capturedSignal = options?.signal;
+    return new Promise((_resolve, reject) => {
+      options?.signal?.addEventListener("abort", () => {
+        reject(new DOMException("Aborted", "AbortError"));
+      });
+    });
+  });
+  server.use(http.post("*/api/auth/passkey/begin", () => HttpResponse.json(FAKE_LOGIN_OPTIONS)));
+
+  const user = userEvent.setup();
+  renderRoute("/login");
+
+  await waitFor(() => {
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+  expect(capturedSignal?.aborted).toBe(false);
+
+  await user.type(screen.getByLabelText("Password"), "a-long-password");
+  await user.type(screen.getByLabelText("TOTP code"), "123456");
+  await user.click(screen.getByRole("button", { name: "Log in" }));
+
+  expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
+  expect(capturedSignal?.aborted).toBe(true);
+});
+
+test("unmounting /login while passkey begin is in flight aborts before opening the browser prompt", async () => {
+  hasPasskeys = true;
+  localStorage.setItem("wt.autoPasskey", "1");
+  const { get } = stubBrowserPasskeys();
+  let resolveBegin!: () => void;
+  const beginStarted = new Promise<void>((resolve) => {
+    server.use(
+      http.post("*/api/auth/passkey/begin", async () => {
+        resolve();
+        await new Promise<void>((done) => {
+          resolveBegin = done;
+        });
+        return HttpResponse.json(FAKE_LOGIN_OPTIONS);
+      }),
+    );
+  });
+
+  const { unmount } = renderRoute("/login");
+  await beginStarted;
+  unmount();
+  resolveBegin();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(get).not.toHaveBeenCalled();
 });

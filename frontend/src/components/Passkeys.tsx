@@ -1,7 +1,7 @@
 // Passkeys section on the Settings page: add a passkey, list saved passkeys, remove a
 // passkey and sync accepted credentials with the password manager.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { api, unwrap } from "@/api/client";
 import { authStateQuery, passkeysQuery } from "@/api/queries";
@@ -13,9 +13,12 @@ import { RelativeTime } from "@/components/RelativeTime";
 import { Section } from "@/components/Section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import {
   createBrowserPasskey,
+  isAutoPasskeyEnabled,
   PasskeyCancelledError,
+  setAutoPasskeyEnabled,
   signalUnknownPasskey,
   syncAcceptedPasskeys,
   usePasskeySupported,
@@ -43,7 +46,9 @@ export function Passkeys() {
 
 function PasskeysBody({ state, supported }: { state: PasskeyState; supported: boolean }) {
   const queryClient = useQueryClient();
+  const autoPasskeyId = useId();
   const [label, setLabel] = useState(() => defaultDeviceLabel());
+  const [autoPasskey, setAutoPasskey] = useState(() => isAutoPasskeyEnabled());
 
   useEffect(() => {
     const accepted = state.passkeys
@@ -75,6 +80,8 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
       }
     },
     onSuccess: async () => {
+      setAutoPasskeyEnabled(true);
+      setAutoPasskey(true);
       queryClient.setQueryData(authStateQuery.queryKey, (prev) =>
         prev ? { ...prev, has_passkeys: true } : prev,
       );
@@ -141,42 +148,62 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
       {state.passkeys.length === 0 ? (
         <p className="text-sm text-muted-foreground">No passkeys saved.</p>
       ) : (
-        <ul className="divide-y rounded-xl border bg-card text-sm shadow-xs">
-          {state.passkeys.map((item) => (
-            <li key={item.id} className="flex items-center justify-between gap-3 px-3 py-2">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2">
-                  <span className="font-medium">{item.label}</span>
-                  {item.backed_up && <Badge variant="success">Synced</Badge>}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Added <RelativeTime iso={item.created} />
-                  {" · "}
-                  {item.last_used ? (
-                    <>
-                      Last used <RelativeTime iso={item.last_used} />
-                    </>
-                  ) : (
-                    "Never used"
-                  )}
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-label={`Remove ${item.label}`}
-                disabled={remove.isPending}
-                onClick={() => {
-                  clearFeedback();
-                  remove.mutate(item);
+        <>
+          {supported && state.rp_id !== null && (
+            <div className="flex items-center gap-2">
+              <input
+                id={autoPasskeyId}
+                type="checkbox"
+                className="size-4 accent-primary"
+                checked={autoPasskey}
+                onChange={(event) => {
+                  const next = event.target.checked;
+                  setAutoPasskeyEnabled(next);
+                  setAutoPasskey(next);
                 }}
-              >
-                Remove
-              </Button>
-            </li>
-          ))}
-        </ul>
+              />
+              <Label htmlFor={autoPasskeyId} className="font-normal">
+                Use a passkey automatically on this device
+              </Label>
+            </div>
+          )}
+          <ul className="divide-y rounded-xl border bg-card text-sm shadow-xs">
+            {state.passkeys.map((item) => (
+              <li key={item.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium">{item.label}</span>
+                    {item.backed_up && <Badge variant="success">Synced</Badge>}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Added <RelativeTime iso={item.created} />
+                    {" · "}
+                    {item.last_used ? (
+                      <>
+                        Last used <RelativeTime iso={item.last_used} />
+                      </>
+                    ) : (
+                      "Never used"
+                    )}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-label={`Remove ${item.label}`}
+                  disabled={remove.isPending}
+                  onClick={() => {
+                    clearFeedback();
+                    remove.mutate(item);
+                  }}
+                >
+                  Remove
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
 
       <FormError error={visibleError(add.error) ?? remove.error} />

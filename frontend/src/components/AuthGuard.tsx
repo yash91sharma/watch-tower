@@ -23,8 +23,9 @@ export function AuthGuard({ area, children }: { area: Area; children: ReactNode 
   const target: Area = data.setup_required ? "setup" : data.logged_in ? "app" : "login";
   if (target !== area) {
     if (target === "login" && area === "app") {
-      const from = consumeManualLogout() ? "/" : safeReturnPath(location.pathname + location.search);
-      return <Navigate to="/login" replace state={{ from }} />;
+      const wasManual = consumeManualLogout();
+      const from = wasManual ? "/" : safeReturnPath(location.pathname + location.search);
+      return <Navigate to="/login" replace state={{ from, skipAutoPasskey: wasManual }} />;
     }
     if (target === "app") {
       const state = location.state as { from?: unknown } | null;

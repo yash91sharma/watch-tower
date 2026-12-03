@@ -44,13 +44,10 @@ test("register passkey, log in with one click, keep passkey across revoke-sessio
     await passkeyButton.click();
     await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
 
-    // `wt revoke-sessions` revokes the session, while the passkey still works.
+    // `wt revoke-sessions` revokes the session. Auto-passkey unlocks and reopens Settings with no button click.
     const revokeOut = docker("exec", WT, "wt", "revoke-sessions");
     expect(revokeOut).toContain("All sessions are revoked.");
     await page.getByRole("link", { name: "Settings" }).click();
-    await expect(page).toHaveURL(/\/login$/);
-
-    await page.getByRole("button", { name: "Use a passkey" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
 
     // Settings now shows "Last used", and removing deletes the passkey.

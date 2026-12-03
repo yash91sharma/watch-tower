@@ -44,10 +44,8 @@ test("new tab and reload require unlock, passkey returns to target route, and ex
     await page.getByRole("link", { name: "Apps" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Apps" })).toBeVisible();
 
-    // 3. Reloading Tab 1 locks immediately; 1-tap passkey unlock returns directly to /apps.
+    // 3. Reloading Tab 1 locks immediately; auto-passkey unlocks and returns directly to /apps.
     await page.reload();
-    await expect(page).toHaveURL(/\/login$/);
-    await page.getByRole("button", { name: "Use a passkey" }).click();
     await expect(page).toHaveURL(/\/apps$/);
     await expect(page.getByRole("heading", { level: 1, name: "Apps" })).toBeVisible();
 
@@ -66,6 +64,10 @@ test("new tab and reload require unlock, passkey returns to target route, and ex
     await expect(page.getByRole("heading", { level: 1, name: "Apps" })).toBeVisible();
 
     // 5. Aging the session past 5 minutes locks the open tab on the next request / keepalive.
+    // Turn off auto-passkey for this check so the virtual authenticator does not immediately re-unlock /login.
+    await page.evaluate(() => {
+      localStorage.removeItem("wt.autoPasskey");
+    });
     ageSessions(1);
     await page.evaluate(() => {
       Object.defineProperty(document, "hidden", { configurable: true, value: true });

@@ -16,7 +16,6 @@ WT requires a fresh passkey (fingerprint) or Password + TOTP unlock whenever the
 ### Not in scope
  - Configurable timeout values in UI Settings (idle timeout stays fixed at 5 minutes).
  - Keeping sessions unlocked across page reload (`F5` / pull-to-refresh) or across tabs.
- - Automatic `navigator.credentials.get()` on page load without a user tap (browsers block this with `NotAllowedError`).
  - Removing Password + TOTP fallback login.
 
 ## Decisions
