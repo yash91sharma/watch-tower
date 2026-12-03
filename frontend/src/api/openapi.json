@@ -2290,9 +2290,11 @@
               "$ref": "#/components/schemas/ContainerConfig"
             },
             "type": "array",
+            "maxItems": 1000,
             "title": "Containers"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "format_version",
@@ -2326,6 +2328,7 @@
             "title": "Source Confirmed"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "name",

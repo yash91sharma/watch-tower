@@ -137,6 +137,7 @@ async def test_dry_run_gives_counts_and_changes_nothing(
 
 BAD_FILES: list[Any] = [
     {**CONFIG, "format_version": 2},
+    {**CONFIG, "unknown_key": True},
     {**CONFIG, "settings": {**CONFIG["settings"], "check_interval_hours": 0}},
     {
         **CONFIG,
@@ -144,7 +145,25 @@ BAD_FILES: list[Any] = [
             {"name": "web", "release_source": "https://x", "source_confirmed": True}
         ],
     },
+    {
+        **CONFIG,
+        "containers": [
+            {
+                "name": "web",
+                "release_source": None,
+                "source_confirmed": True,
+                "extra": 1,
+            }
+        ],
+    },
     {**CONFIG, "containers": [CONFIG["containers"][0], CONFIG["containers"][0]]},
+    {
+        **CONFIG,
+        "containers": [
+            {"name": f"c-{i}", "release_source": None, "source_confirmed": False}
+            for i in range(1001)
+        ],
+    },
     [1, 2, 3],
 ]
 

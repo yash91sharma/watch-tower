@@ -6,6 +6,8 @@ from fastapi import APIRouter, Body, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import (
     BaseModel,
+    ConfigDict,
+    Field,
     JsonValue,
     StringConstraints,
     ValidationError,
@@ -26,21 +28,26 @@ from wt.versions.source import SOURCE_PATTERN
 router = APIRouter(prefix="/config", tags=["config"])
 
 FORMAT_VERSION = 1
+MAX_CONTAINERS = 1000
 
 # "owner/repo" (GitHub) or "dockerhub:namespace/repo" (Docker Hub).
 Repo = Annotated[str, StringConstraints(pattern=SOURCE_PATTERN)]
 
 
 class ContainerConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: Annotated[str, StringConstraints(min_length=1, max_length=255)]
     release_source: Repo | None
     source_confirmed: bool
 
 
 class ConfigFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     format_version: Literal[1]
     settings: Settings
-    containers: list[ContainerConfig]
+    containers: list[ContainerConfig] = Field(max_length=MAX_CONTAINERS)
 
     @model_validator(mode="after")
     def _unique_names(self) -> Self:
