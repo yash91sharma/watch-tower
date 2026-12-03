@@ -144,12 +144,18 @@ async def test_passkey_login_errors_and_rate_limit(
 
     seed_passkey(app, clock, auth)
 
-    # Bad Origin header -> 400 on begin.
+    # IP Host/Origin -> 400 from webauthn_origin; cross-origin -> 403 from CSRF guard.
+    assert (
+        await client.post(
+            "/api/auth/passkey/begin",
+            headers={"Host": "192.168.1.50", "Origin": "https://192.168.1.50"},
+        )
+    ).status_code == 400
     assert (
         await client.post(
             "/api/auth/passkey/begin", headers={"Origin": "https://evil.example.com"}
         )
-    ).status_code == 400
+    ).status_code == 403
 
     # Concurrent auth check -> 429 on finish.
     begin_ok = await client.post("/api/auth/passkey/begin", headers=ORIGIN_HEADERS)
