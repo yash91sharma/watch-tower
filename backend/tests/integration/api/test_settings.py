@@ -61,7 +61,10 @@ async def test_no_secret_value_in_a_response(
     app.state.ctx = replace(ctx, env=env)
 
     get = await user_client.get("/api/settings")
-    put = await user_client.put("/api/settings", json=NEW_VALUES)
+    put = await user_client.put(
+        "/api/settings",
+        json={**NEW_VALUES, "llm_url": "https://llm.example.com:11434"},
+    )
 
     for response in (get, put):
         assert "s3cret" not in response.text
@@ -133,3 +136,19 @@ async def test_put_rejects_blocked_llm_url(
 
     assert response.status_code == 422
     assert response.json()["detail"][0]["field"] == "llm_url"
+
+
+@pytest.mark.anyio
+async def test_put_requires_https_when_llm_api_key_is_set(
+    app: FastAPI, user_client: httpx.AsyncClient
+) -> None:
+    ctx: AppContext = app.state.ctx
+    env = ctx.env.model_copy(update={"llm_api_key": SecretStr("s3cret-llm")})
+    app.state.ctx = replace(ctx, env=env)
+
+    response = await user_client.put("/api/settings", json=NEW_VALUES)
+
+    assert response.status_code == 422
+    detail = response.json()["detail"][0]
+    assert detail["field"] == "llm_url"
+    assert "https://" in detail["message"]

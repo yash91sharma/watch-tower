@@ -15,7 +15,9 @@ from wt.llm.client import LlmResult, complete
 pytestmark = pytest.mark.anyio
 
 URL = "http://llm.test:11434"
+HTTPS_URL = "https://llm.test:11434"
 ENDPOINT = f"{URL}/v1/chat/completions"
+HTTPS_ENDPOINT = f"{HTTPS_URL}/v1/chat/completions"
 MESSAGES = [{"role": "user", "content": "Release notes"}]
 
 
@@ -40,10 +42,10 @@ async def test_good_reply(caplog: pytest.LogCaptureFixture) -> None:
         {"severity": "critical", "summary": "Fixes a security problem."}
     )
     with respx.mock:
-        route = respx.post(ENDPOINT).mock(return_value=reply(content))
+        route = respx.post(HTTPS_ENDPOINT).mock(return_value=reply(content))
 
         result = await complete(
-            URL, "qwen3:4b", MESSAGES, api_key=SecretStr("s3cret-key")
+            HTTPS_URL, "qwen3:4b", MESSAGES, api_key=SecretStr("s3cret-key")
         )
 
     assert result == LlmResult(
@@ -139,15 +141,29 @@ async def test_blocked_url_sends_nothing(
     assert "Blocked" in caplog.text
 
 
+async def test_http_with_api_key_is_blocked(caplog: pytest.LogCaptureFixture) -> None:
+    with respx.mock(assert_all_called=False) as mock:
+        route = mock.post(url__regex=r".*")
+
+        result = await complete(URL, "m", MESSAGES, api_key=SecretStr("s3cret-key"))
+
+    assert result is None
+    assert not route.called
+    assert "s3cret" not in caplog.text
+    assert "https://" in caplog.text
+
+
 async def test_redirect_is_not_followed() -> None:
     with respx.mock:
-        route = respx.post(ENDPOINT).mock(
+        route = respx.post(HTTPS_ENDPOINT).mock(
             return_value=httpx.Response(
                 302, headers={"Location": "https://evil.test/steal"}
             )
         )
 
-        result = await complete(URL, "m", MESSAGES, api_key=SecretStr("s3cret-key"))
+        result = await complete(
+            HTTPS_URL, "m", MESSAGES, api_key=SecretStr("s3cret-key")
+        )
 
     assert result is None
     assert route.call_count == 1

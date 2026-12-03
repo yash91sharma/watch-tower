@@ -52,6 +52,9 @@ async def complete(
     docker_host: str | None = None,
 ) -> LlmResult | None:
     """Ask the LLM. Give the checked result, or None on any error."""
+    if api_key is not None and not url.lower().startswith("https://"):
+        log.warning("Blocked the LLM URL: Use https:// when WT_LLM_API_KEY is set.")
+        return None
     if not await asyncio.to_thread(is_safe_outbound_url, url, docker_host):
         log.warning("Blocked the LLM URL: the host is not allowed")
         return None

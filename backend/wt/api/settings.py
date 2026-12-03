@@ -54,9 +54,11 @@ def settings_out(env: Env, values: Settings) -> SettingsOut:
 
 
 def llm_url_error(url: str | None, env: Env) -> str | None:
-    """Return an error text if `url` targets a blocked host, else None."""
+    """Return an error text if `url` is not allowed for `env`, else None."""
     if url is None:
         return None
+    if env.llm_api_key is not None and not url.lower().startswith("https://"):
+        return "Use https:// when WT_LLM_API_KEY is set."
     if not is_safe_outbound_url(url, env.docker_host, require_dns=False):
         return "This host is not allowed"
     return None

@@ -1,11 +1,13 @@
 """Tests for POST /api/config/import."""
 
 import asyncio
+from dataclasses import replace
 from typing import Any
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from pydantic import SecretStr
 from sqlmodel import Session, select
 
 from wt.bus import Topic
@@ -209,3 +211,25 @@ async def test_import_rejects_blocked_llm_url(
     assert dry.json()["errors"][0]["field"] == "settings.llm_url"
     assert real.status_code == 422
     assert real.json()["detail"][0]["field"] == "settings.llm_url"
+
+
+@pytest.mark.anyio
+async def test_import_requires_https_llm_url_when_api_key_is_set(
+    app: FastAPI, user_client: httpx.AsyncClient
+) -> None:
+    ctx: AppContext = app.state.ctx
+    env = ctx.env.model_copy(update={"llm_api_key": SecretStr("s3cret-llm")})
+    app.state.ctx = replace(ctx, env=env)
+    bad = {
+        **CONFIG,
+        "settings": {**CONFIG["settings"], "llm_url": "http://llm.example.com:11434"},
+    }
+
+    dry = await do_import(user_client, bad, dry_run=True)
+    real = await do_import(user_client, bad, dry_run=False)
+
+    assert dry.status_code == 200
+    assert dry.json()["valid"] is False
+    assert dry.json()["errors"][0]["field"] == "settings.llm_url"
+    assert "https://" in dry.json()["errors"][0]["message"]
+    assert real.status_code == 422
