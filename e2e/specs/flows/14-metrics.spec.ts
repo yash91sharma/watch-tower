@@ -58,3 +58,24 @@ test("a range change on one chart changes all charts, also on the container page
   // Back to the default for the checks after the flows.
   await page.getByRole("combobox", { name: "Range" }).first().selectOption("1h");
 });
+
+test("Overview shows Top apps breakdown, By app stacked charts and Sort by control", async ({ page }) => {
+  await page.goto("/");
+  const vm = page.getByRole("region", { name: "Docker VM" });
+
+  await expect(vm.getByRole("heading", { name: "Top apps now" })).toBeVisible();
+  await vm.getByRole("tab", { name: "Memory" }).click();
+  await expect(vm.getByRole("link", { name: "wt_test_e2e" })).toBeVisible({ timeout: 30_000 });
+  await vm.getByRole("tab", { name: "Disk I/O" }).click();
+  await vm.getByRole("tab", { name: "CPU" }).click();
+
+  await vm.getByRole("button", { name: "By app" }).click();
+  await expect(vm.getByRole("button", { name: "By app" })).toHaveAttribute("aria-pressed", "true");
+  await expect(vm.getByText("Load is VM-wide. Check CPU and Disk I/O by app to see what drives load.")).toBeVisible();
+  await vm.getByRole("button", { name: "Total" }).click();
+
+  const sort = page.getByRole("combobox", { name: "Sort apps by" });
+  await sort.selectOption("memory");
+  await expect(sort).toHaveValue("memory");
+  await sort.selectOption("name");
+});

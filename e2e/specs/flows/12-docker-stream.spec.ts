@@ -3,6 +3,7 @@
 import { expect, test } from "@playwright/test";
 
 import { useSession, withSessionRequest } from "../../helpers/admin";
+import { changeSettings } from "../../helpers/settings";
 import { clearPushSubscriptions, docker, pushMessages, usePushChannel } from "../../helpers/stack";
 
 useSession();
@@ -13,10 +14,15 @@ const BANNER = "Docker is not connected. The data can be old.";
 
 test.afterAll(async ({ browser }) => {
   docker("start", PROXY);
-  await withSessionRequest(browser, clearPushSubscriptions);
+  await withSessionRequest(browser, async (request) => {
+    await changeSettings(request, { alert_preset: "medium" });
+    await clearPushSubscriptions(request);
+  });
 });
 
 test("the banner shows while Docker is not connected, then the UI recovers", async ({ page }) => {
+  // Turn off resource alerts so host disk/CPU state does not send a real alert during this check.
+  await changeSettings(page.request, { alert_preset: "off" });
   await usePushChannel(page.request, CHANNEL);
   await page.goto("/apps");
   const group = page.getByRole("region", { name: "wt_test_e2e" });

@@ -52,8 +52,11 @@ export function NotificationBell() {
 
   function handleOpenChange(next: boolean) {
     setOpen(next);
-    if (next && unread > 0) {
-      markRead.mutate();
+    if (next) {
+      void queryClient.invalidateQueries({ queryKey: notificationsQuery.queryKey });
+      if (unread > 0) {
+        markRead.mutate();
+      }
     }
   }
 

@@ -137,6 +137,19 @@ test("enable and remove device in UI, send test, run script push paths and prune
     ["Nightly scrub", "high", "/"],
   ]);
 
+  // Header Notification Bell shows both real notifications (not the test push), marks read and clears them.
+  const bell = page.getByRole("button", { name: /^Notifications/ });
+  await bell.click();
+  const inbox = page.getByRole("dialog", { name: "Notification history" });
+  await expect(inbox.getByText("Backup failed")).toBeVisible();
+  await expect(inbox.getByText("Nightly scrub")).toBeVisible();
+  await expect(inbox.getByText("WT test notification")).toHaveCount(0);
+  await inbox.getByRole("button", { name: "Clear notification Backup failed" }).click();
+  await expect(inbox.getByText("Backup failed")).toHaveCount(0);
+  await inbox.getByRole("button", { name: "Clear all" }).click();
+  await expect(inbox.getByText("No notifications.")).toBeVisible();
+  await page.keyboard.press("Escape");
+
   // Relay 500 -> shows error alert, keeps subscription.
   await setPushMode("error");
   await section.getByRole("button", { name: "Send test notification" }).click();
