@@ -24,6 +24,8 @@ test("the block shows the versions, the severity, the summary and the notes", as
         to_version: "1.4.0",
         severity: "critical",
         summary: "Fixes CVE-2026-1.",
+        summary_status: "ok",
+        severity_reason: "Fixes a remote code execution vulnerability.",
         release_notes: "## 1.4.0\n- Fix CVE-2026-1\n\n## 1.3.0\n- New UI",
       },
     }),
@@ -34,8 +36,32 @@ test("the block shows the versions, the severity, the summary and the notes", as
   expect(update.getByText("1.2.0")).toBeInTheDocument();
   expect(update.getByText("1.4.0")).toBeInTheDocument();
   expect(update.getByText("critical")).toBeInTheDocument();
+  expect(update.getByText("Fixes a remote code execution vulnerability.")).toBeInTheDocument();
   expect(update.getByText("Fixes CVE-2026-1.")).toBeInTheDocument();
+  expect(update.queryByText("Update available - summary not available.")).not.toBeInTheDocument();
   expect(update.getByTestId("release-notes").textContent).toBe("## 1.4.0\n- Fix CVE-2026-1\n\n## 1.3.0\n- New UI");
+});
+
+test("failed LLM summary shows summary-not-available notice", async () => {
+  answer(
+    containerDetail({
+      status: "update",
+      update: {
+        from_version: "1.0.0",
+        to_version: "1.1.0",
+        severity: "normal",
+        summary: "",
+        summary_status: "failed",
+        severity_reason: "",
+        release_notes: "## 1.1.0\n- Fix bug",
+      },
+    }),
+  );
+  renderRoute("/containers/web");
+
+  const update = await block();
+  expect(update.getByText("Update available - summary not available.")).toBeInTheDocument();
+  expect(update.getByTestId("release-notes")).toHaveTextContent("- Fix bug");
 });
 
 test("release notes show as plain text, not as HTML", async () => {
@@ -47,6 +73,8 @@ test("release notes show as plain text, not as HTML", async () => {
         to_version: "1.1.0",
         severity: "normal",
         summary: "",
+        summary_status: "none",
+        severity_reason: "",
         release_notes: '<img src=x onerror="alert(1)"><b>bold</b>',
       },
     }),

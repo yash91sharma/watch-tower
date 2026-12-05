@@ -11,7 +11,15 @@ from tests.factories import make_info
 from wt.api.containers import EVENT_LABELS
 from wt.clock import FakeClock
 from wt.context import AppContext
-from wt.db.models import Container, Event, EventKind, RepoCache, Severity, Update
+from wt.db.models import (
+    Container,
+    Event,
+    EventKind,
+    RepoCache,
+    Severity,
+    SummaryStatus,
+    Update,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -44,6 +52,8 @@ async def ctx(app: FastAPI, clock: FakeClock) -> AppContext:
                 to_version="1.27",
                 severity=Severity.NORMAL,
                 summary="The update adds HTTP/3.",
+                summary_status=SummaryStatus.OK,
+                severity_reason="Adds HTTP/3 with no urgent fixes.",
                 release_notes="## 1.27\n\nHTTP/3",
             )
         )
@@ -77,6 +87,8 @@ async def test_container_with_an_update(
         "to_version": "1.27",
         "severity": "normal",
         "summary": "The update adds HTTP/3.",
+        "summary_status": "ok",
+        "severity_reason": "Adds HTTP/3 with no urgent fixes.",
         "release_notes": "## 1.27\n\nHTTP/3",
     }
     assert [(event["kind"], event["label"]) for event in body["events"]] == [

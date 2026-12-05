@@ -85,6 +85,16 @@ function SettingsForm({ values, intervals }: { values: Settings; intervals: numb
     },
   });
 
+  const testLlm = useMutation({
+    mutationFn: async () =>
+      unwrap(
+        await api.POST("/api/settings/llm/test", {
+          body: { llm_url: form.llm_url, llm_model: form.llm_model },
+        }),
+      ),
+  });
+  const canTestLlm = Boolean(form.llm_url?.trim() && form.llm_model?.trim());
+
   function onSubmit(event: SubmitEvent) {
     event.preventDefault();
     save.mutate();
@@ -96,11 +106,39 @@ function SettingsForm({ values, intervals }: { values: Settings; intervals: numb
         const onChange = (event: { target: { value: string } }) => {
           setDraft({ ...form, [key]: event.target.value });
           save.reset();
+          if (key === "llm_url" || key === "llm_model") testLlm.reset();
         };
-        return select ? (
-          <SelectField key={key} label={label} value={form[key]} options={intervals} onChange={onChange} />
-        ) : (
-          <Field key={key} label={label} inputMode={numeric ? "numeric" : undefined} value={form[key]} onChange={onChange} />
+        return (
+          <div key={key} className="space-y-2">
+            {select ? (
+              <SelectField label={label} value={form[key]} options={intervals} onChange={onChange} />
+            ) : (
+              <Field label={label} inputMode={numeric ? "numeric" : undefined} value={form[key]} onChange={onChange} />
+            )}
+            {key === "llm_model" && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!canTestLlm || testLlm.isPending}
+                    onClick={() => {
+                      testLlm.mutate();
+                    }}
+                  >
+                    Test connection
+                  </Button>
+                  {testLlm.isSuccess && (
+                    <span role="status" className="text-sm text-muted-foreground">
+                      LLM connection works ({testLlm.data.latency_ms} ms).
+                    </span>
+                  )}
+                </div>
+                <FormError error={testLlm.error} labels={LABELS} />
+              </div>
+            )}
+          </div>
         );
       })}
       <FormError error={save.error} labels={LABELS} />
@@ -117,6 +155,7 @@ function SettingsForm({ values, intervals }: { values: Settings; intervals: numb
             onClick={() => {
               setDraft(null);
               save.reset();
+              testLlm.reset();
             }}
           >
             Discard

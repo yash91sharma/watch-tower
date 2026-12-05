@@ -148,6 +148,52 @@ def test_migration_0005_clears_old_sessions_adds_browser_hash_and_downgrades(
     assert "browser_hash" not in session_cols
 
 
+def test_migration_0006_backfills_summary_status_adds_reason_and_downgrades(
+    empty_engine: Engine,
+) -> None:
+    with empty_engine.begin() as conn:
+        command.upgrade(alembic_config(conn), "0005")
+        conn.execute(text("INSERT INTO host (id, name) VALUES (1, 'local')"))
+        conn.execute(
+            text(
+                "INSERT INTO container (id, host_id, name, enabled, source_confirmed) "
+                "VALUES (1, 1, 'web', 1, 0), (2, 1, 'db', 1, 0)"
+            )
+        )
+        conn.execute(
+            text(
+                'INSERT INTO "update" '
+                "(id, container_id, from_version, to_version, severity, summary, release_notes) "
+                "VALUES "
+                "(1, 1, '1.0', '1.1', 'normal', 'Fixes a bug.', '## 1.1'), "
+                "(2, 2, '2.0', '2.1', 'critical', '', '## 2.1')"
+            )
+        )
+
+    upgrade(empty_engine)
+
+    with empty_engine.connect() as conn:
+        command.check(alembic_config(conn))
+        rows = conn.execute(
+            text('SELECT id, summary_status, severity_reason FROM "update" ORDER BY id')
+        ).fetchall()
+    assert rows == [(1, "ok", ""), (2, "none", "")]
+    update_cols = {
+        col["name"]: col for col in inspect(empty_engine).get_columns("update")
+    }
+    assert update_cols["summary_status"]["nullable"] is False
+    assert update_cols["severity_reason"]["nullable"] is False
+
+    with empty_engine.begin() as conn:
+        command.downgrade(alembic_config(conn), "0005")
+
+    update_col_names = {
+        col["name"] for col in inspect(empty_engine).get_columns("update")
+    }
+    assert "summary_status" not in update_col_names
+    assert "severity_reason" not in update_col_names
+
+
 @pytest.mark.parametrize(
     ("obj", "expected"),
     [

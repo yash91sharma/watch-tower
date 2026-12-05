@@ -1,10 +1,13 @@
-"""Tests for GET and PUT /api/settings."""
+"""Tests for GET/PUT /api/settings and POST /api/settings/llm/test."""
 
 import asyncio
+import json
+import socket
 from dataclasses import replace
 
 import httpx
 import pytest
+import respx
 from fastapi import FastAPI
 from pydantic import SecretStr
 
@@ -155,3 +158,114 @@ async def test_put_requires_https_when_llm_api_key_is_set(
     detail = response.json()["detail"][0]
     assert detail["field"] == "llm_url"
     assert "https://" in detail["message"]
+
+
+@pytest.mark.anyio
+async def test_llm_connection_test_succeeds_and_hides_api_key(
+    app: FastAPI,
+    user_client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def resolve(
+        host: str, port: object, *args: object, **kwargs: object
+    ) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("172.18.0.4", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    ctx: AppContext = app.state.ctx
+    env = ctx.env.model_copy(update={"llm_api_key": SecretStr("s3cret-llm")})
+    app.state.ctx = replace(ctx, env=env)
+    reply = httpx.Response(
+        200,
+        json={"choices": [{"message": {"content": json.dumps({"status": "ok"})}}]},
+    )
+
+    with respx.mock:
+        route = respx.post("https://llm.example.com:11434/v1/chat/completions").mock(
+            return_value=reply
+        )
+        response = await user_client.post(
+            "/api/settings/llm/test",
+            json={"llm_url": "https://llm.example.com:11434", "llm_model": "qwen3:4b"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["latency_ms"] >= 0
+    assert "s3cret" not in response.text
+    assert route.call_count == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"llm_url": "", "llm_model": ""}, ["llm_model", "llm_url"]),
+        ({"llm_url": "", "llm_model": "m"}, ["llm_url"]),
+        ({"llm_url": "http://llm.example.com", "llm_model": ""}, ["llm_model"]),
+    ],
+)
+async def test_llm_connection_test_requires_url_and_model(
+    user_client: httpx.AsyncClient,
+    payload: dict[str, str],
+    expected: list[str],
+) -> None:
+    response = await user_client.post("/api/settings/llm/test", json=payload)
+
+    assert response.status_code == 422
+    fields = sorted(item["field"] for item in response.json()["detail"])
+    assert fields == expected
+
+
+@pytest.mark.anyio
+async def test_llm_connection_test_rejects_blocked_and_http_with_key(
+    app: FastAPI, user_client: httpx.AsyncClient
+) -> None:
+    blocked = await user_client.post(
+        "/api/settings/llm/test",
+        json={"llm_url": "http://127.0.0.1:11434", "llm_model": "m"},
+    )
+    assert blocked.status_code == 422
+    assert blocked.json()["detail"][0]["field"] == "llm_url"
+
+    ctx: AppContext = app.state.ctx
+    env = ctx.env.model_copy(update={"llm_api_key": SecretStr("s3cret-llm")})
+    app.state.ctx = replace(ctx, env=env)
+    insecure = await user_client.post(
+        "/api/settings/llm/test",
+        json={"llm_url": "http://llm.example.com:11434", "llm_model": "m"},
+    )
+    assert insecure.status_code == 422
+    assert "https://" in insecure.json()["detail"][0]["message"]
+
+
+@pytest.mark.anyio
+async def test_llm_connection_test_returns_502_on_upstream_error(
+    user_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def resolve(
+        host: str, port: object, *args: object, **kwargs: object
+    ) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("172.18.0.4", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    with respx.mock:
+        respx.post("http://llm.example.com:11434/v1/chat/completions").mock(
+            return_value=httpx.Response(500)
+        )
+        response = await user_client.post(
+            "/api/settings/llm/test",
+            json={"llm_url": "http://llm.example.com:11434", "llm_model": "m"},
+        )
+
+    assert response.status_code == 502
+    assert "HTTP 500" in response.json()["detail"]
+
+
+@pytest.mark.anyio
+async def test_llm_connection_test_requires_auth(client: httpx.AsyncClient) -> None:
+    response = await client.post(
+        "/api/settings/llm/test",
+        json={"llm_url": "http://llm.example.com:11434", "llm_model": "m"},
+    )
+
+    assert response.status_code == 401

@@ -53,7 +53,9 @@ def test_a_container_with_an_update_gets_a_plan(db_engine: Engine) -> None:
     row = setup_rows(db_engine, "1.0")
     assert row.id is not None
 
-    assert plan_updates(db_engine, [row]) == [UpdatePlan(row.id, "1.0", "1.2", NOTES)]
+    assert plan_updates(db_engine, [row]) == [
+        UpdatePlan(row.id, "web", "1.0", "1.2", NOTES)
+    ]
 
 
 def test_an_up_to_date_container_gets_no_plan(db_engine: Engine) -> None:
@@ -76,5 +78,5 @@ def test_a_new_running_version_gets_a_new_plan(db_engine: Engine) -> None:
     add_update(db_engine, row.id, "1.0")
 
     assert plan_updates(db_engine, [row]) == [
-        UpdatePlan(row.id, "1.1", "1.2", "## 1.2\n\nNotes 1.2")
+        UpdatePlan(row.id, "web", "1.1", "1.2", "## 1.2\n\nNotes 1.2")
     ]

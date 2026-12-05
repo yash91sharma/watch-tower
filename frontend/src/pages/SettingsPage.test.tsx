@@ -203,3 +203,46 @@ test("a reload or a tab close with unsaved changes opens the dialog of the brows
 
   expect(unload()).toBe(true);
 });
+
+test("Test connection stays disabled until LLM URL and model are set, then calls the probe API", async () => {
+  let body: unknown;
+  server.use(
+    http.post("*/api/settings/llm/test", async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({ latency_ms: 120 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderRoute("/settings");
+  const button = await screen.findByRole("button", { name: "Test connection" });
+
+  expect(button).toBeDisabled();
+  await user.type(screen.getByLabelText("LLM URL"), "http://ollama:11434");
+  expect(button).toBeDisabled();
+  await user.type(screen.getByLabelText("LLM model"), "qwen3:4b");
+  expect(button).toBeEnabled();
+
+  await user.click(button);
+
+  expect(await screen.findByText("LLM connection works (120 ms).")).toBeInTheDocument();
+  expect(body).toEqual({ llm_url: "http://ollama:11434", llm_model: "qwen3:4b" });
+
+  await user.type(screen.getByLabelText("LLM model"), "-x");
+  expect(screen.queryByText("LLM connection works (120 ms).")).not.toBeInTheDocument();
+});
+
+test("Test connection shows backend errors on failure", async () => {
+  server.use(
+    http.post("*/api/settings/llm/test", () =>
+      HttpResponse.json({ error: "Bad Gateway", detail: "Cannot connect to the LLM server." }, { status: 502 }),
+    ),
+  );
+  const user = userEvent.setup();
+  renderRoute("/settings");
+  await user.type(await screen.findByLabelText("LLM URL"), "http://ollama:11434");
+  await user.type(screen.getByLabelText("LLM model"), "qwen3:4b");
+
+  await user.click(screen.getByRole("button", { name: "Test connection" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Cannot connect to the LLM server.");
+});

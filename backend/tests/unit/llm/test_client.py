@@ -1,7 +1,8 @@
-"""Tests for wt.llm.client (respx)."""
+"""Tests for wt.llm.client (respx, clock)."""
 
 import json
 import socket
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -9,8 +10,14 @@ import pytest
 import respx
 from pydantic import SecretStr
 
+from wt.clock import FakeClock
 from wt.db.models import Severity
-from wt.llm.client import LlmResult, complete
+from wt.llm.client import (
+    LlmConnectionError,
+    LlmResult,
+    check_connection,
+    complete,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -37,10 +44,16 @@ def reply(content: str) -> httpx.Response:
     return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
 
 
+def good_content(
+    severity: str = "critical",
+    summary: str = "Fixes a security problem.",
+    reason: str = "Fixes a CVE in auth.",
+) -> str:
+    return json.dumps({"summary": summary, "reason": reason, "severity": severity})
+
+
 async def test_good_reply(caplog: pytest.LogCaptureFixture) -> None:
-    content = json.dumps(
-        {"severity": "critical", "summary": "Fixes a security problem."}
-    )
+    content = good_content()
     with respx.mock:
         route = respx.post(HTTPS_ENDPOINT).mock(return_value=reply(content))
 
@@ -49,23 +62,30 @@ async def test_good_reply(caplog: pytest.LogCaptureFixture) -> None:
         )
 
     assert result == LlmResult(
-        severity=Severity.CRITICAL, summary="Fixes a security problem."
+        severity=Severity.CRITICAL,
+        summary="Fixes a security problem.",
+        reason="Fixes a CVE in auth.",
     )
     request = route.calls.last.request
     body: dict[str, Any] = json.loads(request.content)
     assert body["model"] == "qwen3:4b"
     assert body["messages"] == MESSAGES
     assert body["temperature"] == 0
+    assert body["max_tokens"] == 512
     schema = body["response_format"]["json_schema"]
     assert body["response_format"]["type"] == "json_schema"
     assert schema["strict"] is True
+    assert list(schema["schema"]["properties"]) == ["summary", "reason", "severity"]
+    assert schema["schema"]["required"] == ["summary", "reason", "severity"]
     assert schema["schema"]["properties"]["severity"]["enum"] == ["critical", "normal"]
     assert request.headers["Authorization"] == "Bearer s3cret-key"
     assert "s3cret" not in caplog.text
 
 
 async def test_no_key_sends_no_authorization() -> None:
-    content = json.dumps({"severity": "normal", "summary": "New features."})
+    content = good_content(
+        severity="normal", summary="New features.", reason="Only adds UI features."
+    )
     with respx.mock:
         route = respx.post(ENDPOINT).mock(return_value=reply(content))
 
@@ -79,27 +99,28 @@ async def test_no_key_sends_no_authorization() -> None:
     [
         httpx.ReadTimeout("timed out"),
         httpx.ConnectError("no server"),
+        httpx.Response(429, text="rate limit"),
         httpx.Response(500, text="error"),
-        httpx.Response(200, text="not json"),
-        httpx.Response(200, json={"choices": []}),
-        reply("not json"),
-        reply(json.dumps({"severity": "high", "summary": "x"})),
-        reply(json.dumps({"summary": "no severity"})),
+        httpx.Response(502, text="bad gateway"),
+        httpx.Response(503, text="unavailable"),
+        httpx.Response(504, text="gateway timeout"),
     ],
     ids=[
         "timeout",
         "connect",
+        "http-429",
         "http-500",
-        "bad-body",
-        "no-choices",
-        "bad-json",
-        "bad-enum",
-        "missing",
+        "http-502",
+        "http-503",
+        "http-504",
     ],
 )
-async def test_errors_give_no_result_and_a_warning(
-    response: httpx.Response | Exception, caplog: pytest.LogCaptureFixture
+async def test_transient_errors_retry_once_after_5_seconds(
+    response: httpx.Response | Exception,
+    clock: FakeClock,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    start = clock.now()
     with respx.mock:
         route = respx.post(ENDPOINT)
         if isinstance(response, Exception):
@@ -110,6 +131,79 @@ async def test_errors_give_no_result_and_a_warning(
         result = await complete(URL, "m", MESSAGES, api_key=None)
 
     assert result is None
+    assert route.call_count == 2
+    assert clock.now() - start == timedelta(seconds=5)
+    assert "LLM" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "first_error",
+    [httpx.ReadTimeout("timed out"), httpx.Response(503, text="unavailable")],
+    ids=["timeout-then-ok", "http-503-then-ok"],
+)
+async def test_transient_error_recovers_on_retry(
+    first_error: httpx.Response | Exception, clock: FakeClock
+) -> None:
+    start = clock.now()
+    with respx.mock:
+        route = respx.post(ENDPOINT).mock(
+            side_effect=[first_error, reply(good_content())]
+        )
+
+        result = await complete(URL, "m", MESSAGES, api_key=None)
+
+    assert result == LlmResult(
+        severity=Severity.CRITICAL,
+        summary="Fixes a security problem.",
+        reason="Fixes a CVE in auth.",
+    )
+    assert route.call_count == 2
+    assert clock.now() - start == timedelta(seconds=5)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(400, text="bad request"),
+        httpx.Response(401, text="unauthorized"),
+        httpx.Response(403, text="forbidden"),
+        httpx.Response(404, text="not found"),
+        httpx.Response(422, text="unprocessable"),
+        httpx.Response(200, text="not json"),
+        httpx.Response(200, json={"choices": []}),
+        reply("not json"),
+        reply(json.dumps({"summary": "x", "reason": "y", "severity": "high"})),
+        reply(json.dumps({"summary": "no severity", "reason": "y"})),
+        reply(json.dumps({"summary": "   ", "reason": "y", "severity": "normal"})),
+        reply(json.dumps({"summary": "x", "reason": "  ", "severity": "normal"})),
+    ],
+    ids=[
+        "http-400",
+        "http-401",
+        "http-403",
+        "http-404",
+        "http-422",
+        "bad-body",
+        "no-choices",
+        "bad-json",
+        "bad-enum",
+        "missing-field",
+        "blank-summary",
+        "blank-reason",
+    ],
+)
+async def test_non_retryable_errors_fail_fast_with_warning(
+    response: httpx.Response, clock: FakeClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    start = clock.now()
+    with respx.mock:
+        route = respx.post(ENDPOINT).mock(return_value=response)
+
+        result = await complete(URL, "m", MESSAGES, api_key=None)
+
+    assert result is None
+    assert route.call_count == 1
+    assert clock.now() == start
     assert "LLM" in caplog.text
 
 
@@ -157,7 +251,8 @@ async def test_http_with_api_key_is_blocked(caplog: pytest.LogCaptureFixture) ->
     assert "https://" in caplog.text
 
 
-async def test_redirect_is_not_followed() -> None:
+async def test_redirect_is_not_followed(clock: FakeClock) -> None:
+    start = clock.now()
     with respx.mock:
         route = respx.post(HTTPS_ENDPOINT).mock(
             return_value=httpx.Response(
@@ -171,3 +266,86 @@ async def test_redirect_is_not_followed() -> None:
 
     assert result is None
     assert route.call_count == 1
+    assert clock.now() == start
+
+
+async def test_connection_probe_succeeds(caplog: pytest.LogCaptureFixture) -> None:
+    with respx.mock:
+        route = respx.post(HTTPS_ENDPOINT).mock(
+            return_value=reply(json.dumps({"status": "ok"}))
+        )
+
+        latency_ms = await check_connection(
+            HTTPS_URL, "qwen3:4b", api_key=SecretStr("s3cret-key")
+        )
+
+    assert isinstance(latency_ms, int)
+    assert latency_ms >= 0
+    assert route.call_count == 1
+    request = route.calls.last.request
+    body: dict[str, Any] = json.loads(request.content)
+    assert body["model"] == "qwen3:4b"
+    assert body["temperature"] == 0
+    assert body["max_tokens"] == 32
+    assert body["response_format"]["json_schema"]["name"] == "connection_test"
+    assert request.headers["Authorization"] == "Bearer s3cret-key"
+    assert "s3cret" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        (httpx.ReadTimeout("timed out"), "timed out"),
+        (httpx.ConnectError("refused"), "Cannot connect"),
+        (
+            httpx.Response(302, headers={"Location": "https://evil.test"}),
+            "redirect",
+        ),
+        (httpx.Response(401, text="bad key"), "API key"),
+        (httpx.Response(403, text="forbidden"), "API key"),
+        (httpx.Response(404, text="not found"), "not found"),
+        (httpx.Response(500, text="boom"), "HTTP 500"),
+        (httpx.Response(200, text="not json"), "JSON format"),
+        (reply("not json"), "JSON format"),
+        (reply(json.dumps({"status": "bad"})), "JSON format"),
+    ],
+    ids=[
+        "timeout",
+        "connect",
+        "redirect",
+        "http-401",
+        "http-403",
+        "http-404",
+        "http-500",
+        "bad-body",
+        "bad-json",
+        "bad-schema",
+    ],
+)
+async def test_connection_probe_errors_fail_fast(
+    response: httpx.Response | Exception,
+    expected: str,
+    clock: FakeClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    start = clock.now()
+    with respx.mock:
+        route = respx.post(HTTPS_ENDPOINT)
+        if isinstance(response, Exception):
+            route.mock(side_effect=response)
+        else:
+            route.mock(return_value=response)
+
+        with pytest.raises(LlmConnectionError, match=expected):
+            await check_connection(HTTPS_URL, "m", api_key=SecretStr("s3cret-key"))
+
+    assert route.call_count == 1
+    assert clock.now() == start
+    assert "s3cret" not in caplog.text
+
+
+async def test_connection_probe_blocks_unsafe_and_http_with_key() -> None:
+    with pytest.raises(LlmConnectionError, match="https://"):
+        await check_connection(URL, "m", api_key=SecretStr("s3cret-key"))
+    with pytest.raises(LlmConnectionError, match="not allowed"):
+        await check_connection("http://127.0.0.1:11434", "m", api_key=None)

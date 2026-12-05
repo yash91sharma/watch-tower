@@ -2,7 +2,7 @@
 
 import pytest
 
-from wt.db.models import EventKind, Severity
+from wt.db.models import EventKind, Severity, SummaryStatus
 from wt.notify.messages import (
     Message,
     Priority,
@@ -15,6 +15,10 @@ from wt.notify.messages import (
 
 WEB = UpdateInfo("web", "1.0", "1.2", Severity.NORMAL, "The update adds dark mode.")
 DB = UpdateInfo("db", "16.3", "16.4", Severity.CRITICAL, "")
+FAILED_WEB = UpdateInfo("web", "1.0", "1.2", Severity.NORMAL, "", SummaryStatus.FAILED)
+FAILED_DB = UpdateInfo(
+    "db", "16.3", "16.4", Severity.CRITICAL, "", SummaryStatus.FAILED
+)
 
 
 def test_one_update_with_a_summary() -> None:
@@ -30,6 +34,23 @@ def test_one_critical_update_with_no_summary() -> None:
         title="Update: db 16.3 -> 16.4",
         body="Release notes are available",
         path="/containers/db",
+        priority="high",
+    )
+
+
+def test_one_update_with_failed_summary() -> None:
+    assert update_message(FAILED_WEB) == Message(
+        title="Update: web 1.0 -> 1.2",
+        body="Update available - summary not available",
+        path="/containers/web",
+    )
+
+
+def test_digest_marks_failed_summary() -> None:
+    assert digest_message([WEB, FAILED_DB]) == Message(
+        title="2 updates",
+        body=("web 1.0 -> 1.2\ndb 16.3 -> 16.4 (critical) - summary not available"),
+        path="/apps",
         priority="high",
     )
 

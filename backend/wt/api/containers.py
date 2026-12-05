@@ -17,6 +17,7 @@ from wt.db.models import (
     EventKind,
     RepoCache,
     Severity,
+    SummaryStatus,
     Update,
 )
 from wt.docker.inventory import LiveContainer
@@ -200,6 +201,8 @@ class UpdateOut(BaseModel):
     severity: Severity
     # Empty with no LLM result.
     summary: str
+    summary_status: SummaryStatus
+    severity_reason: str
     # Plain text. The UI must not show it as HTML.
     release_notes: str
 
@@ -245,6 +248,8 @@ def get_container_detail(name: str, ctx: Ctx) -> ContainerDetail:
                 to_version=update.to_version,
                 severity=update.severity,
                 summary=update.summary,
+                summary_status=update.summary_status,
+                severity_reason=update.severity_reason,
                 release_notes=update.release_notes or NO_NOTES,
             )
             if update

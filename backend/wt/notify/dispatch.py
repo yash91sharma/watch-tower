@@ -74,6 +74,7 @@ def pending_updates(engine: Engine) -> list[PendingUpdate]:
                 update_row.to_version,
                 update_row.severity,
                 update_row.summary,
+                update_row.summary_status,
             )
             pending.append(PendingUpdate(update_row.id, info))
     return pending

@@ -719,6 +719,76 @@
         }
       }
     },
+    "/api/settings/llm/test": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Test Llm Settings",
+        "description": "Run a short probe request against the given LLM URL and model.",
+        "operationId": "test_llm_settings_api_settings_llm_test_post",
+        "parameters": [
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LlmTestIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmTestOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/passkeys": {
       "get": {
         "tags": [
@@ -3110,6 +3180,49 @@
         ],
         "title": "KeepaliveOut"
       },
+      "LlmTestIn": {
+        "properties": {
+          "llm_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Url"
+          },
+          "llm_model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Model"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "LlmTestIn"
+      },
+      "LlmTestOut": {
+        "properties": {
+          "latency_ms": {
+            "type": "integer",
+            "title": "Latency Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "latency_ms"
+        ],
+        "title": "LlmTestOut"
+      },
       "LoginIn": {
         "properties": {
           "password": {
@@ -4089,6 +4202,16 @@
         ],
         "title": "SubscriptionKeysIn"
       },
+      "SummaryStatus": {
+        "type": "string",
+        "enum": [
+          "none",
+          "ok",
+          "failed"
+        ],
+        "title": "SummaryStatus",
+        "description": "How WT got the update summary."
+      },
       "UpdateOut": {
         "properties": {
           "from_version": {
@@ -4106,6 +4229,13 @@
             "type": "string",
             "title": "Summary"
           },
+          "summary_status": {
+            "$ref": "#/components/schemas/SummaryStatus"
+          },
+          "severity_reason": {
+            "type": "string",
+            "title": "Severity Reason"
+          },
           "release_notes": {
             "type": "string",
             "title": "Release Notes"
@@ -4117,6 +4247,8 @@
           "to_version",
           "severity",
           "summary",
+          "summary_status",
+          "severity_reason",
           "release_notes"
         ],
         "title": "UpdateOut"

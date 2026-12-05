@@ -76,6 +76,15 @@ export async function setLlmMode(mode: "good" | "slow" | "error"): Promise<void>
   });
 }
 
+/** Fake LLM: make the next `count` chat requests return HTTP 500. */
+export async function setLlmFailNext(count: number): Promise<void> {
+  await controlFetch("Fake LLM fail-next", `${LLM_URL}/_control/fail-next`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ count }),
+  });
+}
+
 export interface PushChannel {
   endpoint: string;
   keys: { p256dh: string; auth: string };

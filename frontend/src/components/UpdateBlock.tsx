@@ -22,9 +22,13 @@ export function UpdateBlock({ update, status }: { update: Update | null; status:
               { term: "Running", value: update.from_version },
               { term: "Latest", value: update.to_version },
               { term: "Severity", value: <SeverityBadge severity={update.severity} /> },
+              ...(update.severity_reason ? [{ term: "Reason", value: update.severity_reason }] : []),
             ]}
           />
           {update.summary && <p className="text-sm">{update.summary}</p>}
+          {update.summary_status === "failed" && (
+            <p className="text-sm text-muted-foreground">Update available - summary not available.</p>
+          )}
           <pre
             data-testid="release-notes"
             className="max-h-96 overflow-auto rounded-lg border bg-muted/50 p-3 font-mono text-xs whitespace-pre-wrap"

@@ -57,6 +57,14 @@ class Severity(StrEnum):
     NORMAL = "normal"
 
 
+class SummaryStatus(StrEnum):
+    """How WT got the update summary."""
+
+    NONE = "none"
+    OK = "ok"
+    FAILED = "failed"
+
+
 class EventKind(StrEnum):
     """A health state change of a container."""
 
@@ -70,14 +78,21 @@ def _enum_values(enum_type: type[StrEnum]) -> list[str]:
     return [member.value for member in enum_type]
 
 
-def _enum(enum_type: type[StrEnum], primary_key: bool = False) -> Any:
+def _enum(
+    enum_type: type[StrEnum],
+    primary_key: bool = False,
+    default: StrEnum | None = None,
+) -> Any:
     """An enum column that stores the values (for example "critical"), not the names."""
     column_type = SAEnum(
         enum_type,
         native_enum=False,
         values_callable=_enum_values,
     )
-    return Field(sa_column=Column(column_type, nullable=False, primary_key=primary_key))
+    column = Column(column_type, nullable=False, primary_key=primary_key)
+    if default is None:
+        return Field(sa_column=column)
+    return Field(default=default, sa_column=column)
 
 
 class Host(SQLModel, table=True):
@@ -134,6 +149,8 @@ class Update(SQLModel, table=True):
     to_version: str
     severity: Severity = _enum(Severity)
     summary: str = ""
+    summary_status: SummaryStatus = _enum(SummaryStatus, default=SummaryStatus.NONE)
+    severity_reason: str = ""
     release_notes: str
     notified_at: datetime | None = _time(nullable=True)
 

@@ -219,6 +219,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/llm/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Llm Settings
+         * @description Run a short probe request against the given LLM URL and model.
+         */
+        post: operations["test_llm_settings_api_settings_llm_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/passkeys": {
         parameters: {
             query?: never;
@@ -959,6 +979,18 @@ export interface components {
              */
             idle_timeout_seconds: number;
         };
+        /** LlmTestIn */
+        LlmTestIn: {
+            /** Llm Url */
+            llm_url?: string | null;
+            /** Llm Model */
+            llm_model?: string | null;
+        };
+        /** LlmTestOut */
+        LlmTestOut: {
+            /** Latency Ms */
+            latency_ms: number;
+        };
         /** LoginIn */
         LoginIn: {
             /** Password */
@@ -1322,6 +1354,12 @@ export interface components {
             /** Auth */
             auth: string;
         };
+        /**
+         * SummaryStatus
+         * @description How WT got the update summary.
+         * @enum {string}
+         */
+        SummaryStatus: "none" | "ok" | "failed";
         /** UpdateOut */
         UpdateOut: {
             /** From Version */
@@ -1331,6 +1369,9 @@ export interface components {
             severity: components["schemas"]["Severity"];
             /** Summary */
             summary: string;
+            summary_status: components["schemas"]["SummaryStatus"];
+            /** Severity Reason */
+            severity_reason: string;
             /** Release Notes */
             release_notes: string;
         };
@@ -1849,6 +1890,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_llm_settings_api_settings_llm_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LlmTestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmTestOut"];
                 };
             };
             /** @description Validation error */

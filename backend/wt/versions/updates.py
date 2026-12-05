@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
-from wt.db.models import Container, RepoCache, Update
-from wt.llm.client import LlmResult
+from wt.db.models import Container, RepoCache, SummaryStatus, Update
+from wt.llm.summary import SummaryResult
 from wt.versions.cache import cache_key, cached_releases
 from wt.versions.rules import Status, container_status, join_notes, release_range
 from wt.versions.source import SourceKind, parse_source
@@ -54,13 +54,16 @@ def _update_cache(session: Session, container: Container) -> RepoCache | None:
 @dataclass(frozen=True)
 class UpdatePlan:
     container_id: int
+    container_name: str
     from_version: str
     to_version: str
     notes: str
 
 
-def plan_updates(engine: Engine, rows: list[Container]) -> list[UpdatePlan]:
-    """The updates that need new notes: new rows, and rows with a new running version."""
+def plan_updates(
+    engine: Engine, rows: list[Container], *, llm_enabled: bool = False
+) -> list[UpdatePlan]:
+    """The updates that need notes or a retried LLM summary."""
     plans: list[UpdatePlan] = []
     with Session(engine) as session:
         for row in rows:
@@ -69,7 +72,17 @@ def plan_updates(engine: Engine, rows: list[Container]) -> list[UpdatePlan]:
                 continue
             latest = cache.latest_tag or ""
             existing = _update_row(session, row.id, latest)
-            if existing is not None and existing.from_version == row.tag:
+            needs_summary = (
+                llm_enabled
+                and existing is not None
+                and existing.summary_status is not SummaryStatus.OK
+                and bool(existing.release_notes)
+            )
+            if (
+                existing is not None
+                and existing.from_version == row.tag
+                and not needs_summary
+            ):
                 continue
             # Docker Hub has no release notes: skip loading cached tags.
             source = parse_source(row.release_source or "")
@@ -78,11 +91,11 @@ def plan_updates(engine: Engine, rows: list[Container]) -> list[UpdatePlan]:
                 if source.kind is SourceKind.GITHUB
                 else ""
             )
-            plans.append(UpdatePlan(row.id, row.tag, latest, notes))
+            plans.append(UpdatePlan(row.id, row.name, row.tag, latest, notes))
     return plans
 
 
-def save_update(engine: Engine, plan: UpdatePlan, summary: LlmResult) -> None:
+def save_update(engine: Engine, plan: UpdatePlan, summary: SummaryResult) -> None:
     """Add the row, or change it. A changed row keeps notified_at (no new message)."""
     with Session(engine) as session:
         row = _update_row(session, plan.container_id, plan.to_version)
@@ -93,6 +106,8 @@ def save_update(engine: Engine, plan: UpdatePlan, summary: LlmResult) -> None:
                 to_version=plan.to_version,
                 severity=summary.severity,
                 summary=summary.summary,
+                summary_status=summary.status,
+                severity_reason=summary.reason,
                 release_notes=plan.notes,
             )
         else:
@@ -100,6 +115,8 @@ def save_update(engine: Engine, plan: UpdatePlan, summary: LlmResult) -> None:
             row.release_notes = plan.notes
             row.severity = summary.severity
             row.summary = summary.summary
+            row.summary_status = summary.status
+            row.severity_reason = summary.reason
         session.add(row)
         session.commit()
 

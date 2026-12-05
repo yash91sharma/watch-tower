@@ -35,7 +35,15 @@ test.each([
       HttpResponse.json(
         containerDetail({
           source_confirmed: false,
-          update: { from_version: "1", to_version: "2", severity: "normal", summary: "", release_notes: "" },
+          update: {
+            from_version: "1",
+            to_version: "2",
+            severity: "normal",
+            summary: "",
+            summary_status: "none",
+            severity_reason: "",
+            release_notes: "",
+          },
         }),
       ),
     ),

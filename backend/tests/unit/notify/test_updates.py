@@ -15,7 +15,7 @@ from sqlmodel import Session, select
 from wt.clock import FakeClock
 from wt.config import Env
 from wt.db import LOCAL_HOST_ID
-from wt.db.models import Container, RepoCache, Severity, Update
+from wt.db.models import Container, RepoCache, Severity, SummaryStatus, Update
 from wt.notify.dispatch import notify_updates
 from wt.notify.push import save_subscription
 
@@ -32,6 +32,8 @@ def add_update(
     name: str,
     severity: Severity = Severity.NORMAL,
     to: str = "1.2",
+    summary: str | None = None,
+    summary_status: SummaryStatus = SummaryStatus.OK,
 ) -> None:
     with Session(engine) as session:
         container = Container(
@@ -49,7 +51,8 @@ def add_update(
                 from_version="1.0",
                 to_version=to,
                 severity=severity,
-                summary=f"Summary {name}",
+                summary=f"Summary {name}" if summary is None else summary,
+                summary_status=summary_status,
                 release_notes="notes",
             )
         )
@@ -95,6 +98,30 @@ async def test_one_update_sends_one_message(
         "path": "/containers/web",
     }
     assert notified(db_engine) == {"web:1.2": True}
+
+
+async def test_failed_summary_notifies_summary_not_available(
+    db_engine: Engine,
+    clock: FakeClock,
+    subscriber: tuple[ec.EllipticCurvePrivateKey, str],
+) -> None:
+    priv, auth = subscriber
+    add_update(
+        db_engine,
+        clock,
+        "web",
+        summary="",
+        summary_status=SummaryStatus.FAILED,
+    )
+    with respx.mock:
+        route = respx.post(ENDPOINT).mock(return_value=httpx.Response(201))
+
+        await notify_updates(db_engine, ENV)
+
+    payload = json.loads(
+        decrypt_aes128gcm(route.calls.last.request.content, priv, auth)
+    )
+    assert payload["body"] == "Update available - summary not available"
 
 
 async def test_two_updates_send_one_digest(

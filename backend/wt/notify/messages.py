@@ -12,7 +12,7 @@ from pydantic import (
     StringConstraints,
 )
 
-from wt.db.models import EventKind, Severity
+from wt.db.models import EventKind, Severity, SummaryStatus
 
 MAX_BODY = 500
 
@@ -78,6 +78,7 @@ class UpdateInfo:
     to_version: str
     severity: Severity
     summary: str
+    summary_status: SummaryStatus = SummaryStatus.NONE
 
 
 @dataclass(frozen=True)
@@ -89,10 +90,16 @@ class Message:
 
 
 def update_message(update: UpdateInfo) -> Message:
+    if update.summary:
+        body = update.summary
+    elif update.summary_status is SummaryStatus.FAILED:
+        body = "Update available - summary not available"
+    else:
+        body = "Release notes are available"
     return _updates_message(
         [update],
         title=f"Update: {update.name} {update.from_version} -> {update.to_version}",
-        body=update.summary or "Release notes are available",
+        body=body,
         path=f"/containers/{quote(update.name, safe='')}",
     )
 
@@ -101,6 +108,11 @@ def digest_message(updates: list[UpdateInfo]) -> Message:
     lines = [
         f"{update.name} {update.from_version} -> {update.to_version}"
         + (" (critical)" if update.severity is Severity.CRITICAL else "")
+        + (
+            " - summary not available"
+            if update.summary_status is SummaryStatus.FAILED
+            else ""
+        )
         for update in updates
     ]
     return _updates_message(

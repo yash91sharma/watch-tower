@@ -60,8 +60,10 @@ def close_engine() -> Iterator[None]:
     shutil.rmtree(DATA_DIR, ignore_errors=True)
 
 
-# Push test sends to subscribed endpoints: exclude it so a seeded subscription cannot 502.
-@schema.exclude(path=["/api/stream", "/api/push/test"]).parametrize()
+# Push and LLM tests send outbound HTTP requests: exclude them so they cannot 502.
+@schema.exclude(
+    path=["/api/stream", "/api/push/test", "/api/settings/llm/test"]
+).parametrize()
 @settings(max_examples=EXAMPLES, deadline=None)
 def test_no_server_errors(case: schemathesis.Case[Any]) -> None:
     browser = sessions.new_browser_token()

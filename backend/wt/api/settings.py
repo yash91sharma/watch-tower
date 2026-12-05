@@ -1,20 +1,24 @@
 """/api/settings: the UI settings and the secret state."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from wt.api.deps import Ctx
 from wt.bus import Topic
 from wt.config import (
     METRICS_INTERVALS,
+    EmptyIsNone,
     Env,
+    HttpUrl,
+    ModelName,
     Settings,
     load_settings,
     save_settings,
 )
+from wt.llm.client import LlmConnectionError, check_connection
 from wt.net import is_safe_outbound_url
 
 router = APIRouter(prefix="/settings", tags=["settings"])
@@ -71,6 +75,17 @@ def get_settings(ctx: Ctx) -> SettingsOut:
     return settings_out(ctx.env, load_settings(ctx.engine))
 
 
+class LlmTestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    llm_url: Annotated[HttpUrl | None, EmptyIsNone] = None
+    llm_model: Annotated[ModelName | None, EmptyIsNone] = None
+
+
+class LlmTestOut(BaseModel):
+    latency_ms: int
+
+
 @router.put("")
 def put_settings(values: Settings, ctx: Ctx) -> SettingsOut:
     """Save all settings. Workers reload them on the `settings` bus topic."""
@@ -82,3 +97,40 @@ def put_settings(values: Settings, ctx: Ctx) -> SettingsOut:
     save_settings(ctx.engine, values)
     ctx.bus.publish(Topic.SETTINGS)
     return settings_out(ctx.env, values)
+
+
+@router.post("/llm/test")
+async def test_llm_settings(body: LlmTestIn, ctx: Ctx) -> LlmTestOut:
+    """Run a short probe request against the given LLM URL and model."""
+    url, model = body.llm_url, body.llm_model
+    if url is None or model is None:
+        errors: list[dict[str, object]] = []
+        if url is None:
+            errors.append(
+                {
+                    "loc": ("body", "llm_url"),
+                    "msg": "Give an LLM URL.",
+                    "type": "value_error",
+                }
+            )
+        if model is None:
+            errors.append(
+                {
+                    "loc": ("body", "llm_model"),
+                    "msg": "Give an LLM model.",
+                    "type": "value_error",
+                }
+            )
+        raise RequestValidationError(errors)
+    url_error = llm_url_error(url, ctx.env)
+    if url_error is not None:
+        raise RequestValidationError(
+            [{"loc": ("body", "llm_url"), "msg": url_error, "type": "value_error"}]
+        )
+    try:
+        latency_ms = await check_connection(
+            url, model, ctx.env.llm_api_key, ctx.env.docker_host
+        )
+    except LlmConnectionError as error:
+        raise HTTPException(502, str(error)) from None
+    return LlmTestOut(latency_ms=latency_ms)

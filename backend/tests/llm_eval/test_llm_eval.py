@@ -22,8 +22,8 @@ URL = os.environ.get("WT_EVAL_LLM_URL", "http://ollama:11434")
 MODEL = os.environ.get("WT_EVAL_LLM_MODEL", "qwen2.5:3b")
 
 
-def test_there_are_20_cases_with_both_severities() -> None:
-    assert len(CASES) == 20
+def test_there_are_eval_cases_with_both_severities() -> None:
+    assert len(CASES) == 22
     assert {case["severity"] for case in CASES} == {"critical", "normal"}
 
 
@@ -36,3 +36,4 @@ async def test_severity_matches_and_the_reply_matches_the_schema(
     assert result is not None, "The reply does not match the schema (see the log)"
     assert result.severity.value == case["severity"]
     assert result.summary.strip()
+    assert result.reason.strip()
