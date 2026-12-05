@@ -40,8 +40,18 @@ def resolve_llm_host(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket, "getaddrinfo", resolve)
 
 
-def reply(content: str) -> httpx.Response:
-    return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+def reply(content: str | None, finish_reason: str = "stop") -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "choices": [
+                {
+                    "finish_reason": finish_reason,
+                    "message": {"content": content},
+                }
+            ]
+        },
+    )
 
 
 def good_content(
@@ -71,7 +81,7 @@ async def test_good_reply(caplog: pytest.LogCaptureFixture) -> None:
     assert body["model"] == "qwen3:4b"
     assert body["messages"] == MESSAGES
     assert body["temperature"] == 0
-    assert body["max_tokens"] == 512
+    assert body["max_tokens"] == 4096
     schema = body["response_format"]["json_schema"]
     assert body["response_format"]["type"] == "json_schema"
     assert schema["strict"] is True
@@ -92,6 +102,39 @@ async def test_no_key_sends_no_authorization() -> None:
         await complete(URL, "m", MESSAGES, api_key=None)
 
     assert "Authorization" not in route.calls.last.request.headers
+
+
+@pytest.mark.parametrize(
+    "wrapped",
+    [
+        f"<think>Checking release notes.</think>\n{good_content()}",
+        f"```json\n{good_content()}\n```",
+    ],
+    ids=["think-tags", "markdown-fence"],
+)
+async def test_strips_think_tags_and_code_fences(wrapped: str) -> None:
+    with respx.mock:
+        respx.post(ENDPOINT).mock(return_value=reply(wrapped))
+
+        result = await complete(URL, "m", MESSAGES, api_key=None)
+
+    assert result == LlmResult(
+        severity=Severity.CRITICAL,
+        summary="Fixes a security problem.",
+        reason="Fixes a CVE in auth.",
+    )
+
+
+async def test_length_cutoff_logs_specific_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with respx.mock:
+        respx.post(ENDPOINT).mock(return_value=reply("", finish_reason="length"))
+
+        result = await complete(URL, "m", MESSAGES, api_key=None)
+
+    assert result is None
+    assert "cut off" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -286,7 +329,7 @@ async def test_connection_probe_succeeds(caplog: pytest.LogCaptureFixture) -> No
     body: dict[str, Any] = json.loads(request.content)
     assert body["model"] == "qwen3:4b"
     assert body["temperature"] == 0
-    assert body["max_tokens"] == 32
+    assert body["max_tokens"] == 512
     assert body["response_format"]["json_schema"]["name"] == "connection_test"
     assert request.headers["Authorization"] == "Bearer s3cret-key"
     assert "s3cret" not in caplog.text
@@ -308,6 +351,8 @@ async def test_connection_probe_succeeds(caplog: pytest.LogCaptureFixture) -> No
         (httpx.Response(200, text="not json"), "JSON format"),
         (reply("not json"), "JSON format"),
         (reply(json.dumps({"status": "bad"})), "JSON format"),
+        (reply("", finish_reason="length"), "cut off"),
+        (reply(None, finish_reason="length"), "cut off"),
     ],
     ids=[
         "timeout",
@@ -320,6 +365,8 @@ async def test_connection_probe_succeeds(caplog: pytest.LogCaptureFixture) -> No
         "bad-body",
         "bad-json",
         "bad-schema",
+        "length-empty",
+        "length-null",
     ],
 )
 async def test_connection_probe_errors_fail_fast(

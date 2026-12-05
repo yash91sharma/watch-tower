@@ -7,6 +7,7 @@ result.
 
 import asyncio
 import logging
+import re
 import time
 from typing import Annotated, Any, Literal
 
@@ -27,11 +28,13 @@ log = logging.getLogger(__name__)
 
 TIMEOUT_SECONDS = 60
 TEST_TIMEOUT_SECONDS = 15
-MAX_TOKENS = 512
-TEST_MAX_TOKENS = 32
+MAX_TOKENS = 4096
+TEST_MAX_TOKENS = 512
 MAX_RETRIES = 1
 RETRY_DELAY_SECONDS = 5.0
 RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+_THINK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+_FENCE_RE = re.compile(r"^```(?:json)?\s*\n(.*?)\n```$", re.IGNORECASE | re.DOTALL)
 
 RESPONSE_FORMAT = {
     "type": "json_schema",
@@ -121,8 +124,20 @@ def _headers(api_key: SecretStr | None) -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key.get_secret_value()}"} if api_key else {}
 
 
-def _extract_content(response: httpx.Response) -> str:
-    return str(response.json()["choices"][0]["message"]["content"])
+def _clean_content(text: str) -> str:
+    """Remove optional <think> blocks and outer markdown code fences."""
+    cleaned = _THINK_RE.sub("", text).strip()
+    match = _FENCE_RE.match(cleaned)
+    return match.group(1).strip() if match else cleaned
+
+
+def _extract_choice(response: httpx.Response) -> tuple[str, str | None]:
+    choice = response.json()["choices"][0]
+    raw = choice["message"]["content"]
+    content = "" if raw is None else str(raw)
+    finish_reason = choice.get("finish_reason")
+    reason = finish_reason if isinstance(finish_reason, str) else None
+    return _clean_content(content), reason
 
 
 async def complete(
@@ -163,7 +178,17 @@ async def complete(
                 log.warning("LLM request failed: HTTP %s", response.status_code)
                 return None
             response.raise_for_status()
-            reply = LlmReply.model_validate_json(_extract_content(response))
+            content, finish_reason = _extract_choice(response)
+            try:
+                reply = LlmReply.model_validate_json(content)
+            except ValidationError:
+                if finish_reason == "length":
+                    log.warning("LLM reply was cut off at max_tokens (%s)", MAX_TOKENS)
+                else:
+                    log.warning(
+                        "LLM reply is not usable: the reply does not match the schema"
+                    )
+                return None
             log.debug("LLM severity %s: %s", reply.severity.value, reply.reason)
             return LlmResult(
                 severity=reply.severity,
@@ -177,9 +202,6 @@ async def complete(
             log.warning("LLM request failed: %s", type(error).__name__)
         except httpx.HTTPStatusError as error:
             log.warning("LLM request failed: %s", type(error).__name__)
-            return None
-        except ValidationError:
-            log.warning("LLM reply is not usable: the reply does not match the schema")
             return None
         except ValueError, KeyError, IndexError, TypeError:
             # JSON errors are ValueErrors.
@@ -233,8 +255,24 @@ async def check_connection(
             f"The LLM server returned HTTP {response.status_code}."
         )
     try:
-        _TestReply.model_validate_json(_extract_content(response))
-    except ValidationError, ValueError, KeyError, IndexError, TypeError:
+        content, finish_reason = _extract_choice(response)
+    except ValueError, KeyError, IndexError, TypeError:
+        log.warning("LLM connection test reply is not valid JSON")
+        raise LlmConnectionError(
+            "The LLM reply did not match the expected JSON format."
+        ) from None
+    try:
+        _TestReply.model_validate_json(content)
+    except ValidationError:
+        if finish_reason == "length":
+            log.warning(
+                "LLM connection test reply was cut off at max_tokens (%s)",
+                TEST_MAX_TOKENS,
+            )
+            raise LlmConnectionError(
+                "The LLM reply was cut off before finishing JSON."
+            ) from None
+        log.warning("LLM connection test reply did not match the schema")
         raise LlmConnectionError(
             "The LLM reply did not match the expected JSON format."
         ) from None
