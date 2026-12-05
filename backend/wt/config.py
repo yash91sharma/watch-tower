@@ -33,6 +33,7 @@ from pydantic_settings import (
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
+from wt.alerts.presets import AlertPreset
 from wt.bus import Bus, Topic
 from wt.crypto import KEYGEN_CMD, MIN_SECRET_KEY_LENGTH
 from wt.db.models import Setting
@@ -199,6 +200,8 @@ class Settings(BaseModel):
     llm_model: Annotated[ModelName | None, EmptyIsNone] = None
     # How often WT gets the CPU, memory, network and disk values (seconds).
     metrics_interval_seconds: MetricsInterval = 10
+    # Resource anomaly alert sensitivity preset (off, low, medium, high).
+    alert_preset: AlertPreset = "medium"
 
 
 def read_settings(session: Session) -> Settings:

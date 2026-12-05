@@ -66,7 +66,7 @@ async def test_import_of_an_export_into_an_empty_db_gives_the_same_export(
     assert response.json() == {
         "dry_run": False,
         "valid": True,
-        "settings": 6,
+        "settings": 7,
         "containers_added": 2,
         "containers_updated": 0,
         "errors": [],
@@ -127,7 +127,7 @@ async def test_dry_run_gives_counts_and_changes_nothing(
     assert response.json() == {
         "dry_run": True,
         "valid": True,
-        "settings": 6,
+        "settings": 7,
         "containers_added": 1,
         "containers_updated": 1,
         "errors": [],
@@ -252,3 +252,16 @@ async def test_import_requires_https_llm_url_when_api_key_is_set(
     assert dry.json()["errors"][0]["field"] == "settings.llm_url"
     assert "https://" in dry.json()["errors"][0]["message"]
     assert real.status_code == 422
+
+
+@pytest.mark.anyio
+async def test_import_accepts_old_export_without_alert_preset(
+    app: FastAPI, user_client: httpx.AsyncClient
+) -> None:
+    old_settings = {k: v for k, v in CONFIG["settings"].items() if k != "alert_preset"}
+    old_config = {**CONFIG, "settings": old_settings}
+
+    response = await do_import(user_client, old_config, dry_run=False)
+
+    assert response.status_code == 200
+    assert load_settings(app.state.ctx.engine).alert_preset == "medium"

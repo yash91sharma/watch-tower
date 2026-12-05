@@ -1,0 +1,124 @@
+"""Unit tests for wt.notify.history and dispatch notification recording."""
+
+import asyncio
+from datetime import timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+from fakes.push.crypto import make_subscriber
+from sqlalchemy import Engine
+from sqlmodel import Session
+
+from wt.bus import Bus, Topic
+from wt.clock import FakeClock
+from wt.config import Env
+from wt.db import LOCAL_HOST_ID
+from wt.db.models import (
+    Container,
+    EventKind,
+    NotificationKind,
+    RepoCache,
+    Severity,
+    Update,
+)
+from wt.notify.dispatch import notify_health, notify_resource_alert, notify_updates
+from wt.notify.history import (
+    clear_notifications,
+    delete_notification,
+    list_notifications,
+    mark_all_read,
+    record_notification,
+)
+from wt.notify.messages import Message
+from wt.notify.push import save_subscription
+
+
+def test_record_list_read_delete_and_clear(db_engine: Engine, clock: FakeClock) -> None:
+    first = record_notification(
+        db_engine,
+        kind=NotificationKind.ALERT,
+        message=Message(title="CPU high", body="90%", path="/", priority="high"),
+    )
+    clock.advance(timedelta(minutes=1).total_seconds())
+    second = record_notification(
+        db_engine,
+        kind=NotificationKind.UPDATE,
+        message=Message(title="Update web", body="1.0 -> 1.1", path="/containers/web"),
+    )
+    assert first.id is not None and second.id is not None
+
+    unread, items = list_notifications(db_engine)
+    assert unread == 2
+    assert [item.title for item in items] == ["Update web", "CPU high"]
+
+    mark_all_read(db_engine)
+    unread_after, _ = list_notifications(db_engine)
+    assert unread_after == 0
+
+    assert delete_notification(db_engine, first.id) is True
+    assert delete_notification(db_engine, first.id) is False
+    _, remaining = list_notifications(db_engine)
+    assert [item.title for item in remaining] == ["Update web"]
+
+    clear_notifications(db_engine)
+    unread_end, empty = list_notifications(db_engine)
+    assert unread_end == 0
+    assert empty == []
+
+
+@pytest.mark.anyio
+async def test_dispatch_publishes_notification_topic_and_logs_failures(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    push_url = "http://push.test:8000"
+    endpoint = f"{push_url}/sub/1"
+    env = Env(data_dir=Path("."), push_test_url=push_url)
+    _, pub, auth = make_subscriber()
+    save_subscription(db_engine, endpoint, pub, auth, "Pixel", None)
+    bus = Bus()
+
+    with respx.mock, bus.subscribe([Topic.NOTIFICATION]) as sub:
+        respx.post(endpoint).mock(return_value=httpx.Response(500))
+        await notify_health("web", EventKind.BECAME_UNHEALTHY, db_engine, env, bus)
+        assert (
+            await asyncio.wait_for(sub.get(), timeout=1)
+        ).topic is Topic.NOTIFICATION
+
+        sent = await notify_resource_alert(
+            title="VM CPU high",
+            body="90%",
+            severity=Severity.CRITICAL,
+            container_name=None,
+            engine=db_engine,
+            env=env,
+        )
+        assert sent is False
+
+    with Session(db_engine) as session:
+        c = Container(
+            host_id=LOCAL_HOST_ID, name="web", tag="1.0", release_source="o/web"
+        )
+        session.add(c)
+        session.merge(RepoCache(repo="o/web", latest_tag="1.2", fetched_at=clock.now()))
+        session.commit()
+        assert c.id is not None
+        session.add(
+            Update(
+                container_id=c.id,
+                from_version="1.0",
+                to_version="1.2",
+                severity=Severity.NORMAL,
+                summary="Fix",
+                release_notes="notes",
+            )
+        )
+        session.commit()
+
+    with respx.mock, bus.subscribe([Topic.NOTIFICATION]) as sub:
+        respx.post(endpoint).mock(return_value=httpx.Response(201))
+        await notify_updates(db_engine, env, bus)
+        assert (
+            await asyncio.wait_for(sub.get(), timeout=1)
+        ).topic is Topic.NOTIFICATION

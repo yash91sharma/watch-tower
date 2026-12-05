@@ -21,6 +21,7 @@ NEW_VALUES = {
     "llm_url": "http://llm.example.com:11434",
     "llm_model": "qwen3:4b",
     "metrics_interval_seconds": 30,
+    "alert_preset": "high",
 }
 
 
@@ -39,9 +40,16 @@ async def test_get_gives_defaults_and_secret_state(
         "llm_url": None,
         "llm_model": None,
         "metrics_interval_seconds": 10,
+        "alert_preset": "medium",
     }
     # The UI shows these values in the metrics interval select.
     assert body["metrics_intervals"] == [5, 10, 15, 30, 60]
+    assert [item["key"] for item in body["alert_presets"]] == [
+        "off",
+        "low",
+        "medium",
+        "high",
+    ]
     assert body["secrets"] == {
         "github_token": "not set",
         "push_token": "not set",

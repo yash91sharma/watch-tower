@@ -27,7 +27,13 @@ from wt.bus import Message, Subscription, Topic
 
 router = APIRouter(tags=["stream"])
 
-TOPICS = (Topic.CONTAINER, Topic.CHECK, Topic.DOCKER, Topic.METRICS)
+TOPICS = (
+    Topic.CONTAINER,
+    Topic.CHECK,
+    Topic.DOCKER,
+    Topic.METRICS,
+    Topic.NOTIFICATION,
+)
 
 
 def _sse(message: Message) -> str:

@@ -195,6 +195,7 @@ async def test_scheduler_worker_starts_after_the_first_docker_sync(
     [
         (main.cleanup_worker, "wt.db.cleanup.run"),
         (main.health_worker, "wt.main.run_health"),
+        (main.alerts_worker, "wt.main.run_alerts"),
     ],
 )
 async def test_worker_calls_its_loop(

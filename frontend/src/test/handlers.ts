@@ -4,7 +4,16 @@ import { http, HttpResponse, type HttpHandler } from "msw";
 
 import type { History } from "@/api/types";
 
-import { containerDetail, history, overview, passkeyStateOut, pushStateOut, settingsOut, sparklines } from "@/test/fixtures";
+import {
+  containerDetail,
+  history,
+  notificationsOut,
+  overview,
+  passkeyStateOut,
+  pushStateOut,
+  settingsOut,
+  sparklines,
+} from "@/test/fixtures";
 import { FakeSse } from "@/test/sse";
 
 export const handlers: HttpHandler[] = [
@@ -29,6 +38,10 @@ export const handlers: HttpHandler[] = [
   http.get("*/api/settings", () => HttpResponse.json(settingsOut())),
   http.get("*/api/passkeys", () => HttpResponse.json(passkeyStateOut())),
   http.get("*/api/push", () => HttpResponse.json(pushStateOut())),
+  http.get("*/api/notifications", () => HttpResponse.json(notificationsOut())),
+  http.post("*/api/notifications/read", () => new HttpResponse(null, { status: 204 })),
+  http.delete("*/api/notifications/:id", () => new HttpResponse(null, { status: 204 })),
+  http.delete("*/api/notifications", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/metrics/overview", () => HttpResponse.json(overview())),
   http.get("*/api/metrics/sparklines", () => HttpResponse.json(sparklines())),
   http.get("*/api/metrics/vm/history", ({ request }) =>

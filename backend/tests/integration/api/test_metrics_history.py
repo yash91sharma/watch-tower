@@ -360,3 +360,109 @@ async def test_each_container_series_reads_its_column(
         ("disk_io", "read"): None,
         ("disk_io", "write"): 4.0,
     }
+
+
+async def test_vm_history_by_app_stacks_top_5_other_and_overhead(
+    user_client: httpx.AsyncClient, app: FastAPI, clock: FakeClock
+) -> None:
+    context: AppContext = app.state.ctx
+    clock.set(NOW)
+    end = NOW.replace(second=0)
+    t1 = end - timedelta(minutes=2)
+    t2 = end - timedelta(minutes=1)
+
+    # Empty DB -> empty_label is set and load still carries note.
+    empty = await get(user_client, "/api/metrics/vm/history?range=1h&view=by_app")
+    assert empty["empty_label"] is not None
+    load_empty = next(c for c in empty["charts"] if c["key"] == "load")
+    assert load_empty["note"] is not None
+
+    # Add 6 apps (7 containers, 2 in app0) so Top 5 + Other + VM overhead all appear.
+    for i in range(6):
+        await context.inventory.update(make_info(f"c{i}", project=f"app{i}"))
+    await context.inventory.update(make_info("c0b", project="app0"))
+
+    with Session(context.engine) as session:
+        session.add(vm_row(MetricTier.MINUTE, t1, cpu=80.0))
+        session.add(
+            VmSample(
+                host_id=LOCAL_HOST_ID,
+                tier=MetricTier.MINUTE,
+                time=t2,
+                cpu_percent=None,
+                mem_used=2000,
+                mem_total=4000,
+                swap_used=0,
+                swap_total=0,
+                load_1=1.0,
+                load_5=1.5,
+                load_15=1.2,
+                disk_used=1,
+                disk_total=2,
+                disk_read_bps=None,
+                disk_write_bps=None,
+                net_rx_bps=0.0,
+                net_tx_bps=0.0,
+            )
+        )
+        for idx, name in enumerate([*(f"c{i}" for i in range(6)), "c0b"]):
+            row = find_container(session, name)
+            assert row is not None and row.id is not None
+            session.add(
+                ContainerSample(
+                    container_id=row.id,
+                    tier=MetricTier.MINUTE,
+                    time=t1,
+                    cpu_percent=float(idx + 1),
+                    mem_used=(idx + 1) * 10,
+                    mem_limit=1000,
+                    net_rx_bps=0.0,
+                    net_tx_bps=0.0,
+                    disk_read_bps=1.0 if idx < 6 else None,
+                    disk_write_bps=None,
+                )
+            )
+            if idx == 0:
+                session.add(
+                    ContainerSample(
+                        container_id=row.id,
+                        tier=MetricTier.MINUTE,
+                        time=t2,
+                        cpu_percent=None,
+                        mem_used=10,
+                        mem_limit=1000,
+                        net_rx_bps=None,
+                        net_tx_bps=None,
+                        disk_read_bps=None,
+                        disk_write_bps=None,
+                    )
+                )
+        session.commit()
+
+    body = await get(user_client, "/api/metrics/vm/history?range=1h&view=by_app")
+    assert body["empty_label"] is None
+    charts = {c["key"]: c for c in body["charts"]}
+
+    cpu = charts["cpu"]
+    assert cpu["stacked"] is True
+    assert [s["key"] for s in cpu["series"]] == [
+        "app:app0",
+        "app:app5",
+        "app:app4",
+        "app:app3",
+        "app:app2",
+        "other",
+        "overhead",
+    ]
+    # app0 combines c0 (1.0) + c0b (7.0) = 8.0 at slot t1 (-2).
+    assert cpu["series"][0]["values"][-2] == 8.0
+    # other is app1 (2.0).
+    assert cpu["series"][5]["values"][-2] == 2.0
+    # overhead is 80 - (1+2+3+4+5+6+7) = 52.0.
+    assert cpu["series"][6]["values"][-2] == 52.0
+
+    assert charts["memory"]["stacked"] is True
+    assert charts["disk_io"]["stacked"] is True
+    assert charts["network"]["stacked"] is False
+    assert charts["load"]["stacked"] is False
+    assert charts["load"]["note"] is not None

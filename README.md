@@ -111,6 +111,9 @@ The Overview page (`/`) shows the resources of the Docker VM (on OrbStack, the L
  - WT has its own network, so the VM network is the sum of the networks of the containers.
  - WT reads the VM values from `/proc` in its container, and the disk size of its data volume. The socket proxy already allows `GET /containers/{id}/stats`, so WT needs no more access.
  - WT does not get the values of the containers with `wt.enable=false` and does not count them. The VM values include them.
+ - The Overview page shows a live **Top apps now** breakdown (CPU, Memory, Disk I/O), a **Total / By app** stacked chart toggle, a **Sort by** selector on the Apps list, and active anomaly alert banners.
+ - System anomaly alerts run every minute using the **System alerts** preset on Settings (`Off`, `Low`, `Medium` default, `High`). When an LLM is set, WT generates a 1-line triage message from the metrics and recent container logs, with automatic fallback if the LLM is unavailable.
+ - The header notification bell keeps 30 days of sent notifications (resource alerts, container health, app updates and script pushes) with unread counts and clear controls.
 
 ## Env vars
 

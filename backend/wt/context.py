@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy import Engine
 
+from wt.alerts.monitor import AlertMonitor
 from wt.auth.limit import LoginLimit, WindowLimit
 from wt.auth.passkeys import PasskeyChallenges
 from wt.auth.setup_token import SetupToken
@@ -29,6 +30,7 @@ class AppContext:
     setup_token: SetupToken
     inventory: Inventory
     health: HealthMonitor
+    alerts: AlertMonitor
     checker: CheckRunner
     # Makes a new Docker client (FakeDocker in tests).
     docker_factory: Callable[[], DockerApi]

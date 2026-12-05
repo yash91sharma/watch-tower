@@ -9,6 +9,7 @@ save `metrics {kind: history}`.
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -58,12 +59,14 @@ class Sampler:
         bus: Bus,
         data_dir: Path,
         root: Path = Path("/"),
+        on_minute_saved: Callable[[int], Awaitable[None]] | None = None,
     ) -> None:
         self._engine = engine
         self._inventory = inventory
         self._bus = bus
         self._data_dir = data_dir
         self._root = root
+        self._on_minute_saved = on_minute_saved
         self._last_vm: VmCounters | None = None
         self._last_stats: dict[str, ContainerStats] = {}
         self._minute: _Minute | None = None
@@ -88,6 +91,15 @@ class Sampler:
             await asyncio.to_thread(_save, self._engine, self._minute, start)
             self._bus.publish(Topic.METRICS, {"kind": "history"})
             self._minute = None
+            if self._on_minute_saved is not None:
+                cores = (
+                    self.vm.cores
+                    if self.vm is not None
+                    else max(
+                        (item.cpus for item in self.containers.values()), default=0
+                    )
+                )
+                await self._on_minute_saved(cores)
         minute = self._minute = self._minute or _Minute(start)
 
         docker_ok = await self._poll_containers(docker)

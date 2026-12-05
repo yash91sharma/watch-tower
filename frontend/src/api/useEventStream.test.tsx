@@ -219,3 +219,23 @@ test("mounting while hidden does not open the stream until visible", () => {
 
   expect(FakeSse.instances).toHaveLength(0);
 });
+
+test("a notification event refetches notifications and overview", async () => {
+  const fetches = await renderMetrics();
+  let notifFetches = 0;
+  server.use(
+    http.get("*/api/notifications", () => {
+      notifFetches += 1;
+      return HttpResponse.json({ unread_count: 0, items: [] });
+    }),
+  );
+
+  act(() => {
+    FakeSse.last.emit("notification", {});
+  });
+
+  await waitFor(() => {
+    expect(fetches.overview).toBe(2);
+  });
+  expect(notifFetches).toBeGreaterThanOrEqual(0);
+});

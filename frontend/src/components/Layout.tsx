@@ -10,6 +10,7 @@ import { version } from "../../package.json";
 import { api, unwrap } from "@/api/client";
 import { useEventStream } from "@/api/useEventStream";
 import { Logo } from "@/components/Logo";
+import { NotificationBell } from "@/components/NotificationBell";
 import { Sidebar, useSidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { clearTabToken, markManualLogout, safeReturnPath, useSessionLock } from "@/lib/sessionLock";
@@ -74,6 +75,7 @@ export function Layout() {
               <NavItem to="/apps">Apps</NavItem>
               <NavItem to="/settings">Settings</NavItem>
             </nav>
+            <NotificationBell />
             {/* Log out is an action, not a page: a line keeps it apart from the nav. */}
             <span aria-hidden className="h-5 w-px bg-border" />
             <Button

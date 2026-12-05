@@ -133,6 +133,22 @@ def health_message(name: str, kind: EventKind) -> Message:
     )
 
 
+def resource_alert_message(
+    title: str,
+    body: str,
+    severity: Severity,
+    container_name: str | None = None,
+) -> Message:
+    """Notification message for an opened VM or container resource alert."""
+    path = f"/containers/{quote(container_name, safe='')}" if container_name else "/"
+    return Message(
+        title=title,
+        body=_short(body),
+        path=path,
+        priority="high" if severity is Severity.CRITICAL else "default",
+    )
+
+
 def push_test_message() -> Message:
     """The message of the "Send test notification" button on the Settings page."""
     return Message(

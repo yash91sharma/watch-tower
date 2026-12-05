@@ -25,8 +25,10 @@ pytestmark = pytest.mark.anyio
 ROUTES = [
     "/api/containers",
     "/api/metrics/overview",
+    "/api/metrics/vm/history?range=1h&view=by_app",
     "/api/metrics/sparklines",
     "/api/checks/status",
+    "/api/notifications",
 ]
 
 

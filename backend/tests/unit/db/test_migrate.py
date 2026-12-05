@@ -190,8 +190,31 @@ def test_migration_0006_backfills_summary_status_adds_reason_and_downgrades(
     update_col_names = {
         col["name"] for col in inspect(empty_engine).get_columns("update")
     }
+    assert update_col_names
     assert "summary_status" not in update_col_names
     assert "severity_reason" not in update_col_names
+
+
+def test_migration_0007_creates_and_drops_alerts_and_notifications(
+    empty_engine: Engine,
+) -> None:
+    with empty_engine.begin() as conn:
+        command.upgrade(alembic_config(conn), "0006")
+    assert "resource_alert" not in inspect(empty_engine).get_table_names()
+    assert "notification" not in inspect(empty_engine).get_table_names()
+
+    upgrade(empty_engine)
+
+    with empty_engine.connect() as conn:
+        command.check(alembic_config(conn))
+    tables = set(inspect(empty_engine).get_table_names())
+    assert {"resource_alert", "notification"} <= tables
+
+    with empty_engine.begin() as conn:
+        command.downgrade(alembic_config(conn), "0006")
+    tables = set(inspect(empty_engine).get_table_names())
+    assert "resource_alert" not in tables
+    assert "notification" not in tables
 
 
 @pytest.mark.parametrize(

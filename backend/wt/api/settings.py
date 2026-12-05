@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict
 
+from wt.alerts.presets import ALERT_PRESETS, AlertPresetOut
 from wt.api.deps import Ctx
 from wt.bus import Topic
 from wt.config import (
@@ -40,6 +41,8 @@ class SettingsOut(BaseModel):
     secrets: SecretState
     # The values that the admin can select for `metrics_interval_seconds`.
     metrics_intervals: list[int]
+    # The presets that the admin can select for `alert_preset`.
+    alert_presets: list[AlertPresetOut]
 
 
 def _secret_state(value: object) -> SecretValue:
@@ -56,6 +59,7 @@ def settings_out(env: Env, values: Settings) -> SettingsOut:
             secret_key=_secret_state(env.secret_key),
         ),
         metrics_intervals=list(METRICS_INTERVALS),
+        alert_presets=list(ALERT_PRESETS),
     )
 
 

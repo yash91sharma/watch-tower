@@ -65,7 +65,30 @@ test("save sends the values and says so", async () => {
     llm_url: "",
     llm_model: "llama3",
     metrics_interval_seconds: "10",
+    alert_preset: "medium",
   });
+});
+
+test("system alerts preset select shows description and sends the choice", async () => {
+  let body: unknown;
+  server.use(
+    http.put("*/api/settings", async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(settingsOut());
+    }),
+  );
+  const user = userEvent.setup();
+  renderRoute("/settings");
+  const select = await screen.findByLabelText("System alerts");
+
+  expect(select).toHaveValue("medium");
+  expect(screen.getByText("Balanced home-lab alerts.")).toBeInTheDocument();
+  await user.selectOptions(select, "high");
+  expect(screen.getByText("Sensitive alerts.")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(await screen.findByText("Saved.")).toBeInTheDocument();
+  expect(body).toMatchObject({ alert_preset: "high" });
 });
 
 test("the metrics interval is a select with the values of the API, and a save sends the choice", async () => {

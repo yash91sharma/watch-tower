@@ -1,14 +1,14 @@
-// Overview (the home page): the resources of the Docker VM, the counts and the app list.
-// The backend gives all values and labels. The VM charts use the shared range.
-// The (i) button next to the title explains each metric.
-// The admin can collapse an app group, or expand or collapse all groups. The browser keeps
-// the collapsed groups in localStorage.
+// Overview (the home page): active alerts, Docker VM tiles, Top-5 app breakdown,
+// VM history charts (Total or By app) and the sortable app list.
+// The backend gives all values, labels, rankings and sorting.
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router";
 
-import { overviewQuery, sparklinesQuery, vmHistoryQuery } from "@/api/queries";
-import type { GroupUsage, Overview, Sparkline as SparklineData, VmOut } from "@/api/types";
+import { sortedOverviewQuery, sparklinesQuery, vmHistoryQuery } from "@/api/queries";
+import type { GroupUsage, HistoryView, Overview, OverviewSort, Sparkline as SparklineData, VmOut } from "@/api/types";
+import { ActiveAlertsBanner } from "@/components/ActiveAlertsBanner";
 import { AppGroup } from "@/components/AppGroup";
 import { StateLabel } from "@/components/badges";
 import { ExpandCollapseAll } from "@/components/ExpandCollapseAll";
@@ -16,6 +16,7 @@ import { HistoryCharts } from "@/components/MetricChart";
 import { MetricsHelp } from "@/components/MetricsHelp";
 import { NoContainers } from "@/components/NoContainers";
 import { QueryPending } from "@/components/QueryPending";
+import { ResourceBreakdown } from "@/components/ResourceBreakdown";
 import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -23,23 +24,65 @@ import { UsageCell } from "@/components/Usage";
 import { useCollapsed } from "@/lib/collapsed";
 import { usePageTitle } from "@/lib/pageTitle";
 
+const SORT_KEY = "wt.overviewSort";
+const VIEW_KEY = "wt.vmChartView";
+
+function readSort(): OverviewSort {
+  const kept = localStorage.getItem(SORT_KEY);
+  return kept === "cpu" || kept === "memory" ? kept : "name";
+}
+
+function readView(): HistoryView {
+  return localStorage.getItem(VIEW_KEY) === "by_app" ? "by_app" : "total";
+}
+
 export function OverviewPage() {
   usePageTitle("Overview");
-  const { data, error } = useQuery(overviewQuery);
+  const [sort, setSort] = useState<OverviewSort>(readSort);
+  const [view, setView] = useState<HistoryView>(readView);
+  const { data, error } = useQuery(sortedOverviewQuery(sort));
+
+  function updateSort(next: OverviewSort) {
+    localStorage.setItem(SORT_KEY, next);
+    setSort(next);
+  }
+
+  function updateView(next: HistoryView) {
+    localStorage.setItem(VIEW_KEY, next);
+    setView(next);
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-1">
         <h1 className="text-xl font-semibold">Overview</h1>
         <MetricsHelp />
       </div>
-      {data === undefined ? <QueryPending error={error} /> : <OverviewBody overview={data} />}
+      {data === undefined ? (
+        <QueryPending error={error} />
+      ) : (
+        <OverviewBody overview={data} sort={sort} onSortChange={updateSort} view={view} onViewChange={updateView} />
+      )}
     </div>
   );
 }
 
-function OverviewBody({ overview }: { overview: Overview }) {
+function OverviewBody({
+  overview,
+  sort,
+  onSortChange,
+  view,
+  onViewChange,
+}: {
+  overview: Overview;
+  sort: OverviewSort;
+  onSortChange: (sort: OverviewSort) => void;
+  view: HistoryView;
+  onViewChange: (view: HistoryView) => void;
+}) {
   return (
     <>
+      <ActiveAlertsBanner alerts={overview.active_alerts} />
       <div className="flex flex-wrap gap-3">
         <CountLink label={overview.counts.apps_label} />
         <CountLink label={overview.counts.containers_label} />
@@ -50,9 +93,15 @@ function OverviewBody({ overview }: { overview: Overview }) {
         ) : (
           <p className="text-sm text-muted-foreground">No VM values yet. WT gets them at the next poll.</p>
         )}
-        <HistoryCharts ranges={overview.ranges} query={vmHistoryQuery} />
+        <ResourceBreakdown breakdown={overview.breakdown} />
+        <HistoryCharts
+          ranges={overview.ranges}
+          query={(range) => vmHistoryQuery(range, view)}
+          view={view}
+          onViewChange={onViewChange}
+        />
       </Section>
-      <AppList overview={overview} />
+      <AppList overview={overview} sort={sort} onSortChange={onSortChange} />
     </>
   );
 }
@@ -103,7 +152,15 @@ function Tile({ title, value, percent, detail }: { title: string; value: string;
   );
 }
 
-function AppList({ overview }: { overview: Overview }) {
+function AppList({
+  overview,
+  sort,
+  onSortChange,
+}: {
+  overview: Overview;
+  sort: OverviewSort;
+  onSortChange: (sort: OverviewSort) => void;
+}) {
   const groups = useCollapsed("wt.overviewCollapsedGroups");
   const { data: sparklines } = useQuery(sparklinesQuery);
   return (
@@ -111,12 +168,29 @@ function AppList({ overview }: { overview: Overview }) {
       title="Apps"
       actions={
         overview.groups.length > 0 && (
-          <ExpandCollapseAll
-            onExpand={groups.expandAll}
-            onCollapse={() => {
-              groups.collapseAll(overview.groups.map((group) => group.label));
-            }}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              Sort by
+              <select
+                aria-label="Sort apps by"
+                value={sort}
+                onChange={(event) => {
+                  onSortChange(event.target.value as OverviewSort);
+                }}
+                className="rounded-md border bg-background px-1.5 py-0.5 text-xs text-foreground"
+              >
+                <option value="name">Name</option>
+                <option value="cpu">CPU</option>
+                <option value="memory">Memory</option>
+              </select>
+            </label>
+            <ExpandCollapseAll
+              onExpand={groups.expandAll}
+              onCollapse={() => {
+                groups.collapseAll(overview.groups.map((group) => group.label));
+              }}
+            />
+          </div>
         )
       }
     >

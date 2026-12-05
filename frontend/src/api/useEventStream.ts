@@ -3,7 +3,14 @@
 import { type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { checkStatusQuery, containersQuery, historyKey, overviewQuery, sparklinesQuery } from "@/api/queries";
+import {
+  checkStatusQuery,
+  containersQuery,
+  historyKey,
+  notificationsQuery,
+  overviewKey,
+  sparklinesQuery,
+} from "@/api/queries";
 import { connectSse, type SseConnection } from "@/api/sse";
 
 const RETRY_MS = 3000;
@@ -46,11 +53,14 @@ export function useEventStream(): { wt: boolean; docker: boolean } {
           } else if (event === "metrics") {
             const { kind } = JSON.parse(data) as { kind: "current" | "history" };
             if (kind === "current") {
-              refetch(overviewQuery.queryKey);
+              refetch(overviewKey);
             } else {
               refetch(sparklinesQuery.queryKey);
               refetch(historyKey);
             }
+          } else if (event === "notification") {
+            refetch(notificationsQuery.queryKey);
+            refetch(overviewKey);
           } else if (event === "docker") {
             const { connected } = JSON.parse(data) as { connected: boolean };
             setDocker(connected);

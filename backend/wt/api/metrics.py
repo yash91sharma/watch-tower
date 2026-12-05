@@ -5,14 +5,19 @@ memory). The UI fetches them again on each `metrics {kind: current}` message, an
 history (sparklines, charts) on each `metrics {kind: history}` message.
 """
 
-from typing import Annotated
+from datetime import datetime
+from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
 from sqlmodel import Session
 
+from wt.alerts.monitor import active_alerts
 from wt.api.deps import Ctx, get_live
+from wt.db.models import AlertKind, AlertTrigger, ResourceAlert, Severity
 from wt.docker.inventory import LiveGroup
+from wt.metrics.breakdown import BreakdownOut, build_breakdown, vm_history_by_app
 from wt.metrics.calc import ContainerValues, cores_used, total
 from wt.metrics.history import (
     RANGES,
@@ -39,6 +44,8 @@ router = APIRouter(prefix="/metrics", tags=["metrics"])
 
 # The query `?range=`. The name in Python is range_key, because `range` is a built-in.
 RangeQuery = Annotated[RangeKey, Query(alias="range")]
+OverviewSort = Literal["name", "cpu", "memory"]
+HistoryView = Literal["total", "by_app"]
 
 
 class VmOut(BaseModel):
@@ -93,11 +100,30 @@ class CountsOut(BaseModel):
     containers_label: str
 
 
+class ResourceAlertOut(BaseModel):
+    """One active resource alert shown in the Overview banner."""
+
+    id: int
+    alert_key: str
+    kind: AlertKind
+    severity: Severity
+    trigger: AlertTrigger
+    title: str
+    message: str
+    detail: str
+    app_label: str | None
+    container_name: str | None
+    path: str | None
+    started_at: datetime
+
+
 class OverviewOut(BaseModel):
     vm: VmOut | None
     counts: CountsOut
     groups: list[GroupUsage]
     ranges: list[RangeOut]
+    active_alerts: list[ResourceAlertOut]
+    breakdown: BreakdownOut
 
 
 def _percent(part: int, whole: int) -> float | None:
@@ -152,28 +178,70 @@ def _container_usage(
     )
 
 
-def _group_usage(group: LiveGroup, sampler: Sampler, cores: int) -> GroupUsage:
-    """The group with its containers. The sums skip the containers with no value."""
-    values = [sampler.containers.get(live.name) for _, live in group.members]
+def _alert_out(row: ResourceAlert) -> ResourceAlertOut:
+    assert row.id is not None  # noqa: S101
+    path: str | None = None
+    if row.container_name is not None:
+        path = f"/containers/{quote(row.container_name, safe='')}"
+    return ResourceAlertOut(
+        id=row.id,
+        alert_key=row.alert_key,
+        kind=row.kind,
+        severity=row.severity,
+        trigger=row.trigger,
+        title=row.title,
+        message=row.message,
+        detail=row.detail,
+        app_label=row.app_label,
+        container_name=row.container_name,
+        path=path,
+        started_at=row.started_at,
+    )
+
+
+def _sort_value(item: ContainerValues | None, sort: OverviewSort) -> float:
+    if item is None:
+        return -1.0
+    if sort == "cpu":
+        return -1.0 if item.cpu_percent is None else item.cpu_percent
+    return float(item.mem_used)
+
+
+def _group_usage(
+    group: LiveGroup, sampler: Sampler, cores: int, sort: OverviewSort
+) -> tuple[float, GroupUsage]:
+    """The group with its containers. Returns `(sort_key, GroupUsage)`."""
+    pairs = [(live, sampler.containers.get(live.name)) for _, live in group.members]
+    if sort != "name":
+        pairs.sort(key=lambda pair: (-_sort_value(pair[1], sort), pair[0].name))
+    values = [item for _, item in pairs]
     cpu = total(item.cpu_percent for item in values if item)
     mem = total(item.mem_used for item in values if item)
-    return GroupUsage(
-        label=group.label,
-        cpu_label=cpu_label(cpu, cores_used(cpu, cores)),
-        mem_label=bytes_label(mem),
-        containers=[
-            _container_usage(live.name, live.state, item)
-            for (_, live), item in zip(group.members, values, strict=True)
-        ],
+    group_key = -1.0
+    if sort == "cpu":
+        group_key = -1.0 if cpu is None else cpu
+    elif sort == "memory":
+        group_key = -1.0 if mem is None else float(mem)
+    return (
+        group_key,
+        GroupUsage(
+            label=group.label,
+            cpu_label=cpu_label(cpu, cores_used(cpu, cores)),
+            mem_label=bytes_label(mem),
+            containers=[
+                _container_usage(live.name, live.state, item) for live, item in pairs
+            ],
+        ),
     )
 
 
 @router.get("/overview")
-def get_overview(ctx: Ctx) -> OverviewOut:
-    """The current values, the counts and the groups (in the order of /api/containers)."""
+def get_overview(ctx: Ctx, sort: OverviewSort = "name") -> OverviewOut:
+    """The current values, the counts, active alerts, app breakdown and groups."""
     sampler = ctx.sampler
     with Session(ctx.engine) as session:
         groups = ctx.inventory.live_groups(session)
+        alerts = active_alerts(session)
     # All containers of a VM see the same cores (also when WT cannot read the VM).
     container_cores = (item.cpus for item in sampler.containers.values())
     cores = sampler.vm.cores if sampler.vm else max(container_cores, default=0)
@@ -182,14 +250,19 @@ def get_overview(ctx: Ctx) -> OverviewOut:
         apps += 1 if group.project is not None else len(group.members)
         count += len(group.members)
         running += sum(1 for _, live in group.members if live.state == "running")
+    built = [_group_usage(group, sampler, cores, sort) for group in groups]
+    if sort != "name":
+        built.sort(key=lambda pair: (-pair[0], pair[1].label))
     return OverviewOut(
         vm=_vm_out(sampler),
         counts=CountsOut(
             apps_label=f"{apps} app" if apps == 1 else f"{apps} apps",
             containers_label=f"{running} running of {count} containers",
         ),
-        groups=[_group_usage(group, sampler, cores) for group in groups],
+        groups=[usage for _, usage in built],
         ranges=RANGES,
+        active_alerts=[_alert_out(row) for row in alerts],
+        breakdown=build_breakdown(groups, sampler, cores),
     )
 
 
@@ -203,9 +276,13 @@ def get_sparklines(ctx: Ctx) -> SparklinesOut:
 
 
 @router.get("/vm/history")
-def get_vm_history(range_key: RangeQuery, ctx: Ctx) -> HistoryOut:
-    """The VM charts of a range: CPU, memory, disk I/O, network and load."""
+def get_vm_history(
+    range_key: RangeQuery, ctx: Ctx, view: HistoryView = "total"
+) -> HistoryOut:
+    """The VM charts of a range: total or stacked by app."""
     with Session(ctx.engine) as session:
+        if view == "by_app":
+            return vm_history_by_app(session, range_key)
         return vm_history(session, range_key)
 
 

@@ -2,7 +2,7 @@
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 
 import { api, unwrap } from "@/api/client";
-import type { RangeKey } from "@/api/types";
+import type { HistoryView, OverviewSort, RangeKey } from "@/api/types";
 
 // The auth guard reads the auth state. A 401 resets it.
 export const authStateQuery = queryOptions({
@@ -59,12 +59,24 @@ export const passkeysQuery = queryOptions({
   queryFn: async () => unwrap(await api.GET("/api/passkeys")),
 });
 
+export const notificationsQuery = queryOptions({
+  queryKey: ["notifications"],
+  queryFn: async () => unwrap(await api.GET("/api/notifications")),
+});
+
 // Metrics. The `metrics` event with kind "current" refetches the overview, with kind
 // "history" the sparklines and all history queries (prefix ["metrics", "history"]).
-export const overviewQuery = queryOptions({
-  queryKey: ["metrics", "overview"],
-  queryFn: async () => unwrap(await api.GET("/api/metrics/overview")),
-});
+export const overviewKey = ["metrics", "overview"] as const;
+
+export function sortedOverviewQuery(sort: OverviewSort = "name") {
+  return queryOptions({
+    queryKey: [...overviewKey, sort],
+    queryFn: async () =>
+      unwrap(await api.GET("/api/metrics/overview", sort === "name" ? undefined : { params: { query: { sort } } })),
+  });
+}
+
+export const overviewQuery = sortedOverviewQuery("name");
 
 export const sparklinesQuery = queryOptions({
   queryKey: ["metrics", "sparklines"],
@@ -73,10 +85,15 @@ export const sparklinesQuery = queryOptions({
 
 export const historyKey = ["metrics", "history"] as const;
 
-export function vmHistoryQuery(range: RangeKey) {
+export function vmHistoryQuery(range: RangeKey, view: HistoryView = "total") {
   return queryOptions({
-    queryKey: [...historyKey, "vm", range],
-    queryFn: async () => unwrap(await api.GET("/api/metrics/vm/history", { params: { query: { range } } })),
+    queryKey: [...historyKey, "vm", range, view],
+    queryFn: async () =>
+      unwrap(
+        await api.GET("/api/metrics/vm/history", {
+          params: { query: view === "total" ? { range } : { range, view } },
+        }),
+      ),
   });
 }
 

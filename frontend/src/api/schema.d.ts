@@ -571,7 +571,7 @@ export interface paths {
         };
         /**
          * Get Overview
-         * @description The current values, the counts and the groups (in the order of /api/containers).
+         * @description The current values, the counts, active alerts, app breakdown and groups.
          */
         get: operations["get_overview_api_metrics_overview_get"];
         put?: never;
@@ -612,7 +612,7 @@ export interface paths {
         };
         /**
          * Get Vm History
-         * @description The VM charts of a range: CPU, memory, disk I/O, network and load.
+         * @description The VM charts of a range: total or stacked by app.
          */
         get: operations["get_vm_history_api_metrics_vm_history_get"];
         put?: never;
@@ -644,6 +644,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Notifications
+         * @description List saved notifications, newest first, with unread count.
+         */
+        get: operations["get_notifications_api_notifications_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove All Notifications
+         * @description Clear all saved notifications.
+         */
+        delete: operations["remove_all_notifications_api_notifications_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notifications/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read All Notifications
+         * @description Mark all unread notifications as read.
+         */
+        post: operations["read_all_notifications_api_notifications_read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notifications/{notification_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Notification
+         * @description Delete one saved notification.
+         */
+        delete: operations["remove_notification_api_notifications__notification_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stream": {
         parameters: {
             query?: never;
@@ -665,6 +729,33 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AlertKind
+         * @description A resource anomaly or limit alert.
+         * @enum {string}
+         */
+        AlertKind: "vm_cpu" | "vm_memory" | "vm_load" | "vm_disk" | "vm_swap" | "container_cpu" | "container_memory";
+        /**
+         * AlertPresetOut
+         * @description Metadata for one preset, sent by /api/settings so the UI stays thin.
+         */
+        AlertPresetOut: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "off" | "low" | "medium" | "high";
+            /** Label */
+            label: string;
+            /** Description */
+            description: string;
+        };
+        /**
+         * AlertTrigger
+         * @description How WT detected a resource alert.
+         * @enum {string}
+         */
+        AlertTrigger: "threshold" | "anomaly";
         /**
          * AuthSessionOut
          * @description Returned once on setup finish or login so the browser tab keeps `tab_token` in RAM.
@@ -734,6 +825,39 @@ export interface components {
             /** Userhandle */
             userHandle?: string | null;
         };
+        /**
+         * BreakdownOut
+         * @description Live per-app breakdown for CPU, Memory and Disk I/O.
+         */
+        BreakdownOut: {
+            /** Cpu */
+            cpu: components["schemas"]["BreakdownSlice"][];
+            /** Memory */
+            memory: components["schemas"]["BreakdownSlice"][];
+            /** Disk Io */
+            disk_io: components["schemas"]["BreakdownSlice"][];
+        };
+        /**
+         * BreakdownSlice
+         * @description One bar segment and list item in the live Overview breakdown.
+         */
+        BreakdownSlice: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Value Label */
+            value_label: string;
+            /** Share Percent */
+            share_percent: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "app" | "other" | "overhead";
+            /** Path */
+            path?: string | null;
+        };
         /** ChartOut */
         ChartOut: {
             /** Key */
@@ -749,6 +873,13 @@ export interface components {
             max: number | null;
             /** Series */
             series: components["schemas"]["SeriesOut"][];
+            /**
+             * Stacked
+             * @default false
+             */
+            stacked: boolean;
+            /** Note */
+            note?: string | null;
         };
         /** CheckStatusOut */
         CheckStatusOut: {
@@ -998,6 +1129,47 @@ export interface components {
             /** Totp Code */
             totp_code: string;
         };
+        /**
+         * NotificationKind
+         * @description The source of a saved notification.
+         * @enum {string}
+         */
+        NotificationKind: "alert" | "health" | "update" | "custom";
+        /** NotificationOut */
+        NotificationOut: {
+            /** Id */
+            id: number;
+            kind: components["schemas"]["NotificationKind"];
+            /** Kind Label */
+            kind_label: string;
+            priority: components["schemas"]["NotificationPriority"];
+            /** Title */
+            title: string;
+            /** Body */
+            body: string;
+            /** Path */
+            path: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Read */
+            read: boolean;
+        };
+        /**
+         * NotificationPriority
+         * @description The urgency of a saved notification.
+         * @enum {string}
+         */
+        NotificationPriority: "high" | "default";
+        /** NotificationsOut */
+        NotificationsOut: {
+            /** Unread Count */
+            unread_count: number;
+            /** Items */
+            items: components["schemas"]["NotificationOut"][];
+        };
         /** OverviewOut */
         OverviewOut: {
             vm: components["schemas"]["VmOut"] | null;
@@ -1006,6 +1178,9 @@ export interface components {
             groups: components["schemas"]["GroupUsage"][];
             /** Ranges */
             ranges: components["schemas"]["RangeOut"][];
+            /** Active Alerts */
+            active_alerts: components["schemas"]["ResourceAlertOut"][];
+            breakdown: components["schemas"]["BreakdownOut"];
         };
         /** PasskeyAuthenticatorSelectionOut */
         PasskeyAuthenticatorSelectionOut: {
@@ -1217,6 +1392,36 @@ export interface components {
             source_confirmed: boolean;
         };
         /**
+         * ResourceAlertOut
+         * @description One active resource alert shown in the Overview banner.
+         */
+        ResourceAlertOut: {
+            /** Id */
+            id: number;
+            /** Alert Key */
+            alert_key: string;
+            kind: components["schemas"]["AlertKind"];
+            severity: components["schemas"]["Severity"];
+            trigger: components["schemas"]["AlertTrigger"];
+            /** Title */
+            title: string;
+            /** Message */
+            message: string;
+            /** Detail */
+            detail: string;
+            /** App Label */
+            app_label: string | null;
+            /** Container Name */
+            container_name: string | null;
+            /** Path */
+            path: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+        };
+        /**
          * SecretState
          * @description Env vars set the secrets. The UI shows only if each one is set.
          */
@@ -1281,6 +1486,12 @@ export interface components {
              * @enum {integer}
              */
             metrics_interval_seconds: 5 | 10 | 15 | 30 | 60;
+            /**
+             * Alert Preset
+             * @default medium
+             * @enum {string}
+             */
+            alert_preset: "off" | "low" | "medium" | "high";
         };
         /** SettingsOut */
         SettingsOut: {
@@ -1288,6 +1499,8 @@ export interface components {
             secrets: components["schemas"]["SecretState"];
             /** Metrics Intervals */
             metrics_intervals: number[];
+            /** Alert Presets */
+            alert_presets: components["schemas"]["AlertPresetOut"][];
         };
         /** SetupBeginIn */
         SetupBeginIn: {
@@ -2664,7 +2877,9 @@ export interface operations {
     };
     get_overview_api_metrics_overview_get: {
         parameters: {
-            query?: never;
+            query?: {
+                sort?: "name" | "cpu" | "memory";
+            };
             header?: never;
             path?: never;
             cookie?: {
@@ -2746,6 +2961,7 @@ export interface operations {
         parameters: {
             query: {
                 range: "1h" | "6h" | "24h" | "7d" | "30d";
+                view?: "total" | "by_app";
             };
             header?: never;
             path?: never;
@@ -2807,6 +3023,162 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HistoryOut"];
                 };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_notifications_api_notifications_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationsOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_all_notifications_api_notifications_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    read_all_notifications_api_notifications_read_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_notification_api_notifications__notification_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                notification_id: number;
+            };
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation error */
             422: {

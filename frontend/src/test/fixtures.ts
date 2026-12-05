@@ -5,6 +5,7 @@ import type {
   ContainerUsage,
   GroupUsage,
   History,
+  NotificationsOut,
   Overview,
   PasskeyState,
   PushState,
@@ -48,10 +49,22 @@ export function settingsOut(): SettingsOut {
       llm_url: null,
       llm_model: null,
       metrics_interval_seconds: 10,
+      alert_preset: "medium",
     },
     secrets: { github_token: "not set", push_token: "set", llm_api_key: "not set", secret_key: "not set" },
     metrics_intervals: [5, 10, 15, 30, 60],
+    alert_presets: [
+      { key: "off", label: "Off", description: "No resource anomaly alerts." },
+      { key: "low", label: "Low", description: "Alerts only on severe load." },
+      { key: "medium", label: "Medium", description: "Balanced home-lab alerts." },
+      { key: "high", label: "High", description: "Sensitive alerts." },
+    ],
   };
+}
+
+/** Empty notification history. */
+export function notificationsOut(fields: Partial<NotificationsOut> = {}): NotificationsOut {
+  return { unread_count: 0, items: [], ...fields };
 }
 
 /** Web Push state: VAPID key and no subscribed devices. */
@@ -131,6 +144,12 @@ export function overview(fields: Partial<Overview> = {}): Overview {
       { key: "7d", label: "7 days" },
       { key: "30d", label: "30 days" },
     ],
+    active_alerts: [],
+    breakdown: {
+      cpu: [{ key: "app:site", label: "site", value_label: "9.1% (1.0 core)", share_percent: 100, kind: "app", path: "/apps?group=site" }],
+      memory: [{ key: "app:site", label: "site", value_label: "1.0 GiB", share_percent: 100, kind: "app", path: "/apps?group=site" }],
+      disk_io: [],
+    },
     ...fields,
   };
 }
@@ -153,6 +172,8 @@ export function history(fields: Partial<History> = {}): History {
         unit: "percent",
         max: 100,
         series: [{ key: "cpu", label: "CPU", values: [1, null] }],
+        stacked: false,
+        note: null,
       },
     ],
     empty_label: null,

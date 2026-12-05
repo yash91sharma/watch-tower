@@ -150,3 +150,68 @@ test("the history charts get the history of the shared range and show each chart
   expect(screen.getAllByText("No values.")).toHaveLength(2);
   expect(plots.map((plot) => plot.data[0])).toEqual([history().times, history().times]);
 });
+
+test("stacked chart computes cumulative bands, raw hover values, and renders note", () => {
+  if (!cpu) throw new Error("no chart");
+  document.documentElement.style.setProperty("--series-1", "#2a78d6");
+  document.documentElement.style.setProperty("--series-6", "#64748b");
+  document.documentElement.style.setProperty("--series-7", "#94a3b8");
+  const stacked = {
+    ...cpu,
+    stacked: true,
+    note: "Load is VM-wide.",
+    series: [
+      { key: "app:web", label: "web", values: [10, null] },
+      { key: "other", label: "Other apps", values: [5, 8] },
+      { key: "overhead", label: "VM overhead", values: [2, null] },
+    ],
+  };
+
+  render(<MetricChart chart={stacked} times={[1, 2]} ranges={ranges} />);
+
+  expect(screen.getByText("Load is VM-wide.")).toBeInTheDocument();
+  const plot = plots[0];
+  expect(plot?.data).toEqual([
+    [1, 2],
+    [10, null],
+    [15, 8],
+    [17, 8],
+  ]);
+  expect(plot?.options.bands).toHaveLength(2);
+  const s1Val = plot?.options.series[1]?.value as (
+    u: uPlot,
+    v: number | null,
+    sIdx: number,
+    dIdx: number | null,
+  ) => string;
+  expect(s1Val(noPlot, 10, 1, 0)).toBe("10%");
+  expect(s1Val(noPlot, null, 1, 1)).toBe("-");
+  expect(s1Val(noPlot, null, 1, null)).toBe("-");
+});
+
+test("history charts view toggle switches between Total and By app", async () => {
+  if (!cpu) throw new Error("no chart");
+  const user = userEvent.setup();
+  const changes: string[] = [];
+  const query = (range: RangeKey) =>
+    queryOptions({
+      queryKey: ["history-toggle", range],
+      queryFn: () => history({ charts: [cpu] }),
+    });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <HistoryCharts
+        ranges={ranges}
+        query={query}
+        view="total"
+        onViewChange={(next) => {
+          changes.push(next);
+        }}
+      />
+    </QueryClientProvider>,
+  );
+
+  await screen.findByRole("heading", { name: "CPU" });
+  await user.click(screen.getByRole("button", { name: "By app" }));
+  expect(changes).toEqual(["by_app"]);
+});

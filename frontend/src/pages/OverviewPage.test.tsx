@@ -236,3 +236,35 @@ test("invalid collapsed group data in localStorage falls back to all groups open
   renderRoute("/");
   expect(await screen.findByRole("button", { name: "site" })).toHaveAttribute("aria-expanded", "true");
 });
+
+test("sort by and chart view toggle call the API and persist in localStorage", async () => {
+  const user = userEvent.setup();
+  const sorts: (string | null)[] = [];
+  const views: (string | null)[] = [];
+  server.use(
+    http.get("*/api/metrics/overview", ({ request }) => {
+      sorts.push(new URL(request.url).searchParams.get("sort"));
+      return HttpResponse.json(overview());
+    }),
+    http.get("*/api/metrics/vm/history", ({ request }) => {
+      const url = new URL(request.url);
+      views.push(url.searchParams.get("view"));
+      return HttpResponse.json(history({ range: (url.searchParams.get("range") ?? "1h") as "1h" }));
+    }),
+  );
+
+  const first = renderRoute("/");
+  const sortSelect = await screen.findByLabelText("Sort apps by");
+  await user.selectOptions(sortSelect, "cpu");
+  await user.click(screen.getByRole("button", { name: "By app" }));
+
+  expect(localStorage.getItem("wt.overviewSort")).toBe("cpu");
+  expect(localStorage.getItem("wt.vmChartView")).toBe("by_app");
+  expect(sorts).toContain("cpu");
+  expect(views).toContain("by_app");
+  first.unmount();
+
+  renderRoute("/");
+  expect(await screen.findByLabelText("Sort apps by")).toHaveValue("cpu");
+  expect(await screen.findByRole("button", { name: "By app" })).toHaveAttribute("aria-pressed", "true");
+});

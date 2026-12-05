@@ -5,7 +5,7 @@ import { useId, useState, type SubmitEvent } from "react";
 
 import { api, unwrap } from "@/api/client";
 import { settingsQuery } from "@/api/queries";
-import type { SecretState, Settings } from "@/api/types";
+import type { AlertPresetOut, SecretState, Settings } from "@/api/types";
 import { ConfigFile } from "@/components/ConfigFile";
 import { Field } from "@/components/Field";
 import { FormError } from "@/components/FormError";
@@ -20,13 +20,14 @@ import { Label } from "@/components/ui/label";
 import { usePageTitle } from "@/lib/pageTitle";
 
 // A `select` field shows the values that the API gives for it (metrics_intervals).
-const FIELDS: { key: keyof Settings; label: string; numeric?: boolean; select?: boolean }[] = [
+const FIELDS: { key: keyof Settings; label: string; numeric?: boolean; select?: "intervals" | "presets" }[] = [
   { key: "check_interval_hours", label: "Check interval (hours)", numeric: true },
   { key: "restart_count", label: "Restart loop: restarts", numeric: true },
   { key: "restart_window_minutes", label: "Restart loop: window (minutes)", numeric: true },
   { key: "llm_url", label: "LLM URL" },
   { key: "llm_model", label: "LLM model" },
-  { key: "metrics_interval_seconds", label: "Metrics interval (seconds)", select: true },
+  { key: "metrics_interval_seconds", label: "Metrics interval (seconds)", select: "intervals" },
+  { key: "alert_preset", label: "System alerts", select: "presets" },
 ];
 
 // The label of each field, for the field errors of the API.
@@ -36,7 +37,11 @@ const LABELS: Record<string, string> = Object.fromEntries(FIELDS.map(({ key, lab
 const SECRETS: { key: keyof SecretState; label: string; use: string }[] = [
   { key: "github_token", label: "GitHub token", use: "Gives a higher GitHub API rate limit for the update checks." },
   { key: "push_token", label: "Push token", use: "Lets scripts send Web Push notifications through POST /api/push/send." },
-  { key: "llm_api_key", label: "LLM API key", use: "Lets WT use the LLM server for the release note summaries." },
+  {
+    key: "llm_api_key",
+    label: "LLM API key",
+    use: "Lets WT use the LLM server for release note summaries and resource alert triage.",
+  },
   { key: "secret_key", label: "Secret key", use: "Encrypts the TOTP secret and Web Push keys in wt.db." },
 ];
 
@@ -50,7 +55,7 @@ export function SettingsPage() {
         <QueryPending error={error} />
       ) : (
         <>
-          <SettingsForm values={data.values} intervals={data.metrics_intervals} />
+          <SettingsForm values={data.values} intervals={data.metrics_intervals} presets={data.alert_presets} />
           <Passkeys />
           <Notifications />
           <Secrets secrets={data.secrets} />
@@ -66,7 +71,15 @@ function formValues(values: Settings): Record<string, string> {
   return Object.fromEntries(FIELDS.map(({ key }) => [key, String(values[key] ?? "")]));
 }
 
-function SettingsForm({ values, intervals }: { values: Settings; intervals: number[] }) {
+function SettingsForm({
+  values,
+  intervals,
+  presets,
+}: {
+  values: Settings;
+  intervals: number[];
+  presets: AlertPresetOut[];
+}) {
   const queryClient = useQueryClient();
   // Derive saved values from props so background refetches update the clean form.
   const saved = formValues(values);
@@ -108,10 +121,19 @@ function SettingsForm({ values, intervals }: { values: Settings; intervals: numb
           save.reset();
           if (key === "llm_url" || key === "llm_model") testLlm.reset();
         };
+        const presetOptions = presets.map((item) => ({ value: item.key, label: item.label }));
+        const intervalOptions = intervals.map((item) => ({ value: String(item), label: String(item) }));
+        const selectedPreset = presets.find((item) => item.key === form.alert_preset);
         return (
           <div key={key} className="space-y-2">
             {select ? (
-              <SelectField label={label} value={form[key]} options={intervals} onChange={onChange} />
+              <SelectField
+                label={label}
+                value={form[key]}
+                options={select === "presets" ? presetOptions : intervalOptions}
+                description={select === "presets" ? selectedPreset?.description : undefined}
+                onChange={onChange}
+              />
             ) : (
               <Field label={label} inputMode={numeric ? "numeric" : undefined} value={form[key]} onChange={onChange} />
             )}
@@ -176,11 +198,13 @@ function SelectField({
   label,
   value,
   options,
+  description,
   onChange,
 }: {
   label: string;
   value: string | undefined;
-  options: number[];
+  options: { value: string; label: string }[];
+  description?: string;
   onChange: (event: { target: { value: string } }) => void;
 }) {
   const id = useId();
@@ -189,11 +213,12 @@ function SelectField({
       <Label htmlFor={id}>{label}</Label>
       <select id={id} value={value} onChange={onChange} className="h-8 rounded-lg border bg-background px-2 text-sm">
         {options.map((option) => (
-          <option key={option} value={String(option)}>
-            {option}
+          <option key={option.value} value={option.value}>
+            {option.label}
           </option>
         ))}
       </select>
+      {description && <p className="text-xs text-muted-foreground">{description}</p>}
     </div>
   );
 }

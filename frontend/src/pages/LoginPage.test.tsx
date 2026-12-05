@@ -386,8 +386,12 @@ test("manual Log out skips auto-passkey on /login, and manual passkey login turn
   );
 
   const user = userEvent.setup();
-  renderRoute("/");
-  await user.click(await screen.findByRole("button", { name: "Log out" }));
+  const { queryClient } = renderRoute("/");
+  await screen.findByRole("button", { name: "Log out" });
+  await waitFor(() => {
+    expect(queryClient.isFetching()).toBe(0);
+  });
+  await user.click(screen.getByRole("button", { name: "Log out" }));
 
   const checkbox = await screen.findByRole("checkbox", { name: "Use a passkey automatically on this device" });
   expect(checkbox).toBeChecked();

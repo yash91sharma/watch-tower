@@ -75,8 +75,17 @@ async def test_before_the_first_poll_there_are_no_values(
     body = await get(user_client)
 
     # Only the values that the UI shows.
-    assert set(body) == {"vm", "counts", "groups", "ranges"}
+    assert set(body) == {
+        "vm",
+        "counts",
+        "groups",
+        "ranges",
+        "active_alerts",
+        "breakdown",
+    }
     assert body["vm"] is None
+    assert body["active_alerts"] == []
+    assert body["breakdown"] == {"cpu": [], "memory": [], "disk_io": []}
     web = body["groups"][1]["containers"][1]
     assert web["name"] == "web"
     assert web["cpu_label"] == "-"
@@ -182,6 +191,112 @@ async def test_one_app_and_no_vm_values(
     assert body["counts"]["apps_label"] == "1 app"
     assert body["vm"] is None
     assert body["groups"][0]["cpu_label"] == "20% (2.0 cores)"
+
+
+async def test_sort_breakdown_and_active_alerts(
+    user_client: httpx.AsyncClient, app: FastAPI
+) -> None:
+    from datetime import UTC, datetime
+
+    from sqlmodel import Session
+
+    from wt.db import LOCAL_HOST_ID
+    from wt.db.models import AlertKind, AlertTrigger, ResourceAlert, Severity
+
+    context: AppContext = app.state.ctx
+    # 6 Compose apps + 1 standalone container to test Top-5 + Other + VM overhead.
+    for i in range(6):
+        await context.inventory.update(make_info(f"svc{i}", project=f"app{i}"))
+    await context.inventory.update(make_info("solo"))
+    await context.inventory.update(make_info("stopped", project="idle", state="exited"))
+
+    context.sampler.vm = replace(
+        VM,
+        cpu_percent=80.0,
+        mem_used=6 * GIB,
+        disk_read_bps=5000.0,
+        disk_write_bps=1000.0,
+    )
+    context.sampler.containers = {
+        f"svc{i}": replace(
+            values(cpu=float((i + 1) * 2), mem=(i + 1) * 100 * 1024 * 1024),
+            disk_read_bps=float((i + 1) * 100),
+            disk_write_bps=0.0,
+        )
+        for i in range(6)
+    }
+    context.sampler.containers["solo"] = ContainerValues(
+        cpu_percent=None,
+        cpus=10,
+        mem_used=50 * 1024 * 1024,
+        mem_limit=8 * GIB,
+        net_rx_bps=None,
+        net_tx_bps=None,
+        disk_read_bps=None,
+        disk_write_bps=None,
+    )
+
+    with Session(context.engine) as session:
+        session.add(
+            ResourceAlert(
+                host_id=LOCAL_HOST_ID,
+                alert_key="vm:cpu",
+                kind=AlertKind.VM_CPU,
+                severity=Severity.CRITICAL,
+                trigger=AlertTrigger.THRESHOLD,
+                container_name="svc5",
+                app_label="app5",
+                title="VM CPU high",
+                message="svc5 uses high CPU.",
+                detail="VM CPU 80%.",
+                started_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        )
+        session.add(
+            ResourceAlert(
+                host_id=LOCAL_HOST_ID,
+                alert_key="vm:disk",
+                kind=AlertKind.VM_DISK,
+                severity=Severity.NORMAL,
+                trigger=AlertTrigger.THRESHOLD,
+                container_name=None,
+                app_label=None,
+                title="VM disk space high",
+                message="VM disk is 86% full.",
+                detail="VM disk 86%.",
+                started_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        )
+        session.commit()
+
+    by_cpu = (await user_client.get("/api/metrics/overview?sort=cpu")).json()
+    assert [g["label"] for g in by_cpu["groups"][:3]] == ["app5", "app4", "app3"]
+    assert by_cpu["groups"][-1]["label"] == "idle"
+
+    by_mem = (await user_client.get("/api/metrics/overview?sort=memory")).json()
+    assert [g["label"] for g in by_mem["groups"][:2]] == ["app5", "app4"]
+
+    assert [a["alert_key"] for a in by_cpu["active_alerts"]] == ["vm:cpu", "vm:disk"]
+    assert by_cpu["active_alerts"][0]["path"] == "/containers/svc5"
+    assert by_cpu["active_alerts"][1]["path"] is None
+
+    cpu_slices = by_cpu["breakdown"]["cpu"]
+    assert [s["kind"] for s in cpu_slices] == [
+        "app",
+        "app",
+        "app",
+        "app",
+        "app",
+        "other",
+        "overhead",
+    ]
+    assert cpu_slices[0]["label"] == "app5"
+    assert cpu_slices[0]["path"] == "/apps?group=app5"
+    mem_slices = by_cpu["breakdown"]["memory"]
+    assert any(s["kind"] == "other" for s in mem_slices)
+    assert any(s["kind"] == "overhead" for s in mem_slices)
+    io_slices = by_cpu["breakdown"]["disk_io"]
+    assert any(s["kind"] == "overhead" for s in io_slices)
 
 
 async def test_the_route_needs_a_session(client: httpx.AsyncClient) -> None:

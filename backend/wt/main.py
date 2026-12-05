@@ -14,6 +14,7 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from wt import api
+from wt.alerts.monitor import AlertMonitor, run_alerts
 from wt.api import errors, static
 from wt.api.headers import SecurityHeadersMiddleware
 from wt.auth.setup_token import SetupToken
@@ -52,6 +53,10 @@ async def health_worker(ctx: AppContext) -> None:
     await run_health(ctx.health, ctx.engine, ctx.bus)
 
 
+async def alerts_worker(ctx: AppContext) -> None:
+    await run_alerts(ctx.alerts, ctx.engine, ctx.bus)
+
+
 async def scheduler_worker(ctx: AppContext) -> None:
     # A check before the first Docker sync finds no containers and still counts as a run.
     await ctx.inventory.synced.wait()
@@ -69,6 +74,7 @@ WORKERS: list[Worker] = [
     cleanup_worker,
     docker_worker,
     health_worker,
+    alerts_worker,
     scheduler_worker,
     metrics_worker,
 ]
@@ -87,6 +93,14 @@ def create_app(
         reseal_secrets(engine, env.secret_key)
         inventory = Inventory(engine)
         bus = Bus()
+        initial_settings = load_settings(engine)
+
+        def docker_factory() -> DockerClient:
+            return DockerClient(env.docker_host)
+
+        alerts = AlertMonitor(
+            engine, env, inventory, bus, docker_factory, initial_settings
+        )
         ctx = AppContext(
             env=env,
             engine=engine,
@@ -95,17 +109,26 @@ def create_app(
             inventory=inventory,
             health=HealthMonitor(
                 engine,
-                load_settings(engine),
-                on_change=lambda name, kind: notify_health(name, kind, engine, env),
+                initial_settings,
+                on_change=lambda name, kind: notify_health(
+                    name, kind, engine, env, bus
+                ),
             ),
-            docker_factory=lambda: DockerClient(env.docker_host),
-            sampler=Sampler(engine, inventory, bus, env.data_dir),
+            alerts=alerts,
+            docker_factory=docker_factory,
+            sampler=Sampler(
+                engine,
+                inventory,
+                bus,
+                env.data_dir,
+                on_minute_saved=alerts.evaluate,
+            ),
             checker=CheckRunner(
                 engine,
                 env,
                 inventory,
                 bus,
-                after_run=lambda: notify_updates(engine, env),
+                after_run=lambda: notify_updates(engine, env, bus),
             ),
         )
         app.state.ctx = ctx

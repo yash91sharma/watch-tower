@@ -1938,9 +1938,24 @@
           "metrics"
         ],
         "summary": "Get Overview",
-        "description": "The current values, the counts and the groups (in the order of /api/containers).",
+        "description": "The current values, the counts, active alerts, app breakdown and groups.",
         "operationId": "get_overview_api_metrics_overview_get",
         "parameters": [
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "name",
+                "cpu",
+                "memory"
+              ],
+              "type": "string",
+              "default": "name",
+              "title": "Sort"
+            }
+          },
           {
             "name": "wt_browser",
             "in": "cookie",
@@ -2058,7 +2073,7 @@
           "metrics"
         ],
         "summary": "Get Vm History",
-        "description": "The VM charts of a range: CPU, memory, disk I/O, network and load.",
+        "description": "The VM charts of a range: total or stacked by app.",
         "operationId": "get_vm_history_api_metrics_vm_history_get",
         "parameters": [
           {
@@ -2075,6 +2090,20 @@
               ],
               "type": "string",
               "title": "Range"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "total",
+                "by_app"
+              ],
+              "type": "string",
+              "default": "total",
+              "title": "View"
             }
           },
           {
@@ -2213,6 +2242,234 @@
         }
       }
     },
+    "/api/notifications": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Get Notifications",
+        "description": "List saved notifications, newest first, with unread count.",
+        "operationId": "get_notifications_api_notifications_get",
+        "parameters": [
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Remove All Notifications",
+        "description": "Clear all saved notifications.",
+        "operationId": "remove_all_notifications_api_notifications_delete",
+        "parameters": [
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/read": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Read All Notifications",
+        "description": "Mark all unread notifications as read.",
+        "operationId": "read_all_notifications_api_notifications_read_post",
+        "parameters": [
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/{notification_id}": {
+      "delete": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Remove Notification",
+        "description": "Delete one saved notification.",
+        "operationId": "remove_notification_api_notifications__notification_id__delete",
+        "parameters": [
+          {
+            "name": "notification_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Notification Id"
+            }
+          },
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/stream": {
       "get": {
         "tags": [
@@ -2268,6 +2525,59 @@
   },
   "components": {
     "schemas": {
+      "AlertKind": {
+        "type": "string",
+        "enum": [
+          "vm_cpu",
+          "vm_memory",
+          "vm_load",
+          "vm_disk",
+          "vm_swap",
+          "container_cpu",
+          "container_memory"
+        ],
+        "title": "AlertKind",
+        "description": "A resource anomaly or limit alert."
+      },
+      "AlertPresetOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "off",
+              "low",
+              "medium",
+              "high"
+            ],
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "description"
+        ],
+        "title": "AlertPresetOut",
+        "description": "Metadata for one preset, sent by /api/settings so the UI stays thin."
+      },
+      "AlertTrigger": {
+        "type": "string",
+        "enum": [
+          "threshold",
+          "anomaly"
+        ],
+        "title": "AlertTrigger",
+        "description": "How WT detected a resource alert."
+      },
       "AuthSessionOut": {
         "properties": {
           "setup_required": {
@@ -2439,6 +2749,89 @@
         ],
         "title": "AuthenticationResponseIn"
       },
+      "BreakdownOut": {
+        "properties": {
+          "cpu": {
+            "items": {
+              "$ref": "#/components/schemas/BreakdownSlice"
+            },
+            "type": "array",
+            "title": "Cpu"
+          },
+          "memory": {
+            "items": {
+              "$ref": "#/components/schemas/BreakdownSlice"
+            },
+            "type": "array",
+            "title": "Memory"
+          },
+          "disk_io": {
+            "items": {
+              "$ref": "#/components/schemas/BreakdownSlice"
+            },
+            "type": "array",
+            "title": "Disk Io"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cpu",
+          "memory",
+          "disk_io"
+        ],
+        "title": "BreakdownOut",
+        "description": "Live per-app breakdown for CPU, Memory and Disk I/O."
+      },
+      "BreakdownSlice": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value_label": {
+            "type": "string",
+            "title": "Value Label"
+          },
+          "share_percent": {
+            "type": "number",
+            "title": "Share Percent"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "app",
+              "other",
+              "overhead"
+            ],
+            "title": "Kind"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "value_label",
+          "share_percent",
+          "kind"
+        ],
+        "title": "BreakdownSlice",
+        "description": "One bar segment and list item in the live Overview breakdown."
+      },
       "ChartOut": {
         "properties": {
           "key": {
@@ -2476,6 +2869,22 @@
             },
             "type": "array",
             "title": "Series"
+          },
+          "stacked": {
+            "type": "boolean",
+            "title": "Stacked",
+            "default": false
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
           }
         },
         "type": "object",
@@ -3243,6 +3652,99 @@
         ],
         "title": "LoginIn"
       },
+      "NotificationKind": {
+        "type": "string",
+        "enum": [
+          "alert",
+          "health",
+          "update",
+          "custom"
+        ],
+        "title": "NotificationKind",
+        "description": "The source of a saved notification."
+      },
+      "NotificationOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NotificationKind"
+          },
+          "kind_label": {
+            "type": "string",
+            "title": "Kind Label"
+          },
+          "priority": {
+            "$ref": "#/components/schemas/NotificationPriority"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "read": {
+            "type": "boolean",
+            "title": "Read"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "kind_label",
+          "priority",
+          "title",
+          "body",
+          "path",
+          "created_at",
+          "read"
+        ],
+        "title": "NotificationOut"
+      },
+      "NotificationPriority": {
+        "type": "string",
+        "enum": [
+          "high",
+          "default"
+        ],
+        "title": "NotificationPriority",
+        "description": "The urgency of a saved notification."
+      },
+      "NotificationsOut": {
+        "properties": {
+          "unread_count": {
+            "type": "integer",
+            "title": "Unread Count"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NotificationOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "unread_count",
+          "items"
+        ],
+        "title": "NotificationsOut"
+      },
       "OverviewOut": {
         "properties": {
           "vm": {
@@ -3271,6 +3773,16 @@
             },
             "type": "array",
             "title": "Ranges"
+          },
+          "active_alerts": {
+            "items": {
+              "$ref": "#/components/schemas/ResourceAlertOut"
+            },
+            "type": "array",
+            "title": "Active Alerts"
+          },
+          "breakdown": {
+            "$ref": "#/components/schemas/BreakdownOut"
           }
         },
         "type": "object",
@@ -3278,7 +3790,9 @@
           "vm",
           "counts",
           "groups",
-          "ranges"
+          "ranges",
+          "active_alerts",
+          "breakdown"
         ],
         "title": "OverviewOut"
       },
@@ -3849,6 +4363,94 @@
         ],
         "title": "ReleaseSourceOut"
       },
+      "ResourceAlertOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "alert_key": {
+            "type": "string",
+            "title": "Alert Key"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AlertKind"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/AlertTrigger"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "app_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Label"
+          },
+          "container_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Container Name"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "alert_key",
+          "kind",
+          "severity",
+          "trigger",
+          "title",
+          "message",
+          "detail",
+          "app_label",
+          "container_name",
+          "path",
+          "started_at"
+        ],
+        "title": "ResourceAlertOut",
+        "description": "One active resource alert shown in the Overview banner."
+      },
       "SecretState": {
         "properties": {
           "github_token": {
@@ -3984,6 +4586,17 @@
             ],
             "title": "Metrics Interval Seconds",
             "default": 10
+          },
+          "alert_preset": {
+            "type": "string",
+            "enum": [
+              "off",
+              "low",
+              "medium",
+              "high"
+            ],
+            "title": "Alert Preset",
+            "default": "medium"
           }
         },
         "additionalProperties": false,
@@ -4005,13 +4618,21 @@
             },
             "type": "array",
             "title": "Metrics Intervals"
+          },
+          "alert_presets": {
+            "items": {
+              "$ref": "#/components/schemas/AlertPresetOut"
+            },
+            "type": "array",
+            "title": "Alert Presets"
           }
         },
         "type": "object",
         "required": [
           "values",
           "secrets",
-          "metrics_intervals"
+          "metrics_intervals",
+          "alert_presets"
         ],
         "title": "SettingsOut"
       },

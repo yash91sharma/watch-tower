@@ -27,8 +27,10 @@ from wt.net import is_safe_outbound_url, safe_async_transport
 log = logging.getLogger(__name__)
 
 TIMEOUT_SECONDS = 60
+TRIAGE_TIMEOUT_SECONDS = 15
 TEST_TIMEOUT_SECONDS = 15
 MAX_TOKENS = 4096
+TRIAGE_MAX_TOKENS = 1024
 TEST_MAX_TOKENS = 512
 MAX_RETRIES = 1
 RETRY_DELAY_SECONDS = 5.0
@@ -73,6 +75,23 @@ TEST_RESPONSE_FORMAT = {
     },
 }
 
+TRIAGE_RESPONSE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "alert_triage",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "cause": {"type": "string"},
+                "message": {"type": "string"},
+            },
+            "required": ["cause", "message"],
+            "additionalProperties": False,
+        },
+    },
+}
+
 TEST_MESSAGES = [
     {"role": "system", "content": 'Reply with JSON: {"status": "ok"}.'},
     {"role": "user", "content": "ping"},
@@ -100,6 +119,13 @@ class LlmResult(BaseModel):
     severity: Severity
     summary: str
     reason: str = ""
+
+
+class TriageReply(BaseModel):
+    """Strict wire JSON returned by the LLM for an anomaly triage."""
+
+    cause: NonEmptyText
+    message: NonEmptyText
 
 
 class _TestReply(BaseModel):
@@ -140,14 +166,20 @@ def _extract_choice(response: httpx.Response) -> tuple[str, str | None]:
     return _clean_content(content), reason
 
 
-async def complete(
+async def _complete_json[T: BaseModel](
+    *,
     url: str,
     model: str,
     messages: list[dict[str, str]],
     api_key: SecretStr | None,
-    docker_host: str | None = None,
-) -> LlmResult | None:
-    """Ask the LLM. Retry transient errors once after 5 s, or return None on error."""
+    docker_host: str | None,
+    response_format: dict[str, Any],
+    reply_model: type[T],
+    timeout: int,
+    max_tokens: int,
+    max_retries: int,
+) -> T | None:
+    """Send one structured JSON completion request with optional retry on transient errors."""
     error_message = await _url_error(url, api_key, docker_host)
     if error_message is not None:
         log.warning("Blocked the LLM URL: %s", error_message)
@@ -157,13 +189,13 @@ async def complete(
         "model": model,
         "messages": messages,
         "temperature": 0,
-        "max_tokens": MAX_TOKENS,
-        "response_format": RESPONSE_FORMAT,
+        "max_tokens": max_tokens,
+        "response_format": response_format,
     }
-    for attempt in range(MAX_RETRIES + 1):
+    for attempt in range(max_retries + 1):
         try:
             async with httpx.AsyncClient(
-                timeout=TIMEOUT_SECONDS,
+                timeout=timeout,
                 follow_redirects=False,
                 trust_env=False,
                 transport=safe_async_transport(docker_host),
@@ -172,7 +204,7 @@ async def complete(
                     f"{url}/v1/chat/completions", json=body, headers=headers
                 )
             if response.status_code in RETRYABLE_STATUS_CODES:
-                if attempt < MAX_RETRIES:
+                if attempt < max_retries:
                     await clock.sleep(RETRY_DELAY_SECONDS)
                     continue
                 log.warning("LLM request failed: HTTP %s", response.status_code)
@@ -180,23 +212,17 @@ async def complete(
             response.raise_for_status()
             content, finish_reason = _extract_choice(response)
             try:
-                reply = LlmReply.model_validate_json(content)
+                return reply_model.model_validate_json(content)
             except ValidationError:
                 if finish_reason == "length":
-                    log.warning("LLM reply was cut off at max_tokens (%s)", MAX_TOKENS)
+                    log.warning("LLM reply was cut off at max_tokens (%s)", max_tokens)
                 else:
                     log.warning(
                         "LLM reply is not usable: the reply does not match the schema"
                     )
                 return None
-            log.debug("LLM severity %s: %s", reply.severity.value, reply.reason)
-            return LlmResult(
-                severity=reply.severity,
-                summary=reply.summary,
-                reason=reply.reason,
-            )
         except httpx.TransportError as error:
-            if attempt < MAX_RETRIES:
+            if attempt < max_retries:
                 await clock.sleep(RETRY_DELAY_SECONDS)
                 continue
             log.warning("LLM request failed: %s", type(error).__name__)
@@ -208,6 +234,58 @@ async def complete(
             log.warning("LLM reply is not usable: the reply is not valid")
             return None
     return None
+
+
+async def complete(
+    url: str,
+    model: str,
+    messages: list[dict[str, str]],
+    api_key: SecretStr | None,
+    docker_host: str | None = None,
+) -> LlmResult | None:
+    """Ask the LLM for an update summary. Retry transient errors once after 5 s."""
+    reply = await _complete_json(
+        url=url,
+        model=model,
+        messages=messages,
+        api_key=api_key,
+        docker_host=docker_host,
+        response_format=RESPONSE_FORMAT,
+        reply_model=LlmReply,
+        timeout=TIMEOUT_SECONDS,
+        max_tokens=MAX_TOKENS,
+        max_retries=MAX_RETRIES,
+    )
+    if reply is None:
+        return None
+    log.debug("LLM severity %s: %s", reply.severity.value, reply.reason)
+    return LlmResult(
+        severity=reply.severity,
+        summary=reply.summary,
+        reason=reply.reason,
+    )
+
+
+async def complete_triage(
+    url: str,
+    model: str,
+    messages: list[dict[str, str]],
+    api_key: SecretStr | None,
+    docker_host: str | None = None,
+) -> TriageReply | None:
+    """Ask the LLM for a 1-line anomaly triage (15 s timeout, no retry)."""
+    return await _complete_json(
+        url=url,
+        model=model,
+        messages=messages,
+        api_key=api_key,
+        docker_host=docker_host,
+        response_format=TRIAGE_RESPONSE_FORMAT,
+        reply_model=TriageReply,
+        timeout=TRIAGE_TIMEOUT_SECONDS,
+        max_tokens=TRIAGE_MAX_TOKENS,
+        max_retries=0,
+    )
 
 
 async def check_connection(

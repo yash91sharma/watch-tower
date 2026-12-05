@@ -14,6 +14,7 @@ from wt.api import (
     health,
     logs,
     metrics,
+    notifications,
     passkeys,
     push,
     settings,
@@ -42,6 +43,7 @@ protected.include_router(checks.router)
 protected.include_router(containers.router)
 protected.include_router(logs.router)
 protected.include_router(metrics.router)
+protected.include_router(notifications.router)
 protected.include_router(stream.router)
 
 router.include_router(protected)

@@ -21,6 +21,7 @@ def test_defaults_on_an_empty_db(db_engine: Engine) -> None:
         llm_url=None,
         llm_model=None,
         metrics_interval_seconds=10,
+        alert_preset="medium",
     )
 
 
@@ -32,6 +33,7 @@ def test_save_and_load(db_engine: Engine) -> None:
         llm_url="http://ollama:11434/",
         llm_model="qwen3:4b",
         metrics_interval_seconds=30,
+        alert_preset="high",
     )
 
     save_settings(db_engine, settings)
@@ -106,6 +108,8 @@ def test_the_form_text_of_the_interval_is_a_number() -> None:
         {"metrics_interval_seconds": 7},
         {"metrics_interval_seconds": 120},
         {"metrics_interval_seconds": "x"},
+        {"alert_preset": "extreme"},
+        {"alert_preset": 1},
     ],
 )
 def test_bad_values_fail(values: dict[str, Any]) -> None:

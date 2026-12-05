@@ -300,3 +300,25 @@ async def test_saving_a_minute_with_no_running_containers_saves_vm_only(
     with Session(db_engine) as session:
         assert len(session.exec(select(VmSample)).all()) == 1
         assert session.exec(select(ContainerSample)).all() == []
+
+
+async def test_on_minute_saved_callback_runs_with_cores(
+    db_engine: Engine,
+    docker: FakeDocker,
+    vm_root: Path,
+    tmp_path: Path,
+    clock: FakeClock,
+) -> None:
+    seen: list[int] = []
+
+    async def on_saved(cores: int) -> None:
+        seen.append(cores)
+
+    inventory = Inventory(db_engine)
+    sampler = Sampler(
+        db_engine, inventory, Bus(), tmp_path, vm_root, on_minute_saved=on_saved
+    )
+    await sampler.poll(docker)
+    clock.advance(60)
+    await sampler.poll(docker)
+    assert seen == [2]

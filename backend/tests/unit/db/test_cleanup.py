@@ -9,7 +9,19 @@ from sqlmodel import Session, select
 
 from wt.clock import FakeClock
 from wt.db import LOCAL_HOST_ID, cleanup
-from wt.db.models import AuthSession, Container, Event, EventKind
+from wt.db.models import (
+    AlertKind,
+    AlertTrigger,
+    AuthSession,
+    Container,
+    Event,
+    EventKind,
+    Notification,
+    NotificationKind,
+    NotificationPriority,
+    ResourceAlert,
+    Severity,
+)
 
 
 def add_rows(engine: Engine, clock: FakeClock) -> None:
@@ -40,6 +52,47 @@ def add_rows(engine: Engine, clock: FakeClock) -> None:
                     last_seen=now,
                 )
             )
+        # Active old alert stays; resolved old alert (> 30 d) goes; recent resolved stays.
+        session.add(
+            ResourceAlert(
+                host_id=LOCAL_HOST_ID,
+                alert_key="vm:cpu",
+                kind=AlertKind.VM_CPU,
+                severity=Severity.NORMAL,
+                trigger=AlertTrigger.ANOMALY,
+                title="Active",
+                message="Still active",
+                detail="detail",
+                started_at=now - timedelta(days=40),
+                resolved_at=None,
+            )
+        )
+        for key, resolved_days in (("old_resolved", 31), ("recent_resolved", 10)):
+            session.add(
+                ResourceAlert(
+                    host_id=LOCAL_HOST_ID,
+                    alert_key=key,
+                    kind=AlertKind.VM_DISK,
+                    severity=Severity.CRITICAL,
+                    trigger=AlertTrigger.THRESHOLD,
+                    title=key,
+                    message=key,
+                    detail="detail",
+                    started_at=now - timedelta(days=resolved_days + 1),
+                    resolved_at=now - timedelta(days=resolved_days),
+                )
+            )
+        for title, age_days in (("old_notif", 31), ("recent_notif", 5)):
+            session.add(
+                Notification(
+                    kind=NotificationKind.ALERT,
+                    priority=NotificationPriority.DEFAULT,
+                    title=title,
+                    body="body",
+                    path="/",
+                    created_at=now - timedelta(days=age_days),
+                )
+            )
         session.commit()
 
 
@@ -53,8 +106,12 @@ def test_old_events_and_expired_sessions_go(
     with Session(db_engine) as session:
         event_ages = [clock.now() - event.time for event in session.exec(select(Event))]
         sessions = [row.token_hash for row in session.exec(select(AuthSession))]
+        alerts = sorted(row.alert_key for row in session.exec(select(ResourceAlert)))
+        notifs = [row.title for row in session.exec(select(Notification))]
     assert event_ages == [timedelta(days=6)]
     assert sessions == ["valid"]
+    assert alerts == ["recent_resolved", "vm:cpu"]
+    assert notifs == ["recent_notif"]
 
 
 @pytest.mark.anyio

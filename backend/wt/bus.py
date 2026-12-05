@@ -20,6 +20,7 @@ class Topic(StrEnum):
     SETTINGS = "settings"
     METRICS = "metrics"
     AUTH = "auth"
+    NOTIFICATION = "notification"
 
 
 @dataclass(frozen=True)

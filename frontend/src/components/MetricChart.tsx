@@ -1,41 +1,77 @@
 // A time chart of the API (one chart of a history response), drawn with uPlot (canvas).
 // The range select uses the shared range, so a change here changes all charts.
-// The legend under the chart shows the series labels and, on hover, the values.
-// The colors come from the CSS variables when WT draws the chart. The page draws the
-// charts again at each new minute, so a change of the light or dark theme shows then.
+// Supports normal multi-line charts and stacked area charts (chart.stacked === true).
 // HistoryCharts gets a history response for the shared range and shows all its charts.
 import { type QueryKey, useQuery, type UseQueryOptions } from "@tanstack/react-query";
 import { useEffect, useId, useRef } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 
-import type { Chart, History, Range, RangeKey } from "@/api/types";
+import type { Chart, History, HistoryView, Range, RangeKey } from "@/api/types";
 import { QueryPending } from "@/components/QueryPending";
 import { useMetricsRange } from "@/lib/metricsRange";
 import { axisSize, BYTE_STEPS, formatTick, formatTicks } from "@/lib/ticks";
 
 const HEIGHT = 160;
-// The validated series colors (index.css: --series-1 to --series-3). No chart has more.
-const SERIES_COLORS = 3;
+const SERIES_COLORS = 5;
 
 function cssColor(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
+function seriesStroke(key: string, index: number): string {
+  if (key === "other") return cssColor("--series-6");
+  if (key === "overhead") return cssColor("--series-7");
+  return cssColor(`--series-${String((index % SERIES_COLORS) + 1)}`);
+}
+
+function fillAlpha(hex: string): string {
+  return hex.startsWith("#") && hex.length === 7 ? `${hex}4d` : hex;
+}
+
+function stackSeries(chart: Chart, slotCount: number): (number | null)[][] {
+  const running: (number | null)[] = Array<null>(slotCount).fill(null);
+  return chart.series.map((series) =>
+    series.values.map((val, i) => {
+      if (val !== null) {
+        running[i] = (running[i] ?? 0) + val;
+      }
+      return running[i] ?? null;
+    }),
+  );
+}
+
 function options(chart: Chart, width: number): uPlot.Options {
   const axis = { stroke: cssColor("--muted-foreground"), grid: { stroke: cssColor("--border"), width: 1 }, ticks: { show: false } };
+  const stacked = chart.stacked;
+  const strokes = chart.series.map((series, index) => seriesStroke(series.key, index));
+  const bands: uPlot.Band[] = stacked
+    ? chart.series.slice(1).map((_, idx) => ({
+        series: [idx + 2, idx + 1],
+        fill: fillAlpha(strokes[idx + 1] ?? ""),
+      }))
+    : [];
+
   return {
     width,
     height: HEIGHT,
+    bands,
     series: [
       {},
-      ...chart.series.map((series, index) => ({
-        label: series.label,
-        stroke: cssColor(`--series-${String((index % SERIES_COLORS) + 1)}`),
-        width: 2,
-        points: { show: false },
-        value: (_: uPlot, value: number | null) => (value === null ? "-" : formatTick(value, chart.unit)),
-      })),
+      ...chart.series.map((series, index) => {
+        const stroke = strokes[index] ?? "";
+        return {
+          label: series.label,
+          stroke,
+          fill: stacked && index === 0 ? fillAlpha(stroke) : undefined,
+          width: stacked ? 1.5 : 2,
+          points: { show: false },
+          value: (_: uPlot, value: number | null, _seriesIdx: number, dataIdx: number | null) => {
+            const shown = stacked ? (dataIdx === null ? null : (series.values[dataIdx] ?? null)) : value;
+            return shown === null ? "-" : formatTick(shown, chart.unit);
+          },
+        };
+      }),
     ],
     axes: [
       axis,
@@ -78,7 +114,8 @@ export function MetricChart({
   useEffect(() => {
     const element = box.current;
     if (!element) return;
-    const data: uPlot.AlignedData = [times, ...chart.series.map((series) => series.values)];
+    const seriesData = chart.stacked ? stackSeries(chart, times.length) : chart.series.map((series) => series.values);
+    const data: uPlot.AlignedData = [times, ...seriesData];
     const plot = new uPlot(options(chart, element.clientWidth), data, element);
     const observer = new ResizeObserver(() => {
       plot.setSize({ width: element.clientWidth, height: HEIGHT });
@@ -111,6 +148,7 @@ export function MetricChart({
           ))}
         </select>
       </div>
+      {chart.note && <p className="mb-2 text-xs text-muted-foreground">{chart.note}</p>}
       <div className="relative">
         <div ref={box} role="img" aria-label={`${chart.title} chart`} className="text-xs" />
         {emptyLabel && (
@@ -125,23 +163,51 @@ export function MetricChart({
 
 /**
  * The charts of the history of the shared range, two per row on a large screen.
- * `query` gives the history query of a range (for example vmHistoryQuery).
+ * Optional `view` and `onViewChange` show a "Total" / "By app" toggle above the charts.
  */
 export function HistoryCharts<Key extends QueryKey>({
   ranges,
   query,
+  view,
+  onViewChange,
 }: {
   ranges: Range[];
   query: (range: RangeKey) => UseQueryOptions<History, Error, History, Key>;
+  view?: HistoryView;
+  onViewChange?: (view: HistoryView) => void;
 }) {
   const [range] = useMetricsRange(ranges);
   const { data, error } = useQuery(query(range));
   if (data === undefined) return <QueryPending error={error} text="Loading charts…" />;
   return (
-    <div className="grid gap-3 lg:grid-cols-2">
-      {data.charts.map((chart) => (
-        <MetricChart key={chart.key} chart={chart} times={data.times} ranges={ranges} emptyLabel={data.empty_label} />
-      ))}
+    <div className="space-y-3">
+      {view !== undefined && onViewChange !== undefined && (
+        <div className="flex items-center justify-end gap-1" role="group" aria-label="Chart view">
+          {(
+            [
+              { key: "total", label: "Total" },
+              { key: "by_app", label: "By app" },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              aria-pressed={view === item.key}
+              onClick={() => {
+                onViewChange(item.key);
+              }}
+              className="rounded-md border px-2.5 py-1 text-xs font-medium aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-foreground"
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="grid gap-3 lg:grid-cols-2">
+        {data.charts.map((chart) => (
+          <MetricChart key={`${chart.key}-${view ?? "total"}`} chart={chart} times={data.times} ranges={ranges} emptyLabel={data.empty_label} />
+        ))}
+      </div>
     </div>
   );
 }

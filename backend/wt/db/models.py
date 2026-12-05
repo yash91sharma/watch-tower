@@ -74,6 +74,41 @@ class EventKind(StrEnum):
     RECOVERED_LOOP = "recovered_loop"
 
 
+class AlertKind(StrEnum):
+    """A resource anomaly or limit alert."""
+
+    VM_CPU = "vm_cpu"
+    VM_MEMORY = "vm_memory"
+    VM_LOAD = "vm_load"
+    VM_DISK = "vm_disk"
+    VM_SWAP = "vm_swap"
+    CONTAINER_CPU = "container_cpu"
+    CONTAINER_MEMORY = "container_memory"
+
+
+class AlertTrigger(StrEnum):
+    """How WT detected a resource alert."""
+
+    THRESHOLD = "threshold"
+    ANOMALY = "anomaly"
+
+
+class NotificationKind(StrEnum):
+    """The source of a saved notification."""
+
+    ALERT = "alert"
+    HEALTH = "health"
+    UPDATE = "update"
+    CUSTOM = "custom"
+
+
+class NotificationPriority(StrEnum):
+    """The urgency of a saved notification."""
+
+    HIGH = "high"
+    DEFAULT = "default"
+
+
 def _enum_values(enum_type: type[StrEnum]) -> list[str]:
     return [member.value for member in enum_type]
 
@@ -157,6 +192,9 @@ class Update(SQLModel, table=True):
 
 # WT keeps the health events this long (the cleanup worker deletes older ones).
 EVENT_MAX_AGE = timedelta(days=7)
+# WT keeps resolved resource alerts and notifications this long (matches 30-day charts).
+ALERT_MAX_AGE = timedelta(days=30)
+NOTIFICATION_MAX_AGE = timedelta(days=30)
 
 
 class Event(SQLModel, table=True):
@@ -312,6 +350,48 @@ class Passkey(SQLModel, table=True):
     label: str
     created: datetime = _time()
     last_used: datetime | None = _time(nullable=True)
+
+
+class ResourceAlert(SQLModel, table=True):
+    """An active or resolved VM/container resource alert. Kept for ALERT_MAX_AGE after resolve."""
+
+    __tablename__ = "resource_alert"  # pyright: ignore[reportAssignmentType]
+    __table_args__ = (
+        Index(None, "host_id", "resolved_at"),
+        Index(None, "host_id", "alert_key", "started_at"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    host_id: int = Field(foreign_key="host.id", ondelete="CASCADE")
+    alert_key: str
+    kind: AlertKind = _enum(AlertKind)
+    severity: Severity = _enum(Severity)
+    trigger: AlertTrigger = _enum(AlertTrigger)
+    container_name: str | None = None
+    app_label: str | None = None
+    title: str
+    message: str
+    detail: str
+    llm_used: bool = False
+    started_at: datetime = _time()
+    resolved_at: datetime | None = _time(nullable=True)
+    notified_at: datetime | None = _time(nullable=True)
+
+
+class Notification(SQLModel, table=True):
+    """A saved notification for the header inbox. Kept for NOTIFICATION_MAX_AGE."""
+
+    __tablename__ = "notification"  # pyright: ignore[reportAssignmentType]
+    __table_args__ = (Index(None, "created_at"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    kind: NotificationKind = _enum(NotificationKind)
+    priority: NotificationPriority = _enum(NotificationPriority)
+    title: str
+    body: str
+    path: str
+    created_at: datetime = _time()
+    read_at: datetime | None = _time(nullable=True)
 
 
 # All tables. Alembic and the tests use it.
