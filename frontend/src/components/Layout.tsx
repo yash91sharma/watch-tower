@@ -4,7 +4,7 @@ import { LogOut, PanelLeft } from "lucide-react";
 import { useCallback, useId, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 
-import { authStateQuery } from "@/api/queries";
+import { authStateQuery, DEFAULT_IDLE_SECONDS } from "@/api/queries";
 import { version } from "../../package.json";
 
 import { api, unwrap } from "@/api/client";
@@ -14,8 +14,6 @@ import { NotificationBell } from "@/components/NotificationBell";
 import { Sidebar, useSidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { lockToLogin, markManualLogout, safeReturnPath, useSessionLock } from "@/lib/sessionLock";
-
-const DEFAULT_IDLE_SECONDS = 300;
 
 export function Layout() {
   const queryClient = useQueryClient();

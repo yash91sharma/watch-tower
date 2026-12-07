@@ -18,14 +18,13 @@ export function NotificationBell() {
   const { data } = useQuery(notificationsQuery);
   const unread = data?.unread_count ?? 0;
   const items = data?.items ?? [];
+  const refetch = () => void queryClient.invalidateQueries({ queryKey: notificationsQuery.queryKey });
 
   const markRead = useMutation({
     mutationFn: async () => {
       unwrap(await api.POST("/api/notifications/read"));
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: notificationsQuery.queryKey });
-    },
+    onSuccess: refetch,
   });
 
   const dismissOne = useMutation({
@@ -36,24 +35,20 @@ export function NotificationBell() {
         }),
       );
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: notificationsQuery.queryKey });
-    },
+    onSuccess: refetch,
   });
 
   const clearAll = useMutation({
     mutationFn: async () => {
       unwrap(await api.DELETE("/api/notifications"));
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: notificationsQuery.queryKey });
-    },
+    onSuccess: refetch,
   });
 
   function handleOpenChange(next: boolean) {
     setOpen(next);
     if (next) {
-      void queryClient.invalidateQueries({ queryKey: notificationsQuery.queryKey });
+      refetch();
       if (unread > 0) {
         markRead.mutate();
       }

@@ -2,7 +2,15 @@ import { QueryClient } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { expect, test } from "vitest";
 
-import { containerHistoryQuery, overviewQuery, sparklinesQuery, vmHistoryQuery } from "@/api/queries";
+import {
+  authStateQuery,
+  clearSessionCache,
+  containerHistoryQuery,
+  DEFAULT_IDLE_SECONDS,
+  overviewQuery,
+  sparklinesQuery,
+  vmHistoryQuery,
+} from "@/api/queries";
 import { history } from "@/test/fixtures";
 import { server } from "@/test/server";
 
@@ -29,4 +37,13 @@ test("the history queries send the range and the container name", async () => {
   await queryClient.query(containerHistoryQuery("web", "30d"));
 
   expect(urls).toEqual(["/api/metrics/vm/history?range=7d", "/api/metrics/containers/web/history?range=30d"]);
+});
+
+test("with no auth state yet, the session cache clear uses the default idle time", () => {
+  const queryClient = client();
+
+  clearSessionCache(queryClient);
+
+  expect(DEFAULT_IDLE_SECONDS).toBe(300);
+  expect(queryClient.getQueryData(authStateQuery.queryKey)?.idle_timeout_seconds).toBe(DEFAULT_IDLE_SECONDS);
 });

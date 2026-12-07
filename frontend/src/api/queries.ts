@@ -4,6 +4,9 @@ import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { api, unwrap } from "@/api/client";
 import type { HistoryView, OverviewSort, RangeKey } from "@/api/types";
 
+// The idle lock time before the auth state arrives. The same as the backend default.
+export const DEFAULT_IDLE_SECONDS = 300;
+
 // The auth guard reads the auth state. A 401 resets it.
 export const authStateQuery = queryOptions({
   queryKey: ["auth", "state"],
@@ -21,7 +24,7 @@ export function clearSessionCache(queryClient: QueryClient): void {
     setup_required: false,
     logged_in: false,
     has_passkeys: prev?.has_passkeys ?? false,
-    idle_timeout_seconds: prev?.idle_timeout_seconds ?? 300,
+    idle_timeout_seconds: prev?.idle_timeout_seconds ?? DEFAULT_IDLE_SECONDS,
     expires_at: null,
   });
   void queryClient.invalidateQueries({ queryKey: authStateQuery.queryKey });
