@@ -1,6 +1,5 @@
 """/api/push: VAPID public key, device subscriptions, test push and script push."""
 
-import asyncio
 import hmac
 import logging
 from datetime import datetime
@@ -20,8 +19,6 @@ from wt.api.deps import Ctx
 from wt.api.errors import too_many_attempts
 from wt.bus import Topic
 from wt.crypto import SecretKeyError
-from wt.db.models import NotificationKind
-from wt.notify.history import record_notification
 from wt.notify.messages import PushSendIn, push_test_message, strip_text
 from wt.notify.push import (
     MAX_SUBSCRIPTIONS,
@@ -32,6 +29,7 @@ from wt.notify.push import (
     list_subscriptions,
     save_subscription,
     send_all,
+    send_custom,
 )
 from wt.notify.webpush import (
     MAX_ENDPOINT_LENGTH,
@@ -177,12 +175,9 @@ async def send_test_push(ctx: Ctx) -> None:
 )
 async def send_script_push(body: PushSendIn, ctx: Ctx) -> None:
     message = body.to_message()
-    status = await send_all(message, ctx.engine, ctx.env)
+    status = await send_custom(message, ctx.engine, ctx.env)
     if status == "no_subscriptions":
         raise HTTPException(409, "No device is subscribed to notifications.")
     if status == "failed":
         raise HTTPException(502, "No device accepted the notification.")
-    await asyncio.to_thread(
-        record_notification, ctx.engine, kind=NotificationKind.CUSTOM, message=message
-    )
     ctx.bus.publish(Topic.NOTIFICATION)

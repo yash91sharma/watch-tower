@@ -16,8 +16,9 @@ from sqlmodel import Session, col, delete, select
 from wt import clock
 from wt.config import Env
 from wt.crypto import SecretKeyError, open_secret, seal_secret
-from wt.db.models import PushSubscription, Setting
+from wt.db.models import NotificationKind, PushSubscription, Setting
 from wt.net import safe_async_transport
+from wt.notify.history import record_notification
 from wt.notify.messages import Message
 from wt.notify.webpush import (
     VapidKeys,
@@ -176,6 +177,19 @@ async def send_all(message: Message, engine: Engine, env: Env) -> SendStatus:
     if stale_ids:
         await asyncio.to_thread(_delete_ids, engine, stale_ids)
     return "sent" if any(outcome == "sent" for outcome in outcomes) else "failed"
+
+
+async def send_custom(message: Message, engine: Engine, env: Env) -> SendStatus:
+    """Send a custom message (`wt notify`, `POST /api/push/send`) to all devices.
+
+    Saves it in the inbox when a device got it.
+    """
+    status = await send_all(message, engine, env)
+    if status == "sent":
+        await asyncio.to_thread(
+            record_notification, engine, kind=NotificationKind.CUSTOM, message=message
+        )
+    return status
 
 
 def _vapid_in_session(session: Session, secret_key: SecretStr | None) -> VapidKeys:

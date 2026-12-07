@@ -9,12 +9,12 @@ import respx
 from fakes.push.crypto import decrypt_aes128gcm, make_subscriber
 from pydantic import SecretStr
 from sqlalchemy import Engine
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from wt.clock import FakeClock
 from wt.config import Env
 from wt.crypto import ENCRYPTED_PREFIX
-from wt.db.models import PushSubscription, Setting
+from wt.db.models import Notification, NotificationKind, PushSubscription, Setting
 from wt.notify.messages import Message
 from wt.notify.push import (
     MAX_SUBSCRIPTIONS,
@@ -26,6 +26,7 @@ from wt.notify.push import (
     list_subscriptions,
     save_subscription,
     send_all,
+    send_custom,
 )
 
 pytestmark = pytest.mark.anyio
@@ -254,3 +255,21 @@ async def test_corrupt_subscription_keys_do_not_abort_other_devices(
     assert sent == "sent"
     assert ok_route.called
     assert "Cannot encrypt Web Push message" in caplog.text
+
+
+@pytest.mark.parametrize(("reply", "status"), [(201, "sent"), (500, "failed")])
+async def test_send_custom_saves_only_a_sent_message_in_the_inbox(
+    db_engine: Engine, clock: FakeClock, reply: int, status: str
+) -> None:
+    _, pub, auth = make_subscriber()
+    save_subscription(db_engine, f"{TEST_URL}/sub/1", pub, auth, "Pixel", None)
+
+    with respx.mock:
+        respx.post(f"{TEST_URL}/sub/1").mock(return_value=httpx.Response(reply))
+
+        assert await send_custom(MESSAGE, db_engine, make_env()) == status
+
+    with Session(db_engine) as session:
+        rows = session.exec(select(Notification)).all()
+    expected = [(NotificationKind.CUSTOM, MESSAGE.title)] if status == "sent" else []
+    assert [(row.kind, row.title) for row in rows] == expected

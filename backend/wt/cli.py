@@ -15,11 +15,9 @@ from sqlalchemy import Engine
 from wt.auth import admin, sessions
 from wt.config import Env, configure_logging
 from wt.db import open_db
-from wt.db.models import NotificationKind
 from wt.main import create_app
-from wt.notify.history import record_notification
 from wt.notify.messages import PushSendIn
-from wt.notify.push import send_all
+from wt.notify.push import send_custom
 
 PORT = 8000
 _RESET_NEXT_STEP = (
@@ -86,9 +84,7 @@ def notify(args: argparse.Namespace) -> None:
     env = Env()
     message = payload.to_message()
     with _db(env.data_dir) as engine:
-        status = asyncio.run(send_all(message, engine, env))
-        if status == "sent":
-            record_notification(engine, kind=NotificationKind.CUSTOM, message=message)
+        status = asyncio.run(send_custom(message, engine, env))
     if status == "no_subscriptions":
         print("No device is subscribed to notifications.", file=sys.stderr)
         raise SystemExit(1)

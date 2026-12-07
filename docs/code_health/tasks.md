@@ -46,7 +46,7 @@ Rules:
 - [x] **3.4** One Disk I/O sum, `VM_OVERHEAD_LABEL`, CPU cores fallback and alert keys.
 - [x] **3.5** `eval_vm_memory` uses `_eval_cap_and_anomaly` (comparison test first). Named factors. `run_alerts` uses `watch_settings`.
 - [x] **3.6** LLM client: one `strip_text`, one reply model, one httpx client setup.
-- [ ] **3.7** `wt notify` and `POST /api/push/send` use one send function.
+- [x] **3.7** `wt notify` and `POST /api/push/send` use one send function.
 
 ## 4. Backend: types and readability
 
