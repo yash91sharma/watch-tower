@@ -23,7 +23,7 @@ Rules:
   - **Test:** a listener error gives `connected` false.
 - [x] **1.7** Sampler alert check and Docker health notify: catch and log errors.
   - **Test:** a failed side effect is logged; the next poll or event runs.
-- [ ] **1.8** `wt/versions/check.py`: log a failed "Check now" run.
+- [x] **1.8** `wt/versions/check.py`: log a failed "Check now" run.
   - **Test:** the run fails; a WT log line shows the error.
 - [ ] **1.9** `wt/llm/client.py`: catch `httpx.HTTPError`.
   - **Test:** bad gzip from the LLM server gives the normal failed result.

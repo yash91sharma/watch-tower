@@ -6,6 +6,7 @@ cache_key) share one call.
 """
 
 import asyncio
+import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
@@ -29,6 +30,8 @@ from wt.versions.source import Source, SourceKind, parse_source
 from wt.versions.updates import plan_updates, save_update
 
 # The setting row with the last run time and the status counts.
+log = logging.getLogger(__name__)
+
 CHECK_STATUS_KEY = "check_status"
 MAX_STEP_SECONDS = 300
 BUSY_RETRY_SECONDS = 5
@@ -107,7 +110,13 @@ class CheckRunner:
         """Start a run in the background ("Check now"). The lifespan stops it (stop)."""
         task = asyncio.create_task(self.run(names))
         self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        task.add_done_callback(self._done)
+
+    def _done(self, task: asyncio.Task[bool]) -> None:
+        """Forget a finished background run. Log its error, if it has one."""
+        self._tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            log.error("Check now stopped with an error", exc_info=error)
 
     async def stop(self) -> None:
         """Cancel the background runs. Call it at shutdown, before the DB closes."""

@@ -249,3 +249,22 @@ async def test_docker_hub_sources_get_one_call_per_tag_kind(
         "",
         "",
     )
+
+
+async def test_a_failed_check_now_run_is_logged(
+    db_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def after_run() -> None:
+        raise RuntimeError("after run failed")
+
+    env = Env(data_dir=Path("."), github_api_url=API)
+    runner = CheckRunner(
+        db_engine, env, Inventory(db_engine), Bus(), after_run=after_run
+    )
+
+    runner.start()
+
+    async with asyncio.timeout(5):
+        while "Check now stopped with an error" not in caplog.text:
+            await asyncio.sleep(0.01)  # noqa: TID251  (real wait for the background run)
+    assert "after run failed" in caplog.text
