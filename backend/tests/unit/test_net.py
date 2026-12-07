@@ -4,8 +4,8 @@ import socket
 from ipaddress import IPv4Address
 
 import httpcore
+import httpx
 import pytest
-from httpcore._backends.anyio import AnyIOBackend
 
 from wt.net import (
     _SafeNetworkBackend,  # pyright: ignore[reportPrivateUsage]
@@ -187,7 +187,7 @@ async def test_safe_network_backend_dials_pinned_ip_and_blocks_unsafe(
         dialed.append((host, port))
         return object()
 
-    monkeypatch.setattr(AnyIOBackend, "connect_tcp", fake_connect_tcp)
+    monkeypatch.setattr(httpcore.AnyIOBackend, "connect_tcp", fake_connect_tcp)
     transport = safe_async_transport("tcp://172.20.0.2:2375")
     backend = transport._pool._network_backend  # pyright: ignore[reportPrivateUsage]
     assert isinstance(backend, _SafeNetworkBackend)
@@ -216,3 +216,31 @@ def test_same_origin() -> None:
     assert not same_origin("https://push.example.com", "https://evil.example.com")
     assert not same_origin("https://push.example.com", "not-a-url")
     assert not same_origin("https://push.example.com:99999", "https://push.example.com")
+
+
+@pytest.mark.anyio
+async def test_a_request_through_the_safe_transport_is_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The transport sets a private httpcore attribute. If httpcore renames it, the
+    guard does nothing: the request then gets "connection refused" and this test fails."""
+    monkeypatch.setattr(
+        socket, "getaddrinfo", fake_resolve({"rebind.example": ["127.0.0.1"]})
+    )
+
+    async with httpx.AsyncClient(transport=safe_async_transport()) as client:
+        with pytest.raises(httpx.ConnectError, match="Blocked outbound host"):
+            await client.get("http://rebind.example:9/")
+
+
+@pytest.mark.anyio
+async def test_safe_network_backend_sleeps_with_the_inner_backend() -> None:
+    slept: list[float] = []
+
+    class Inner(httpcore.AsyncNetworkBackend):
+        async def sleep(self, seconds: float) -> None:
+            slept.append(seconds)
+
+    await _SafeNetworkBackend(Inner()).sleep(0.5)
+
+    assert slept == [0.5]

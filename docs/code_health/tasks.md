@@ -29,7 +29,7 @@ Rules:
   - **Test:** bad gzip from the LLM server gives the normal failed result.
 - [x] **1.10** `wt/versions/fetch.py`: try again after each rate-limit wait.
   - **Test:** limited 3 times, then OK, gives OK.
-- [ ] **1.11** `wt/net.py`: public httpcore names.
+- [x] **1.11** `wt/net.py`: public httpcore names.
   - **Test:** ruff bans `httpcore._backends`.
 
 ## 2. Stronger tests

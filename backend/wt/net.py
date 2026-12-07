@@ -13,8 +13,6 @@ from urllib.parse import SplitResult, urlsplit
 
 import httpcore
 import httpx
-from httpcore._backends.anyio import AnyIOBackend
-from httpcore._backends.base import SOCKET_OPTION
 
 DEFAULT_PORTS = {"http": 80, "https": 443}
 _DOCKER_TCP_SCHEMES = frozenset({"tcp", "http", "https"})
@@ -79,10 +77,16 @@ def resolve_safe_ip(host: str, docker_host: str | None = None) -> _IpAddress | N
     return ip if ok else None
 
 
-class _SafeNetworkBackend(AnyIOBackend):
-    """Connects TCP only to a DNS-resolved IP that passes SSRF checks (no rebinding)."""
+class _SafeNetworkBackend(httpcore.AsyncNetworkBackend):
+    """Connects TCP only to a DNS-resolved IP that passes SSRF checks (no rebinding).
 
-    def __init__(self, docker_host: str | None = None) -> None:
+    It wraps the default backend of the pool and gives it the checked IP.
+    """
+
+    def __init__(
+        self, inner: httpcore.AsyncNetworkBackend, docker_host: str | None = None
+    ) -> None:
+        self._inner = inner
         self._docker_host = docker_host
 
     async def connect_tcp(
@@ -91,12 +95,12 @@ class _SafeNetworkBackend(AnyIOBackend):
         port: int,
         timeout: float | None = None,
         local_address: str | None = None,
-        socket_options: Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
     ) -> httpcore.AsyncNetworkStream:
         ip = await asyncio.to_thread(resolve_safe_ip, host, self._docker_host)
         if ip is None:
             raise httpcore.ConnectError(f"Blocked outbound host: {host}")
-        return await super().connect_tcp(
+        return await self._inner.connect_tcp(
             str(ip),
             port,
             timeout=timeout,
@@ -104,13 +108,21 @@ class _SafeNetworkBackend(AnyIOBackend):
             socket_options=socket_options,
         )
 
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
 
 def safe_async_transport(
     docker_host: str | None = None,
 ) -> httpx.AsyncHTTPTransport:
-    """Async HTTP transport that checks SSRF rules and dials the pinned IP."""
+    """Async HTTP transport that checks SSRF rules and dials the pinned IP.
+
+    httpx has no public way to set the network backend, so this sets the private
+    attribute. test_a_request_through_the_safe_transport_is_blocked fails if it changes.
+    """
     transport = httpx.AsyncHTTPTransport()
-    transport._pool._network_backend = _SafeNetworkBackend(docker_host)  # pyright: ignore[reportPrivateUsage]
+    pool = transport._pool  # pyright: ignore[reportPrivateUsage]
+    pool._network_backend = _SafeNetworkBackend(pool._network_backend, docker_host)  # pyright: ignore[reportPrivateUsage]
     return transport
 
 

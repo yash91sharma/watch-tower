@@ -89,6 +89,7 @@ extend-select = ["S", "TID251"]
 "time.time".msg = "Use wt.clock.now()."
 "asyncio.sleep".msg = "Use wt.clock.sleep()."
 "aiodocker".msg = "Only wt/docker/client.py uses aiodocker. Use wt.docker."
+"httpcore._backends".msg = "Private httpcore module. Import the public names from httpcore."
 
 [tool.pyright]
 include = ["wt", "tests", "../e2e/fakes"]
