@@ -308,8 +308,12 @@ test("auto-passkey waits until a hidden tab becomes visible before prompting", a
   localStorage.setItem("wt.autoPasskey", "1");
   const { get } = stubBrowserPasskeys();
   Object.defineProperty(document, "hidden", { configurable: true, value: true });
+  let beginCalls = 0;
   server.use(
-    http.post("*/api/auth/passkey/begin", () => HttpResponse.json(FAKE_LOGIN_OPTIONS)),
+    http.post("*/api/auth/passkey/begin", () => {
+      beginCalls += 1;
+      return HttpResponse.json(FAKE_LOGIN_OPTIONS);
+    }),
     http.post("*/api/auth/passkey/finish", () => {
       loggedIn = true;
       return HttpResponse.json({
@@ -326,6 +330,10 @@ test("auto-passkey waits until a hidden tab becomes visible before prompting", a
   try {
     renderRoute("/login");
     expect(await screen.findByRole("button", { name: "Use a passkey" })).toBeInTheDocument();
+    // Run the pending effects while the tab is still hidden. Else the effect can run after
+    // the tab becomes visible, and the test does not check the wait.
+    await act(() => Promise.resolve());
+    expect(beginCalls).toBe(0);
     expect(get).not.toHaveBeenCalled();
 
     act(() => {
@@ -462,4 +470,67 @@ test("unmounting /login while passkey begin is in flight aborts before opening t
   await new Promise((resolve) => setTimeout(resolve, 20));
 
   expect(get).not.toHaveBeenCalled();
+});
+
+test("a passkey finish error that is not 404 shows the error and does not signal an unknown passkey", async () => {
+  hasPasskeys = true;
+  const { signalUnknownCredential } = stubBrowserPasskeys();
+  server.use(
+    http.post("*/api/auth/passkey/begin", () => HttpResponse.json(FAKE_LOGIN_OPTIONS)),
+    http.post("*/api/auth/passkey/finish", () =>
+      HttpResponse.json({ error: "Bad Request", detail: "Passkey check failed" }, { status: 400 }),
+    ),
+  );
+
+  const user = userEvent.setup();
+  renderRoute("/login");
+  await user.click(await screen.findByRole("button", { name: "Use a passkey" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Passkey check failed");
+  expect(signalUnknownCredential).not.toHaveBeenCalled();
+});
+
+test("a manual passkey prompt replaces a pending auto-passkey prompt", async () => {
+  hasPasskeys = true;
+  localStorage.setItem("wt.autoPasskey", "1");
+  const { get } = stubBrowserPasskeys();
+  let beginCalls = 0;
+  let releaseFirst!: () => void;
+  const firstHeld = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  server.use(
+    http.post("*/api/auth/passkey/begin", async () => {
+      beginCalls += 1;
+      if (beginCalls === 1) await firstHeld;
+      return HttpResponse.json(FAKE_LOGIN_OPTIONS);
+    }),
+    http.post("*/api/auth/passkey/finish", () => {
+      loggedIn = true;
+      return HttpResponse.json({
+        setup_required: false,
+        logged_in: true,
+        has_passkeys: true,
+        idle_timeout_seconds: 300,
+        expires_at: "2026-01-01T00:05:00Z",
+        tab_token: "manual-pk-token",
+      });
+    }),
+  );
+
+  const user = userEvent.setup();
+  renderRoute("/login");
+  await waitFor(() => {
+    expect(beginCalls).toBe(1);
+  });
+  await user.click(screen.getByRole("button", { name: "Use a passkey" }));
+  await waitFor(() => {
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+  // The auto prompt gets its options late. It was aborted, so it opens no browser prompt.
+  releaseFirst();
+
+  expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(get).toHaveBeenCalledTimes(1);
 });
