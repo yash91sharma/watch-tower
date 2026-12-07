@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -99,6 +99,67 @@ def _pct(part: int, whole: int) -> float:
     return (part / whole * 100.0) if whole > 0 else 0.0
 
 
+def _running_containers(
+    session: Session, inventory: Inventory
+) -> dict[int, tuple[str, str]]:
+    """The running containers: container id -> (name, app)."""
+    running: dict[int, tuple[str, str]] = {}
+    for row, live in inventory.live_rows(session):
+        if live.state == "running" and row.id is not None:
+            running[row.id] = (row.name, row.compose_project or row.name)
+    return running
+
+
+def _last_resolved(session: Session, now: datetime) -> dict[str, datetime]:
+    """The newest resolve time of each alert key in the cooldown window."""
+    rows = session.exec(
+        select(ResourceAlert)
+        .where(
+            ResourceAlert.host_id == LOCAL_HOST_ID,
+            col(ResourceAlert.resolved_at).is_not(None),
+            col(ResourceAlert.resolved_at) >= now - COOLDOWN_ANOMALY,
+        )
+        .order_by(col(ResourceAlert.resolved_at))
+    ).all()
+    return {
+        row.alert_key: row.resolved_at for row in rows if row.resolved_at is not None
+    }
+
+
+def _vm_point(row: VmSample, cores: int) -> VmPoint:
+    return VmPoint(
+        cpu_percent=row.cpu_percent,
+        mem_percent=_pct(row.mem_used, row.mem_total),
+        load_ratio=(row.load_5 / cores) if cores > 0 else None,
+        disk_percent=_pct(row.disk_used, row.disk_total),
+        swap_percent=_pct(row.swap_used, row.swap_total)
+        if row.swap_total > 0
+        else None,
+    )
+
+
+def _container_window(
+    name: str,
+    app: str,
+    rows: Sequence[ContainerSample],
+    window_start: datetime,
+    growth_start: datetime,
+) -> ContainerMetricsWindow:
+    """The recent values of one container, for the alert attribution. `rows` is not empty."""
+    recent = [r for r in rows if r.time >= window_start] or rows[-1:]
+    growth_rows = [r for r in rows if r.time >= growth_start] or rows[-1:]
+    io_values = [disk_io_bps(r.disk_read_bps, r.disk_write_bps) or 0.0 for r in recent]
+    return ContainerMetricsWindow(
+        name=name,
+        app_label=app,
+        cpu_percent=mean(r.cpu_percent for r in recent),
+        cpu_baseline=None,
+        mem_bytes=recent[-1].mem_used,
+        mem_growth_bytes=max(growth_rows[-1].mem_used - growth_rows[0].mem_used, 0),
+        disk_io_bps=sum(io_values) / len(io_values),
+    )
+
+
 def _load_snapshot(
     engine: Engine,
     inventory: Inventory,
@@ -107,8 +168,6 @@ def _load_snapshot(
     rules: PresetRules,
 ) -> _Snapshot:
     start = now - LOOKBACK
-    window_start = now - timedelta(minutes=rules.trigger_minutes)
-    growth_start = now - MEM_GROWTH_WINDOW
     with Session(engine) as session:
         vm_rows = list(
             session.exec(
@@ -117,74 +176,30 @@ def _load_snapshot(
                 )
             ).all()
         )
-        live_rows = inventory.live_rows(session)
-        running_ids: dict[int, tuple[str, str]] = {}
-        for row, live in live_rows:
-            if live.state == "running" and row.id is not None:
-                app = row.compose_project or row.name
-                running_ids[row.id] = (row.name, app)
-
-        sample_rows: list[ContainerSample] = []
-        if running_ids:
-            sample_rows = list(
-                session.exec(
-                    select_samples(
-                        ContainerSample, MetricTier.MINUTE, start, now
-                    ).where(col(ContainerSample.container_id).in_(running_ids))
-                ).all()
+        running = _running_containers(session, inventory)
+        sample_rows = session.exec(
+            select_samples(ContainerSample, MetricTier.MINUTE, start, now).where(
+                col(ContainerSample.container_id).in_(running)
             )
-
-        active_rows = active_alerts(session)
-        active = {row.alert_key: row for row in active_rows}
-        cooldown_cutoff = now - COOLDOWN_ANOMALY
-        recent_resolved = list(
-            session.exec(
-                select(ResourceAlert)
-                .where(
-                    ResourceAlert.host_id == LOCAL_HOST_ID,
-                    col(ResourceAlert.resolved_at).is_not(None),
-                    col(ResourceAlert.resolved_at) >= cooldown_cutoff,
-                )
-                .order_by(col(ResourceAlert.resolved_at))
-            ).all()
-        )
-
-    last_resolved: dict[str, datetime] = {}
-    for row in recent_resolved:
-        assert row.resolved_at is not None  # noqa: S101
-        last_resolved[row.alert_key] = row.resolved_at
-
-    vm_points: list[VmPoint] = []
-    for vm_row in vm_rows:
-        swap_pct = (
-            _pct(vm_row.swap_used, vm_row.swap_total) if vm_row.swap_total > 0 else None
-        )
-        load_ratio = (vm_row.load_5 / cores) if cores > 0 else None
-        vm_points.append(
-            VmPoint(
-                cpu_percent=vm_row.cpu_percent,
-                mem_percent=_pct(vm_row.mem_used, vm_row.mem_total),
-                load_ratio=load_ratio,
-                disk_percent=_pct(vm_row.disk_used, vm_row.disk_total),
-                swap_percent=swap_pct,
-            )
-        )
+        ).all()
+        active = {row.alert_key: row for row in active_alerts(session)}
+        last_resolved = _last_resolved(session, now)
 
     latest_vm = vm_rows[-1] if vm_rows else None
     vm_mem_total = latest_vm.mem_total if latest_vm is not None else 0
     vm_mem_used = latest_vm.mem_used if latest_vm is not None else 0
-    vm_cpu = latest_vm.cpu_percent if latest_vm is not None else None
-    vm_mem_percent = _pct(vm_mem_used, vm_mem_total)
 
-    per_container: dict[int, list[ContainerSample]] = {}
+    per_container: dict[int, list[ContainerSample]] = {cid: [] for cid in running}
     for srow in sample_rows:
-        per_container.setdefault(srow.container_id, []).append(srow)
+        per_container[srow.container_id].append(srow)
 
+    window_start = now - timedelta(minutes=rules.trigger_minutes)
+    growth_start = now - MEM_GROWTH_WINDOW
     cpu_cores: dict[str, list[float | None]] = {}
     mem_pct: dict[str, list[float | None]] = {}
     windows: list[ContainerMetricsWindow] = []
-    for cid, (name, app) in running_ids.items():
-        rows = per_container.get(cid, [])
+    for cid, (name, app) in running.items():
+        rows = per_container[cid]
         cpu_cores[name] = [
             cores_used(r.cpu_percent, cores) if cores > 0 else None for r in rows
         ]
@@ -192,32 +207,17 @@ def _load_snapshot(
             _pct(r.mem_used, r.mem_limit) if 0 < r.mem_limit < vm_mem_total else None
             for r in rows
         ]
-        if not rows:
-            continue
-        recent = [r for r in rows if r.time >= window_start] or rows[-1:]
-        growth_rows = [r for r in rows if r.time >= growth_start] or rows[-1:]
-        mem_growth = max(growth_rows[-1].mem_used - growth_rows[0].mem_used, 0)
-        io_values = [
-            disk_io_bps(r.disk_read_bps, r.disk_write_bps) or 0.0 for r in recent
-        ]
-        windows.append(
-            ContainerMetricsWindow(
-                name=name,
-                app_label=app,
-                cpu_percent=mean(r.cpu_percent for r in recent),
-                cpu_baseline=None,
-                mem_bytes=recent[-1].mem_used,
-                mem_growth_bytes=mem_growth,
-                disk_io_bps=sum(io_values) / len(io_values),
+        if rows:
+            windows.append(
+                _container_window(name, app, rows, window_start, growth_start)
             )
-        )
 
     return _Snapshot(
-        vm_points=vm_points,
-        vm_cpu=vm_cpu,
+        vm_points=[_vm_point(row, cores) for row in vm_rows],
+        vm_cpu=latest_vm.cpu_percent if latest_vm is not None else None,
         vm_mem_used=vm_mem_used,
         vm_mem_total=vm_mem_total,
-        vm_mem_percent=vm_mem_percent,
+        vm_mem_percent=_pct(vm_mem_used, vm_mem_total),
         container_cpu_cores=cpu_cores,
         container_mem_pct=mem_pct,
         windows=windows,

@@ -50,7 +50,7 @@ Rules:
 
 ## 4. Backend: types and readability
 
-- [ ] **4.1** Split `_load_snapshot` and `vm_history_by_app` (output tests first).
+- [x] **4.1** Split `_load_snapshot` and `vm_history_by_app` (output tests first).
 - [ ] **4.2** Pydantic models for the stored check status and VAPID keys.
 - [ ] **4.3** `LlmTarget | None`, not an `assert`, in triage.
 - [ ] **4.4** Rename the `logout` parameter `all`. The API name stays.

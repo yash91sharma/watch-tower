@@ -468,3 +468,23 @@ async def test_vm_history_by_app_stacks_top_5_other_and_overhead(
     assert charts["network"]["stacked"] is False
     assert charts["load"]["stacked"] is False
     assert charts["load"]["note"] is not None
+    # Memory and Disk I/O at slots t1 and t2. The overhead is the VM value minus the apps.
+    assert charts["memory"]["max"] == 4000.0
+    assert [(s["key"], s["values"][-2:]) for s in charts["memory"]["series"]] == [
+        ("app:app0", [80.0, 10.0]),
+        ("app:app5", [60.0, None]),
+        ("app:app4", [50.0, None]),
+        ("app:app3", [40.0, None]),
+        ("app:app2", [30.0, None]),
+        ("other", [20.0, None]),
+        ("overhead", [0.0, 1990.0]),
+    ]
+    assert [(s["key"], s["values"][-2:]) for s in charts["disk_io"]["series"]] == [
+        ("app:app0", [1.0, None]),
+        ("app:app1", [1.0, None]),
+        ("app:app2", [1.0, None]),
+        ("app:app3", [1.0, None]),
+        ("app:app4", [1.0, None]),
+        ("other", [1.0, None]),
+        ("overhead", [4.0, None]),
+    ]

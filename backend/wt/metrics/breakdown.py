@@ -1,6 +1,6 @@
 """Per-app resource breakdown (live Top 5 + Other + VM overhead) and stacked history."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import quote
@@ -244,6 +244,58 @@ def _stacked_chart(
     )
 
 
+_Slots = dict[str, list[float | None]]
+
+
+def _enabled_apps(session: Session) -> dict[int, str]:
+    """The app of each enabled container: container id -> compose project or name."""
+    rows = session.exec(
+        select(Container).where(
+            Container.host_id == LOCAL_HOST_ID, col(Container.enabled).is_(True)
+        )
+    ).all()
+    return {
+        row.id: (row.compose_project or row.name) for row in rows if row.id is not None
+    }
+
+
+def _app_slots(
+    sample_rows: Sequence[ContainerSample], apps: Mapping[int, str], slots: TimeSlots
+) -> tuple[_Slots, _Slots, _Slots]:
+    """CPU, Memory and Disk I/O by app and time slot: the sum of the app containers."""
+    cpu: _Slots = {}
+    mem: _Slots = {}
+    io: _Slots = {}
+
+    def add(store: _Slots, app: str, idx: int, val: float | None) -> None:
+        if val is None:
+            return
+        arr = store.setdefault(app, [None] * slots.count)
+        arr[idx] = val if arr[idx] is None else (arr[idx] or 0.0) + val
+
+    for row in sample_rows:
+        app, idx = apps[row.container_id], slots.index(row.time)
+        add(cpu, app, idx, row.cpu_percent)
+        add(mem, app, idx, float(row.mem_used))
+        add(io, app, idx, disk_io_bps(row.disk_read_bps, row.disk_write_bps))
+    return cpu, mem, io
+
+
+def _vm_slots(
+    vm_rows: Sequence[VmSample], slots: TimeSlots
+) -> tuple[list[float | None], list[float | None], list[float | None]]:
+    """VM CPU, Memory and Disk I/O by time slot."""
+    cpu: list[float | None] = [None] * slots.count
+    mem: list[float | None] = [None] * slots.count
+    io: list[float | None] = [None] * slots.count
+    for row in vm_rows:
+        idx = slots.index(row.time)
+        cpu[idx] = row.cpu_percent
+        mem[idx] = float(row.mem_used)
+        io[idx] = disk_io_bps(row.disk_read_bps, row.disk_write_bps)
+    return cpu, mem, io
+
+
 def vm_history_by_app(session: Session, range_key: RangeKey) -> HistoryOut:
     """VM charts with CPU, Memory and Disk I/O stacked by Top 5 apps + Other + VM overhead."""
     slots = TimeSlots(range_key)
@@ -254,97 +306,54 @@ def vm_history_by_app(session: Session, range_key: RangeKey) -> HistoryOut:
             )
         ).all()
     )
-    containers = {
-        row.id: (row.compose_project or row.name)
-        for row in session.exec(
-            select(Container).where(
-                Container.host_id == LOCAL_HOST_ID, col(Container.enabled).is_(True)
-            )
-        ).all()
-        if row.id is not None
-    }
-    sample_rows: list[ContainerSample] = []
-    if containers:
-        sample_rows = list(
-            session.exec(
-                select_samples(
-                    ContainerSample, slots.tier, slots.start, slots.end
-                ).where(col(ContainerSample.container_id).in_(containers))
-            ).all()
+    apps = _enabled_apps(session)
+    sample_rows = session.exec(
+        select_samples(ContainerSample, slots.tier, slots.start, slots.end).where(
+            col(ContainerSample.container_id).in_(apps)
+        )
+    ).all()
+    app_cpu, app_mem, app_io = _app_slots(sample_rows, apps, slots)
+    vm_cpu, vm_mem, vm_io = _vm_slots(vm_rows, slots)
+
+    def stacked(
+        key: str,
+        title: str,
+        unit: Unit,
+        max_val: float | None,
+        app: _Slots,
+        vm: list[float | None],
+    ) -> ChartOut:
+        return _stacked_chart(
+            key=key,
+            title=title,
+            unit=unit,
+            max_val=max_val,
+            slot_count=slots.count,
+            app_slots=app,
+            vm_slots=vm,
         )
 
-    cpu_by_app: dict[str, list[float | None]] = {}
-    mem_by_app: dict[str, list[float | None]] = {}
-    io_by_app: dict[str, list[float | None]] = {}
-
-    def add_slot(
-        store: dict[str, list[float | None]], app: str, idx: int, val: float | None
-    ) -> None:
-        if val is None:
-            return
-        arr = store.setdefault(app, [None] * slots.count)
-        arr[idx] = val if arr[idx] is None else (arr[idx] or 0.0) + val
-
-    for srow in sample_rows:
-        app = containers[srow.container_id]
-        idx = slots.index(srow.time)
-        add_slot(cpu_by_app, app, idx, srow.cpu_percent)
-        add_slot(mem_by_app, app, idx, float(srow.mem_used))
-        add_slot(
-            io_by_app, app, idx, disk_io_bps(srow.disk_read_bps, srow.disk_write_bps)
-        )
-
-    vm_cpu: list[float | None] = [None] * slots.count
-    vm_mem: list[float | None] = [None] * slots.count
-    vm_io: list[float | None] = [None] * slots.count
-    for vrow in vm_rows:
-        idx = slots.index(vrow.time)
-        vm_cpu[idx] = vrow.cpu_percent
-        vm_mem[idx] = float(vrow.mem_used)
-        if vrow.disk_read_bps is not None or vrow.disk_write_bps is not None:
-            vm_io[idx] = (vrow.disk_read_bps or 0.0) + (vrow.disk_write_bps or 0.0)
-
-    mem_max = float(vm_rows[-1].mem_total) if vm_rows else None
-    network_chart = ChartOut(
-        key="network",
-        title="Network",
-        unit="bytes_per_second",
-        max=None,
-        series=[
-            build_series(slots, vm_rows, "rx", "In", lambda r: r.net_rx_bps),
-            build_series(slots, vm_rows, "tx", "Out", lambda r: r.net_tx_bps),
-        ],
-    )
-    vm_load = load_chart(slots, vm_rows).model_copy(update={"note": LOAD_NOTE})
     charts = [
-        _stacked_chart(
-            key="cpu",
-            title="CPU",
-            unit="percent",
-            max_val=100,
-            slot_count=slots.count,
-            app_slots=cpu_by_app,
-            vm_slots=vm_cpu,
+        stacked("cpu", "CPU", "percent", 100, app_cpu, vm_cpu),
+        stacked(
+            "memory",
+            "Memory",
+            "bytes",
+            float(vm_rows[-1].mem_total) if vm_rows else None,
+            app_mem,
+            vm_mem,
         ),
-        _stacked_chart(
-            key="memory",
-            title="Memory",
-            unit="bytes",
-            max_val=mem_max,
-            slot_count=slots.count,
-            app_slots=mem_by_app,
-            vm_slots=vm_mem,
-        ),
-        _stacked_chart(
-            key="disk_io",
-            title="Disk I/O",
+        stacked("disk_io", "Disk I/O", "bytes_per_second", None, app_io, vm_io),
+        ChartOut(
+            key="network",
+            title="Network",
             unit="bytes_per_second",
-            max_val=None,
-            slot_count=slots.count,
-            app_slots=io_by_app,
-            vm_slots=vm_io,
+            max=None,
+            series=[
+                build_series(slots, vm_rows, "rx", "In", lambda r: r.net_rx_bps),
+                build_series(slots, vm_rows, "tx", "Out", lambda r: r.net_tx_bps),
+            ],
         ),
-        network_chart,
-        vm_load,
+        load_chart(slots, vm_rows).model_copy(update={"note": LOAD_NOTE}),
     ]
     return build_history(range_key, slots, bool(vm_rows), charts)
