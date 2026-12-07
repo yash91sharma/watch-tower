@@ -394,7 +394,7 @@ test("manual Log out skips auto-passkey on /login, and manual passkey login turn
   );
 
   const user = userEvent.setup();
-  const { queryClient } = renderRoute("/");
+  const { queryClient, router } = renderRoute("/");
   await screen.findByRole("button", { name: "Log out" });
   await waitFor(() => {
     expect(queryClient.isFetching()).toBe(0);
@@ -403,7 +403,11 @@ test("manual Log out skips auto-passkey on /login, and manual passkey login turn
 
   const checkbox = await screen.findByRole("checkbox", { name: "Use a passkey automatically on this device" });
   expect(checkbox).toBeChecked();
-  // Still on /login: auto-prompt did not fire right after explicit Log out.
+  // Let the auth refetch after Log out settle. Still on /login: the auto-prompt did not fire.
+  await waitFor(() => {
+    expect(queryClient.isFetching()).toBe(0);
+  });
+  expect(router.state.location.state).toMatchObject({ skipAutoPasskey: true });
   expect(get).not.toHaveBeenCalled();
 
   // Toggling the checkbox updates localStorage; manual passkey login turns it back on.

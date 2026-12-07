@@ -20,7 +20,7 @@ import {
   usePasskeySupported,
 } from "@/lib/passkeys";
 import { usePageTitle } from "@/lib/pageTitle";
-import { consumeManualLogout, setTabToken } from "@/lib/sessionLock";
+import { setTabToken } from "@/lib/sessionLock";
 import { plural } from "@/lib/utils";
 
 /** The error text. After the login limit (429), the wait time from Retry-After. */
@@ -98,11 +98,6 @@ export function LoginPage() {
   });
 
   const { mutate: startPasskeyLogin } = passkeyLogin;
-
-  // Clear any leftover manual-logout flag when the Login page opens directly from Layout.
-  useEffect(() => {
-    consumeManualLogout();
-  }, []);
 
   // Abort any open passkey prompt when leaving the Login page.
   useEffect(() => {

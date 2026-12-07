@@ -33,11 +33,9 @@ export function markManualLogout(): void {
   manualLogout = true;
 }
 
-/** Read and clear the manual-logout flag. */
-export function consumeManualLogout(): boolean {
-  const wasManual = manualLogout;
-  manualLogout = false;
-  return wasManual;
+/** True after Log out, until the next login (setTabToken clears it). */
+export function isManualLogout(): boolean {
+  return manualLogout;
 }
 
 /** Authorization header for the active tab token, or an empty object. */
