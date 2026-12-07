@@ -226,7 +226,9 @@ async def _complete_json[T: BaseModel](
                 await clock.sleep(RETRY_DELAY_SECONDS)
                 continue
             log.warning("LLM request failed: %s", type(error).__name__)
-        except httpx.HTTPStatusError as error:
+        except httpx.HTTPError as error:
+            # HTTPStatusError, and errors that are not transport errors, for example
+            # DecodingError (a bad gzip body).
             log.warning("LLM request failed: %s", type(error).__name__)
             return None
         except ValueError, KeyError, IndexError, TypeError:
@@ -320,6 +322,10 @@ async def check_connection(
         raise LlmConnectionError("The LLM server timed out.") from None
     except httpx.TransportError:
         raise LlmConnectionError("Cannot connect to the LLM server.") from None
+    except httpx.DecodingError:
+        raise LlmConnectionError(
+            "The LLM reply did not match the expected JSON format."
+        ) from None
     if 300 <= response.status_code < 400:
         raise LlmConnectionError(
             "The LLM server returned a redirect. Redirects are not allowed."

@@ -25,7 +25,7 @@ Rules:
   - **Test:** a failed side effect is logged; the next poll or event runs.
 - [x] **1.8** `wt/versions/check.py`: log a failed "Check now" run.
   - **Test:** the run fails; a WT log line shows the error.
-- [ ] **1.9** `wt/llm/client.py`: catch `httpx.HTTPError`.
+- [x] **1.9** `wt/llm/client.py`: catch `httpx.HTTPError`.
   - **Test:** bad gzip from the LLM server gives the normal failed result.
 - [ ] **1.10** `wt/versions/fetch.py`: try again after each rate-limit wait.
   - **Test:** limited 3 times, then OK, gives OK.

@@ -396,3 +396,35 @@ async def test_connection_probe_blocks_unsafe_and_http_with_key() -> None:
         await check_connection(URL, "m", api_key=SecretStr("s3cret-key"))
     with pytest.raises(LlmConnectionError, match="not allowed"):
         await check_connection("http://127.0.0.1:11434", "m", api_key=None)
+
+
+def bad_gzip() -> httpx.Response:
+    """A reply that says gzip but has no gzip data: httpx raises DecodingError."""
+    return httpx.Response(
+        200,
+        headers={"content-encoding": "gzip"},
+        stream=httpx.ByteStream(b"this is not gzip"),
+    )
+
+
+async def test_a_reply_that_cannot_be_decoded_gives_none(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with respx.mock:
+        respx.post(ENDPOINT).mock(return_value=bad_gzip())
+
+        result = await complete(URL, "m", MESSAGES, api_key=None)
+
+    assert result is None
+    assert "LLM request failed: DecodingError" in caplog.text
+
+
+async def test_connection_test_with_a_reply_that_cannot_be_decoded() -> None:
+    with respx.mock:
+        respx.post(ENDPOINT).mock(return_value=bad_gzip())
+
+        with pytest.raises(
+            LlmConnectionError,
+            match="The LLM reply did not match the expected JSON format.",
+        ):
+            await check_connection(URL, "m", api_key=None)
