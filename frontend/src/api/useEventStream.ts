@@ -12,6 +12,7 @@ import {
   sparklinesQuery,
 } from "@/api/queries";
 import { connectSse, type SseConnection } from "@/api/sse";
+import type { DockerEvent, MetricsEvent } from "@/api/types";
 
 const RETRY_MS = 3000;
 
@@ -51,7 +52,7 @@ export function useEventStream(): { wt: boolean; docker: boolean } {
             refetch(checkStatusQuery.queryKey);
             refetch(containersQuery.queryKey);
           } else if (event === "metrics") {
-            const { kind } = JSON.parse(data) as { kind: "current" | "history" };
+            const { kind } = JSON.parse(data) as MetricsEvent;
             if (kind === "current") {
               refetch(overviewKey);
             } else {
@@ -62,7 +63,7 @@ export function useEventStream(): { wt: boolean; docker: boolean } {
             refetch(notificationsQuery.queryKey);
             refetch(overviewKey);
           } else if (event === "docker") {
-            const { connected } = JSON.parse(data) as { connected: boolean };
+            const { connected } = JSON.parse(data) as DockerEvent;
             setDocker(connected);
             if (connected) refetch(containersQuery.queryKey);
           }

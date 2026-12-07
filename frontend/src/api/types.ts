@@ -43,3 +43,6 @@ export type History = Schemas["HistoryOut"];
 export type Chart = Schemas["ChartOut"];
 export type Range = Schemas["RangeOut"];
 export type RangeKey = Range["key"];
+export type DockerEvent = Schemas["DockerEvent"];
+export type MetricsEvent = Schemas["MetricsEvent"];
+export type LogLineEvent = Schemas["LogLine"];

@@ -1845,7 +1845,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response"
+            "description": "SSE. The data of each event is JSON.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogLine"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation error",
@@ -2497,7 +2504,30 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response"
+            "description": "SSE. The data of each event is JSON.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ContainerEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CheckEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DockerEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MetricsEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NotificationEvent"
+                    }
+                  ]
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation error",
@@ -2897,6 +2927,20 @@
         ],
         "title": "ChartOut"
       },
+      "CheckEvent": {
+        "properties": {
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          }
+        },
+        "type": "object",
+        "required": [
+          "running"
+        ],
+        "title": "CheckEvent",
+        "description": "The version check started or stopped."
+      },
       "CheckStatusOut": {
         "properties": {
           "running": {
@@ -3131,6 +3175,20 @@
         ],
         "title": "ContainerDetail"
       },
+      "ContainerEvent": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "ContainerEvent",
+        "description": "A container changed."
+      },
       "ContainerOut": {
         "properties": {
           "name": {
@@ -3311,6 +3369,20 @@
           "containers_label"
         ],
         "title": "CountsOut"
+      },
+      "DockerEvent": {
+        "properties": {
+          "connected": {
+            "type": "boolean",
+            "title": "Connected"
+          }
+        },
+        "type": "object",
+        "required": [
+          "connected"
+        ],
+        "title": "DockerEvent",
+        "description": "The Docker connection state."
       },
       "ErrorBody": {
         "properties": {
@@ -3632,6 +3704,41 @@
         ],
         "title": "LlmTestOut"
       },
+      "LogLine": {
+        "properties": {
+          "time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time"
+          },
+          "stream": {
+            "type": "string",
+            "enum": [
+              "stdout",
+              "stderr"
+            ],
+            "title": "Stream"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "time",
+          "stream",
+          "text"
+        ],
+        "title": "LogLine"
+      },
       "LoginIn": {
         "properties": {
           "password": {
@@ -3651,6 +3758,30 @@
           "totp_code"
         ],
         "title": "LoginIn"
+      },
+      "MetricsEvent": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "current",
+              "history"
+            ],
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "MetricsEvent",
+        "description": "New metrics: the current values, or a new history point."
+      },
+      "NotificationEvent": {
+        "properties": {},
+        "type": "object",
+        "title": "NotificationEvent",
+        "description": "The notifications changed. The event has no data."
       },
       "NotificationKind": {
         "type": "string",

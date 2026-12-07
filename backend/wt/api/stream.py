@@ -6,11 +6,12 @@ the session is still valid, and sends a keep-alive comment when no message arriv
 """
 
 import asyncio
-import json
 from collections.abc import AsyncGenerator
+from typing import Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from wt import clock
 from wt.api.deps import BrowserCookie, Ctx
@@ -20,6 +21,7 @@ from wt.api.sse import (
     is_revoked,
     session_hashes,
     session_is_valid,
+    sse_doc,
     sse_response,
 )
 from wt.bus import Message, Topic
@@ -36,11 +38,59 @@ TOPICS = (
 )
 
 
+class ContainerEvent(BaseModel):
+    """A container changed."""
+
+    name: str
+
+
+class CheckEvent(BaseModel):
+    """The version check started or stopped."""
+
+    running: bool
+
+
+class DockerEvent(BaseModel):
+    """The Docker connection state."""
+
+    connected: bool
+
+
+class MetricsEvent(BaseModel):
+    """New metrics: the current values, or a new history point."""
+
+    kind: Literal["current", "history"]
+
+
+class NotificationEvent(BaseModel):
+    """The notifications changed. The event has no data."""
+
+
+# The data model of each event. The event name is the topic.
+EVENT_MODELS: dict[Topic, type[BaseModel]] = {
+    Topic.CONTAINER: ContainerEvent,
+    Topic.CHECK: CheckEvent,
+    Topic.DOCKER: DockerEvent,
+    Topic.METRICS: MetricsEvent,
+    Topic.NOTIFICATION: NotificationEvent,
+}
+
+
 def _sse(message: Message) -> str:
-    return f"event: {message.topic.value}\ndata: {json.dumps(dict(message.data))}\n\n"
+    data = EVENT_MODELS[message.topic].model_validate(dict(message.data))
+    return f"event: {message.topic.value}\ndata: {data.model_dump_json()}\n\n"
 
 
-@router.get("/stream", response_class=StreamingResponse)
+@router.get(
+    "/stream",
+    response_class=StreamingResponse,
+    response_model=ContainerEvent
+    | CheckEvent
+    | DockerEvent
+    | MetricsEvent
+    | NotificationEvent,
+    responses=sse_doc(*EVENT_MODELS.values()),
+)
 async def stream(
     request: Request, ctx: Ctx, wt_browser: BrowserCookie = None
 ) -> StreamingResponse:

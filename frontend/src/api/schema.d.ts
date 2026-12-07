@@ -881,6 +881,14 @@ export interface components {
             /** Note */
             note?: string | null;
         };
+        /**
+         * CheckEvent
+         * @description The version check started or stopped.
+         */
+        CheckEvent: {
+            /** Running */
+            running: boolean;
+        };
         /** CheckStatusOut */
         CheckStatusOut: {
             /** Running */
@@ -945,6 +953,14 @@ export interface components {
             /** Events */
             events: components["schemas"]["EventOut"][];
         };
+        /**
+         * ContainerEvent
+         * @description A container changed.
+         */
+        ContainerEvent: {
+            /** Name */
+            name: string;
+        };
         /** ContainerOut */
         ContainerOut: {
             /** Name */
@@ -1002,6 +1018,14 @@ export interface components {
             apps_label: string;
             /** Containers Label */
             containers_label: string;
+        };
+        /**
+         * DockerEvent
+         * @description The Docker connection state.
+         */
+        DockerEvent: {
+            /** Connected */
+            connected: boolean;
         };
         /** ErrorBody */
         ErrorBody: {
@@ -1122,6 +1146,18 @@ export interface components {
             /** Latency Ms */
             latency_ms: number;
         };
+        /** LogLine */
+        LogLine: {
+            /** Time */
+            time: string | null;
+            /**
+             * Stream
+             * @enum {string}
+             */
+            stream: "stdout" | "stderr";
+            /** Text */
+            text: string;
+        };
         /** LoginIn */
         LoginIn: {
             /** Password */
@@ -1129,6 +1165,22 @@ export interface components {
             /** Totp Code */
             totp_code: string;
         };
+        /**
+         * MetricsEvent
+         * @description New metrics: the current values, or a new history point.
+         */
+        MetricsEvent: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "current" | "history";
+        };
+        /**
+         * NotificationEvent
+         * @description The notifications changed. The event has no data.
+         */
+        NotificationEvent: Record<string, never>;
         /**
          * NotificationKind
          * @description The source of a saved notification.
@@ -2808,12 +2860,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description SSE. The data of each event is JSON. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/event-stream": components["schemas"]["LogLine"];
+                };
             };
             /** @description Validation error */
             422: {
@@ -3211,12 +3265,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description SSE. The data of each event is JSON. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/event-stream": components["schemas"]["ContainerEvent"] | components["schemas"]["CheckEvent"] | components["schemas"]["DockerEvent"] | components["schemas"]["MetricsEvent"] | components["schemas"]["NotificationEvent"];
+                };
             };
             /** @description Validation error */
             422: {

@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 from tests.integration.api.asgi_stream import lose_client, open_stream
 from tests.wait import wait_until
+from wt.api.stream import EVENT_MODELS, TOPICS
 from wt.auth import sessions
 from wt.bus import Topic
 from wt.clock import FakeClock
@@ -49,10 +50,16 @@ async def test_bus_events_arrive(app: FastAPI) -> None:
         ctx.bus.publish(Topic.SETTINGS)
         ctx.bus.publish(Topic.CHECK, {"running": True})
         ctx.bus.publish(Topic.METRICS, {"kind": "current"})
+        ctx.bus.publish(Topic.NOTIFICATION)
 
         assert parse(await stream.next_chunk()) == ("container", {"name": "web"})
         assert parse(await stream.next_chunk()) == ("check", {"running": True})
         assert parse(await stream.next_chunk()) == ("metrics", {"kind": "current"})
+        assert parse(await stream.next_chunk()) == ("notification", {})
+
+
+def test_each_stream_topic_has_an_event_model() -> None:
+    assert set(EVENT_MODELS) == set(TOPICS)
 
 
 async def test_keep_alive_comment(app: FastAPI, clock: FakeClock) -> None:

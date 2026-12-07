@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
+from typing import Any
 
 from fastapi import Request
 from fastapi.responses import StreamingResponse
@@ -27,6 +28,23 @@ def is_revoked(message: Message, token_hash: str) -> bool:
     """True if an auth revocation event applies to `token_hash` (or all sessions)."""
     revoked = message.data.get("token_hash")
     return revoked is None or revoked == token_hash
+
+
+def sse_doc(*models: type) -> dict[int | str, dict[str, Any]]:
+    """The OpenAPI 200 response of an SSE route: the data of each event is one of `models`.
+
+    The route also sets `response_model` to the models, so that the doc has their
+    schemas. FastAPI does not use the response model, because the route returns a
+    StreamingResponse.
+    """
+    refs = [{"$ref": f"#/components/schemas/{model.__name__}"} for model in models]
+    schema = refs[0] if len(refs) == 1 else {"anyOf": refs}
+    return {
+        200: {
+            "description": "SSE. The data of each event is JSON.",
+            "content": {"text/event-stream": {"schema": schema}},
+        }
+    }
 
 
 def sse_response(events: AsyncGenerator[str]) -> StreamingResponse:

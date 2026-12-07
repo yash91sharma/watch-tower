@@ -20,6 +20,7 @@ from wt.api.sse import (
     is_revoked,
     session_hashes,
     session_is_valid,
+    sse_doc,
     sse_response,
 )
 from wt.bus import Topic
@@ -58,7 +59,12 @@ async def _log_lines(
         await docker.close()
 
 
-@router.get("/{name}/logs", response_class=StreamingResponse)
+@router.get(
+    "/{name}/logs",
+    response_class=StreamingResponse,
+    response_model=LogLine,
+    responses=sse_doc(LogLine),
+)
 async def container_logs(
     name: str,
     request: Request,
