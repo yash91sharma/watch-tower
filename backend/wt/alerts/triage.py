@@ -6,6 +6,7 @@ message when the LLM is off, skipped, slow, or fails.
 """
 
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from pydantic import SecretStr
@@ -45,20 +46,28 @@ def _is_llm_container(container_name: str | None, llm_url: str) -> bool:
     return bool(host) and host == lower
 
 
-def should_skip_triage(
+@dataclass(frozen=True)
+class LlmTarget:
+    """The LLM that triages an alert."""
+
+    url: str
+    model: str
+
+
+def triage_target(
     finding: SignalFinding,
     top_container: str | None,
     vm_mem_percent: float,
     settings: Settings,
-) -> bool:
-    """True when WT must use the deterministic fallback instead of calling the LLM."""
+) -> LlmTarget | None:
+    """The LLM to ask, or None when WT must use the deterministic fallback message."""
     if not (settings.llm_url and settings.llm_model):
-        return True
-    if finding.kind is AlertKind.VM_DISK:
-        return True
-    if vm_mem_percent >= HIGH_RAM_SKIP_PERCENT:
-        return True
-    return _is_llm_container(top_container, settings.llm_url)
+        return None
+    if finding.kind is AlertKind.VM_DISK or vm_mem_percent >= HIGH_RAM_SKIP_PERCENT:
+        return None
+    if _is_llm_container(top_container, settings.llm_url):
+        return None
+    return LlmTarget(url=settings.llm_url, model=settings.llm_model)
 
 
 def trim_logs(lines: Sequence[str], limit: int = MAX_LOG_CHARS) -> str:
@@ -112,18 +121,17 @@ async def triage_alert(
     fetch_logs: LogFetcher | None = None,
 ) -> tuple[str, bool]:
     """Return `(message, llm_used)` for a newly opened alert."""
-    if should_skip_triage(finding, attribution.top_container, vm_mem_percent, settings):
+    target = triage_target(finding, attribution.top_container, vm_mem_percent, settings)
+    if target is None:
         return attribution.fallback_message, False
 
     log_text = ""
     if attribution.top_container is not None and fetch_logs is not None:
         log_text = trim_logs(await fetch_logs(attribution.top_container))
 
-    assert settings.llm_url is not None  # noqa: S101  (should_skip_triage checks it)
-    assert settings.llm_model is not None  # noqa: S101  (should_skip_triage checks it)
     reply = await complete_triage(
-        settings.llm_url,
-        settings.llm_model,
+        target.url,
+        target.model,
         build_triage_messages(attribution, log_text),
         api_key,
         docker_host,

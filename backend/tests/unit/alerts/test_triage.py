@@ -11,9 +11,10 @@ from wt.alerts.attribute import Attribution
 from wt.alerts.detect import SignalFinding
 from wt.alerts.triage import (
     MAX_MESSAGE_CHARS,
+    LlmTarget,
     build_triage_messages,
-    should_skip_triage,
     triage_alert,
+    triage_target,
     trim_logs,
 )
 from wt.config import Settings
@@ -48,14 +49,16 @@ def _attr(top_container: str | None = "immich_ml") -> Attribution:
     )
 
 
-def test_should_skip_triage_guards() -> None:
-    assert should_skip_triage(_finding(), "web", 40.0, Settings()) is True
-    assert should_skip_triage(_finding(AlertKind.VM_DISK), None, 40.0, SETTINGS) is True
-    assert should_skip_triage(_finding(), "web", 93.0, SETTINGS) is True
-    assert should_skip_triage(_finding(), "ollama", 40.0, SETTINGS) is True
-    assert should_skip_triage(_finding(), "llm.example.com", 40.0, SETTINGS) is True
-    assert should_skip_triage(_finding(), None, 40.0, SETTINGS) is False
-    assert should_skip_triage(_finding(), "immich_ml", 40.0, SETTINGS) is False
+def test_triage_target_is_none_when_wt_must_use_the_fallback() -> None:
+    target = LlmTarget(url=LLM_URL, model="qwen3:4b")
+
+    assert triage_target(_finding(), "web", 40.0, Settings()) is None
+    assert triage_target(_finding(AlertKind.VM_DISK), None, 40.0, SETTINGS) is None
+    assert triage_target(_finding(), "web", 93.0, SETTINGS) is None
+    assert triage_target(_finding(), "ollama", 40.0, SETTINGS) is None
+    assert triage_target(_finding(), "llm.example.com", 40.0, SETTINGS) is None
+    assert triage_target(_finding(), None, 40.0, SETTINGS) == target
+    assert triage_target(_finding(), "immich_ml", 40.0, SETTINGS) == target
 
 
 def test_trim_logs_keeps_newest_and_caps_single_long_line() -> None:
