@@ -4,6 +4,8 @@ import struct
 from datetime import UTC, datetime
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from tests.factories import make_info
 from tests.fake_docker import FakeDocker
@@ -125,3 +127,33 @@ async def test_fake_docker_logs_tail_and_since() -> None:
 
     assert tail == lines[3:]
     assert since == lines[3:]
+
+
+# Log text with any characters (also newlines, "\r" and multi-byte UTF-8).
+PAYLOADS = st.text(max_size=30).map(str.encode)
+
+
+@given(
+    frames=st.lists(st.tuples(st.sampled_from([1, 2]), PAYLOADS), max_size=8),
+    cuts=st.lists(st.integers(min_value=0, max_value=500), max_size=6),
+    tty=st.booleans(),
+)
+def test_any_chunk_split_gives_the_same_lines(
+    frames: list[tuple[int, bytes]], cuts: list[int], tty: bool
+) -> None:
+    if tty:
+        data = b"".join(payload for _, payload in frames)
+    else:
+        data = b"".join(frame(stream, payload) for stream, payload in frames)
+    whole = LogDecoder(tty=tty)
+    expected = whole.feed(data) + whole.flush()
+
+    split = LogDecoder(tty=tty)
+    lines: list[LogLine] = []
+    start = 0
+    for end in [*sorted({min(cut, len(data)) for cut in cuts}), len(data)]:
+        lines += split.feed(data[start:end])
+        start = end
+    lines += split.flush()
+
+    assert lines == expected

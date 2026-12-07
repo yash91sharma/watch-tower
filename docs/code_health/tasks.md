@@ -35,7 +35,7 @@ Rules:
 ## 2. Stronger tests
 
 - [x] **2.1** Ruff rule sets `B`, `ASYNC` (not `ASYNC109`) and `PT`. A shared `wait_until` test helper.
-- [ ] **2.2** Hypothesis: `LogDecoder` gives the same lines for any chunk split.
+- [x] **2.2** Hypothesis: `LogDecoder` gives the same lines for any chunk split.
 - [ ] **2.3** mutmut on `wt/auth/`, `wt/net.py`, `wt/api/headers.py`, `wt/api/deps.py`. Kill the survivors.
 
 ## 3. Backend: one rule in one place
