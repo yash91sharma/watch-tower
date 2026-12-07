@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from tests.integration.api.asgi_stream import open_stream
+from tests.integration.api.asgi_stream import lose_client, open_stream
 from wt.auth import sessions
 from wt.bus import Topic
 from wt.clock import FakeClock
@@ -174,5 +174,15 @@ async def test_session_check_runs_even_when_messages_arrive(
         gate.set()
 
         await asyncio.wait_for(stream.closed.wait(), timeout=2)
+
+    assert await wait_for_count(ctx, 0)
+
+
+async def test_a_client_lost_before_the_stream_starts_leaves_no_subscriber(
+    app: FastAPI,
+) -> None:
+    ctx: AppContext = app.state.ctx
+    for _ in range(3):
+        await lose_client(app, "/api/stream", *session_auth(ctx))
 
     assert await wait_for_count(ctx, 0)

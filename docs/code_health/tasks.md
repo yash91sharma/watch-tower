@@ -9,9 +9,9 @@ Rules:
 
 ## 1. Bugs and silent failures
 
-- [ ] **1.1** `wt/api/stream.py`: subscribe inside the generator.
+- [x] **1.1** `wt/api/stream.py`: subscribe inside the generator.
   - **Test:** a client lost before the first byte leaves 0 bus subscribers.
-- [ ] **1.2** `wt/api/logs.py`: add the log stream slot inside the generator.
+- [x] **1.2** `wt/api/logs.py`: add the log stream slot inside the generator.
   - **Test:** 10 lost clients, then a normal client gets 200, not 429.
 - [ ] **1.3** `wt/api/static.py`: a path that `resolve()` rejects is "not a file".
   - **Test:** `GET /a%00b` gives the SPA page, not 500.

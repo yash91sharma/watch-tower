@@ -11,7 +11,7 @@ from fastapi import FastAPI
 
 from tests.factories import make_info
 from tests.fake_docker import FakeDocker
-from tests.integration.api.asgi_stream import open_stream
+from tests.integration.api.asgi_stream import lose_client, open_stream
 from wt.auth import sessions
 from wt.clock import FakeClock
 from wt.context import AppContext
@@ -283,3 +283,25 @@ async def test_too_many_log_streams_gives_429(
         ctx.active_log_streams.clear()
 
     assert response.status_code == 429
+
+
+async def test_clients_lost_before_the_stream_starts_free_their_slots(
+    app: FastAPI, fake: FakeDocker, user_client: httpx.AsyncClient
+) -> None:
+    from wt.api.logs import MAX_LOG_STREAMS
+
+    ctx: AppContext = app.state.ctx
+    browser = sessions.new_browser_token()
+    tab, _ = sessions.create_session(ctx.engine, browser)
+    for _ in range(MAX_LOG_STREAMS):
+        await lose_client(
+            app,
+            "/api/containers/web/logs",
+            f"{sessions.BROWSER_COOKIE}={browser}",
+            f"Bearer {tab}",
+        )
+
+    response = await user_client.get("/api/containers/web/logs?follow=false")
+
+    assert response.status_code == 200
+    assert not ctx.active_log_streams

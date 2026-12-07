@@ -11,7 +11,6 @@ from collections.abc import AsyncGenerator
 
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import Engine
 
 from wt import clock
 from wt.api.deps import BrowserCookie, Ctx
@@ -23,7 +22,8 @@ from wt.api.sse import (
     session_is_valid,
     sse_response,
 )
-from wt.bus import Message, Subscription, Topic
+from wt.bus import Message, Topic
+from wt.context import AppContext
 
 router = APIRouter(tags=["stream"])
 
@@ -44,24 +44,21 @@ def _sse(message: Message) -> str:
 async def stream(
     request: Request, ctx: Ctx, wt_browser: BrowserCookie = None
 ) -> StreamingResponse:
-    subscription = ctx.bus.subscribe((*TOPICS, Topic.AUTH))
-    first = Message(Topic.DOCKER, {"connected": ctx.docker_state.connected})
     browser_hash, token_hash = session_hashes(request, wt_browser)
-    return sse_response(
-        _events(subscription, first, ctx.engine, browser_hash, token_hash)
-    )
+    return sse_response(_events(ctx, browser_hash, token_hash))
 
 
 async def _events(
-    subscription: Subscription,
-    first: Message,
-    engine: Engine,
-    browser_hash: str,
-    token_hash: str,
+    ctx: AppContext, browser_hash: str, token_hash: str
 ) -> AsyncGenerator[str]:
-    """Run until the client goes (Starlette cancels it) or the session ends."""
-    with subscription:
-        yield _sse(first)
+    """Run until the client goes (Starlette cancels it) or the session ends.
+
+    The generator subscribes itself. If the client goes before the generator starts,
+    there is no subscription to clean up.
+    """
+    engine = ctx.engine
+    with ctx.bus.subscribe((*TOPICS, Topic.AUTH)) as subscription:
+        yield _sse(Message(Topic.DOCKER, {"connected": ctx.docker_state.connected}))
         next_message = asyncio.create_task(subscription.get())
         tick = asyncio.create_task(clock.sleep(SESSION_CHECK_SECONDS))
         idle = True

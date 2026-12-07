@@ -75,11 +75,13 @@ async def container_logs(
     live = await asyncio.to_thread(_live, ctx, name)
     if len(ctx.active_log_streams) >= MAX_LOG_STREAMS:
         raise HTTPException(429, "Too many log streams")
-    slot = object()
-    ctx.active_log_streams.add(slot)
     browser_hash, token_hash = session_hashes(request, wt_browser)
 
     async def events() -> AsyncGenerator[str]:
+        # The generator takes the slot. If the client goes before the generator starts,
+        # there is no slot to free.
+        slot = object()
+        ctx.active_log_streams.add(slot)
         try:
             with ctx.bus.subscribe([Topic.AUTH]) as auth_sub:
                 async with aclosing(
