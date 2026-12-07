@@ -179,3 +179,13 @@ async def test_a_file_with_no_gzip_copy_is_plain(site: httpx.AsyncClient) -> Non
     assert "content-encoding" not in response.headers
     assert "vary" not in response.headers
     assert response.text == "// service worker"
+
+
+@pytest.mark.anyio
+async def test_a_path_with_a_null_byte_gives_index_html(
+    site: httpx.AsyncClient,
+) -> None:
+    response = await site.get("/a%00b")
+
+    assert response.status_code == 200
+    assert response.text == "<html>WT</html>"

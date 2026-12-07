@@ -13,7 +13,7 @@ Rules:
   - **Test:** a client lost before the first byte leaves 0 bus subscribers.
 - [x] **1.2** `wt/api/logs.py`: add the log stream slot inside the generator.
   - **Test:** 10 lost clients, then a normal client gets 200, not 429.
-- [ ] **1.3** `wt/api/static.py`: a path that `resolve()` rejects is "not a file".
+- [x] **1.3** `wt/api/static.py`: a path that `resolve()` rejects is "not a file".
   - **Test:** `GET /a%00b` gives the SPA page, not 500.
 - [ ] **1.4** `wt/health/monitor.py`, `wt/metrics/worker.py`: `asyncio.TaskGroup`, not `gather`.
   - **Test:** when `watch_settings` fails, the poll loop stops too.

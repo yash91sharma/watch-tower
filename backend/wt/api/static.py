@@ -55,7 +55,10 @@ def _file_response(
 
     If the build made a gzip copy (`<file>.gz`) and the client accepts gzip, send the copy.
     """
-    file = (root / relative).resolve()
+    try:
+        file = (root / relative).resolve()
+    except ValueError:  # For example a null byte in the path: it is not a file.
+        file = index
     if not (file.is_relative_to(root) and file.is_file()):
         file = index
     immutable = file.is_relative_to(root / "assets")
