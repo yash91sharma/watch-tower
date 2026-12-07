@@ -52,6 +52,10 @@ async def keep_connected(
             log.warning("The Docker event stream stopped")
         except DockerUnavailableError as error:
             log.warning("Docker is not available: %s", error)
+        except Exception:
+            # The worker stops. The UI must not show "connected" when the events stop.
+            _set(state, bus, connected=False)
+            raise
         finally:
             await client.close()
         _set(state, bus, connected=False)

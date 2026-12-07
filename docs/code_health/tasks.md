@@ -19,7 +19,7 @@ Rules:
   - **Test:** when `watch_settings` fails, the poll loop stops too.
 - [x] **1.5** `wt/main.py`: restart a crashed worker after 60 s.
   - **Test:** a worker that fails once is logged and starts again after the delay.
-- [ ] **1.6** `wt/docker/connection.py`: set `connected=False` in `finally`.
+- [x] **1.6** `wt/docker/connection.py`: set `connected=False` on an unexpected error.
   - **Test:** a listener error gives `connected` false.
 - [ ] **1.7** Sampler alert check and Docker health notify: catch and log errors.
   - **Test:** a failed side effect is logged; the next poll or event runs.

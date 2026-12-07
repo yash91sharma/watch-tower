@@ -152,3 +152,31 @@ async def test_each_connect_is_logged(
     messages = [(r.levelname, r.getMessage()) for r in caplog.records]
     assert messages[0][0] == "WARNING"
     assert messages[1] == ("INFO", "Connected to Docker")
+
+
+async def test_an_unexpected_error_sets_the_state_to_disconnected(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    fake = FakeDocker()
+    fake.add(WEB)
+
+    class BrokenListener:
+        def on_sync(self, infos: list[ContainerInfo]) -> None:
+            return None
+
+        async def on_event(self, event: DockerEvent) -> None:
+            raise RuntimeError("listener failed")
+
+    inventory, bus, state = Inventory(db_engine), Bus(), DockerState()
+    subscription = bus.subscribe([Topic.DOCKER])
+    task = asyncio.create_task(
+        keep_connected(lambda: fake, inventory, bus, state, BrokenListener())
+    )
+    while not await next_docker_state(subscription):
+        pass
+    fake.emit(DockerEvent("die", "id-1", "web", clock.now(), None))
+
+    with pytest.raises(RuntimeError, match="listener failed"):
+        await asyncio.wait_for(task, timeout=2)
+    assert state.connected is False
+    assert await next_docker_state(subscription) is False
