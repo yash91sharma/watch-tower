@@ -31,6 +31,15 @@ class ErrorBody(BaseModel):
     detail: str | list[FieldError]
 
 
+def too_many_attempts(retry_after: int) -> HTTPException:
+    """429 for the login and push-token limits, with Retry-After in seconds."""
+    return HTTPException(
+        429,
+        "Too many failed attempts. Try again later.",
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
 def error_response(
     status: int,
     detail: str | list[FieldError],

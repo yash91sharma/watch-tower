@@ -16,6 +16,7 @@ from wt.api.deps import (
     clear_legacy_cookie,
     set_browser_cookie,
 )
+from wt.api.errors import too_many_attempts
 from wt.api.passkeys import AuthenticationCredentialIn, PasskeyLoginOptionsOut
 from wt.auth import sessions, totp
 from wt.auth.admin import create_admin, has_admin, load_admin, use_totp_step
@@ -75,20 +76,12 @@ class SetupFinishIn(BaseModel):
     totp_code: str = Field(max_length=16)
 
 
-def _too_many_attempts(retry_after: int) -> HTTPException:
-    return HTTPException(
-        429,
-        "Too many failed attempts. Try again later.",
-        headers={"Retry-After": str(retry_after)},
-    )
-
-
 @contextmanager
 def auth_attempt(ctx: AppContext) -> Generator[None]:
     """Run one setup or login check at a time. 429 if another check is in progress."""
     with ctx.login_limit.attempt() as acquired:
         if not acquired:
-            raise _too_many_attempts(1)
+            raise too_many_attempts(1)
         yield
 
 
@@ -96,7 +89,7 @@ def check_limit(ctx: AppContext) -> None:
     """While the login limit blocks: 429 with Retry-After."""
     retry_after = ctx.login_limit.retry_after()
     if retry_after is not None:
-        raise _too_many_attempts(retry_after)
+        raise too_many_attempts(retry_after)
 
 
 def check_setup_token(ctx: AppContext, token: str) -> None:
@@ -252,7 +245,7 @@ def passkey_login_begin(request: Request, ctx: Ctx) -> PasskeyLoginOptionsOut:
     check_limit(ctx)
     retry_after = ctx.passkey_begin_limit.take()
     if retry_after is not None:
-        raise _too_many_attempts(retry_after)
+        raise too_many_attempts(retry_after)
     if not has_admin(ctx.engine):
         raise HTTPException(409, "Set up the admin first")
     try:

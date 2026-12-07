@@ -17,6 +17,7 @@ from pydantic import (
 )
 
 from wt.api.deps import Ctx
+from wt.api.errors import too_many_attempts
 from wt.bus import Topic
 from wt.crypto import SecretKeyError
 from wt.db.models import NotificationKind
@@ -99,11 +100,7 @@ def _require_push_token(
 ) -> None:
     retry_after = ctx.push_limit.retry_after()
     if retry_after is not None:
-        raise HTTPException(
-            429,
-            "Too many failed attempts. Try again later.",
-            headers={"Retry-After": str(retry_after)},
-        )
+        raise too_many_attempts(retry_after)
     expected = ctx.env.push_token
     if (
         expected is None

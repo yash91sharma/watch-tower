@@ -2,7 +2,7 @@
 session auth (`wt_browser` cookie + `Authorization: Bearer <tab_token>`).
 """
 
-from typing import Annotated
+from typing import Annotated, Literal, TypedDict
 
 from fastapi import Cookie, Depends, HTTPException, Request, Response
 from sqlmodel import Session
@@ -14,6 +14,22 @@ from wt.db.models import Container
 from wt.docker.inventory import Inventory, LiveContainer
 
 READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+class _CookieAttributes(TypedDict):
+    httponly: bool
+    secure: bool
+    samesite: Literal["lax", "strict", "none"]
+    path: str
+
+
+# The same attributes to set and to delete a cookie: else the browser keeps it.
+_COOKIE_ATTRIBUTES: _CookieAttributes = {
+    "httponly": True,
+    "secure": True,
+    "samesite": "strict",
+    "path": "/",
+}
 
 
 def get_ctx(request: Request) -> AppContext:
@@ -81,33 +97,14 @@ def is_api_path(path: str) -> bool:
 
 def set_browser_cookie(response: Response, token: str) -> None:
     """Set the HttpOnly browser-session cookie (no Max-Age so browser close drops it)."""
-    response.set_cookie(
-        sessions.BROWSER_COOKIE,
-        token,
-        httponly=True,
-        secure=True,
-        samesite="strict",
-        path="/",
-    )
+    response.set_cookie(sessions.BROWSER_COOKIE, token, **_COOKIE_ATTRIBUTES)
 
 
 def clear_browser_cookie(response: Response) -> None:
     """Delete the browser cookie."""
-    response.delete_cookie(
-        sessions.BROWSER_COOKIE,
-        httponly=True,
-        secure=True,
-        samesite="strict",
-        path="/",
-    )
+    response.delete_cookie(sessions.BROWSER_COOKIE, **_COOKIE_ATTRIBUTES)
 
 
 def clear_legacy_cookie(response: Response) -> None:
     """Delete the legacy wt_session cookie from older WT releases."""
-    response.delete_cookie(
-        sessions.LEGACY_COOKIE,
-        httponly=True,
-        secure=True,
-        samesite="strict",
-        path="/",
-    )
+    response.delete_cookie(sessions.LEGACY_COOKIE, **_COOKIE_ATTRIBUTES)

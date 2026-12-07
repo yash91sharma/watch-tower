@@ -36,13 +36,13 @@ Rules:
 
 - [x] **2.1** Ruff rule sets `B`, `ASYNC` (not `ASYNC109`) and `PT`. A shared `wait_until` test helper.
 - [x] **2.2** Hypothesis: `LogDecoder` gives the same lines for any chunk split.
-- [ ] **2.3** mutmut on `wt/auth/`, `wt/net.py`, `wt/api/headers.py`, `wt/api/deps.py`. Kill the survivors.
+- [x] **2.3** mutmut on `wt/auth/`, `wt/net.py`, `wt/api/headers.py`, `wt/api/deps.py`. Kill the survivors.
 
 ## 3. Backend: one rule in one place
 
 - [x] **3.1** One "https:// with an API key" rule. The host checks stay apart: they differ on purpose (DNS, error text).
 - [x] **3.2** One origin check (comparison test first).
-- [ ] **3.3** One copy of the safe methods, cookie attributes, Bearer parse and 429 text.
+- [x] **3.3** One copy of the safe methods, cookie attributes and 429 text. The push-token Bearer parse is stricter: ask the admin (D3).
 - [ ] **3.4** One Disk I/O sum, `VM_OVERHEAD_LABEL`, CPU cores fallback and alert keys.
 - [ ] **3.5** `eval_vm_memory` uses `_eval_cap_and_anomaly` (comparison test first). Named factors. `run_alerts` uses `watch_settings`.
 - [ ] **3.6** LLM client: one `strip_text`, one reply model, one httpx client setup.

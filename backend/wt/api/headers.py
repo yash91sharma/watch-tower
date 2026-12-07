@@ -8,7 +8,7 @@ from starlette.datastructures import Headers
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from wt.api.deps import is_api_path
+from wt.api.deps import READ_ONLY_METHODS, is_api_path
 from wt.api.errors import error_response
 from wt.net import OriginError, check_request_origin
 
@@ -24,7 +24,6 @@ SECURITY_HEADERS = [
     (b"strict-transport-security", b"max-age=31536000"),
 ]
 API_NO_STORE = (b"cache-control", b"no-store, private")
-_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _CSRF_EXEMPT_PATHS = frozenset({"/api/push/send"})
 _ALLOWED_FETCH_SITES = frozenset({"same-origin", "none"})
 
@@ -33,7 +32,11 @@ def _csrf_error(scope: Scope) -> Response | None:
     """Reject cross-origin, same-site, and non-JSON mutations on cookie-auth API routes."""
     method = str(scope.get("method", "GET")).upper()
     path = str(scope.get("path", ""))
-    if method in _SAFE_METHODS or not is_api_path(path) or path in _CSRF_EXEMPT_PATHS:
+    if (
+        method in READ_ONLY_METHODS
+        or not is_api_path(path)
+        or path in _CSRF_EXEMPT_PATHS
+    ):
         return None
     headers = Headers(scope=scope)
     fetch_site = headers.get("sec-fetch-site")
