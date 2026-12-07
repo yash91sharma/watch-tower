@@ -3,8 +3,8 @@
 from collections.abc import Mapping
 from datetime import datetime
 
-from wt.docker.client import ContainerInfo, ContainerStats
 from wt.docker.parse import ENABLE_LABEL, PROJECT_LABEL, SOURCE_LABEL
+from wt.docker.types import ContainerInfo, ContainerStats
 
 
 def make_info(

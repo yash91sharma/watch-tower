@@ -5,7 +5,7 @@ from typing import cast
 
 from tests.factories import make_info
 from wt.db.models import EventKind
-from wt.docker.client import ContainerInfo, DockerEvent, EventAction
+from wt.docker.types import ContainerInfo, DockerEvent, EventAction
 from wt.health.state import HealthState, RestartWindow
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)

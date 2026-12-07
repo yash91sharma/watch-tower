@@ -8,7 +8,7 @@ from sqlmodel import Session, select
 from tests.factories import make_info
 from wt.context import AppContext
 from wt.db.models import Container
-from wt.docker.client import ContainerInfo
+from wt.docker.types import ContainerInfo
 
 pytestmark = pytest.mark.anyio
 

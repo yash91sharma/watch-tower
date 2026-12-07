@@ -11,10 +11,11 @@ import pytest
 
 from tests.fake_docker import FakeDocker
 from wt.docker import client
-from wt.docker.client import (
+from wt.docker.types import (
     ContainerInfo,
     ContainerNotFoundError,
     ContainerStats,
+    DockerApi,
     DockerEvent,
     DockerUnavailableError,
     EventAction,
@@ -254,7 +255,7 @@ async def test_fake_docker_events_end_when_the_stream_ends() -> None:
 
 @pytest.mark.anyio
 async def test_fake_docker_can_fail() -> None:
-    api: client.DockerApi = FakeDocker()
+    api: DockerApi = FakeDocker()
     assert isinstance(api, FakeDocker)
     fake = FakeDocker()
     fake.fail = True

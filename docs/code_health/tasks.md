@@ -54,7 +54,7 @@ Rules:
 - [x] **4.2** Pydantic models for the stored check status and VAPID keys.
 - [x] **4.3** `LlmTarget | None`, not an `assert`, in triage.
 - [x] **4.4** Rename the `logout` parameter `all`. The API name stays.
-- [ ] **4.5** Tests import Docker types from their own modules. No re-exports.
+- [x] **4.5** Tests import Docker types from their own modules. No re-exports.
 
 ## 5. Frontend
 

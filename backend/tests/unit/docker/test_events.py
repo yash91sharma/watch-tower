@@ -9,9 +9,9 @@ from sqlalchemy import Engine
 from tests.factories import make_info
 from tests.fake_docker import FakeDocker
 from wt.bus import Bus, Message, Topic
-from wt.docker.client import ContainerInfo, DockerEvent, EventAction
 from wt.docker.events import follow_events, handle_event
 from wt.docker.inventory import Inventory
+from wt.docker.types import ContainerInfo, DockerEvent, EventAction
 
 pytestmark = pytest.mark.anyio
 

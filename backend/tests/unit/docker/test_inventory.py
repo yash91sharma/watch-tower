@@ -11,8 +11,8 @@ from tests.factories import make_info
 from tests.fake_docker import FakeDocker
 from wt import clock
 from wt.db.models import Container
-from wt.docker.client import ContainerInfo, ContainerNotFoundError
 from wt.docker.inventory import Inventory, LiveContainer
+from wt.docker.types import ContainerInfo, ContainerNotFoundError
 
 pytestmark = pytest.mark.anyio
 

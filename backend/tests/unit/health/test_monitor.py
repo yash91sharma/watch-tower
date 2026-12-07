@@ -14,7 +14,7 @@ from wt.clock import FakeClock
 from wt.config import Settings, save_settings
 from wt.db import LOCAL_HOST_ID
 from wt.db.models import Container, Event, EventKind
-from wt.docker.client import DockerEvent
+from wt.docker.types import DockerEvent
 from wt.health.monitor import TICK_SECONDS, HealthMonitor, run_health
 
 pytestmark = pytest.mark.anyio

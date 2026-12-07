@@ -10,9 +10,9 @@ from tests.factories import make_info
 from tests.fake_docker import FakeDocker
 from wt.bus import Bus, Subscription, Topic
 from wt.clock import FakeClock
-from wt.docker.client import ContainerInfo, DockerEvent
 from wt.docker.connection import DockerState, keep_connected
 from wt.docker.inventory import Inventory
+from wt.docker.types import ContainerInfo, DockerEvent
 
 pytestmark = pytest.mark.anyio
 

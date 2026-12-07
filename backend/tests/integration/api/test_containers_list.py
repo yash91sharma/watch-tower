@@ -11,7 +11,7 @@ from tests.factories import make_info
 from wt.clock import FakeClock
 from wt.context import AppContext
 from wt.db.models import Container, RepoCache, Severity, Update
-from wt.docker.client import ContainerInfo
+from wt.docker.types import ContainerInfo
 
 pytestmark = pytest.mark.anyio
 

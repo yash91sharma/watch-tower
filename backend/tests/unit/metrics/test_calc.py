@@ -7,7 +7,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from wt.docker.client import ContainerStats
+from wt.docker.types import ContainerStats
 from wt.metrics.calc import (
     ContainerValues,
     container_values,

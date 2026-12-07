@@ -12,7 +12,7 @@ from wt import clock
 from wt.bus import Bus, Topic
 from wt.clock import FakeClock
 from wt.config import Settings, save_settings
-from wt.docker.client import DockerApi
+from wt.docker.types import DockerApi
 from wt.metrics.worker import run_metrics
 
 pytestmark = pytest.mark.anyio
