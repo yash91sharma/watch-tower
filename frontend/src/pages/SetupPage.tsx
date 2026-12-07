@@ -5,7 +5,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { useState, type SubmitEvent } from "react";
 
-import { authStateQuery } from "@/api/queries";
 import { api, unwrap } from "@/api/client";
 import type { SetupBegin } from "@/api/types";
 import { AuthCard } from "@/components/AuthCard";
@@ -14,7 +13,7 @@ import { FormError } from "@/components/FormError";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { usePageTitle } from "@/lib/pageTitle";
-import { setTabToken } from "@/lib/sessionLock";
+import { saveLogin } from "@/lib/sessionLock";
 
 /** The result of step 1: the token (step 2 sends it again) and the new TOTP key. */
 interface Started {
@@ -79,9 +78,8 @@ function FinishStep({ token, totp }: Started) {
   const finish = useMutation({
     mutationFn: async () =>
       unwrap(await api.POST("/api/auth/setup/finish", { body: { token, password, totp_code: code } })),
-    onSuccess: ({ tab_token, ...state }) => {
-      setTabToken(tab_token);
-      queryClient.setQueryData(authStateQuery.queryKey, state);
+    onSuccess: (result) => {
+      saveLogin(queryClient, result);
     },
   });
 

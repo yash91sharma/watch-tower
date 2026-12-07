@@ -59,7 +59,7 @@ Rules:
 ## 5. Frontend
 
 - [x] **5.1** One "lock, then go to Login" function.
-- [ ] **5.2** One "save the login result" function.
+- [x] **5.2** One "save the login result" function.
 - [ ] **5.3** `useDownload` hook.
 - [ ] **5.4** `lib/paths.ts`: container links.
 - [ ] **5.5** `OverviewSort`, `HistoryView` and the import body from `schema.d.ts`.

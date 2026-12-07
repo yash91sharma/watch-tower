@@ -4,7 +4,8 @@ import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { api } from "@/api/client";
-import { clearSessionCache } from "@/api/queries";
+import { authStateQuery, clearSessionCache } from "@/api/queries";
+import type { AuthSession } from "@/api/types";
 
 const KEEPALIVE_INTERVAL_MS = 60_000;
 const IDLE_CHECK_INTERVAL_MS = 15_000;
@@ -28,6 +29,12 @@ export function setTabToken(token: string | null): void {
 /** Remove the tab's Bearer token from RAM. */
 export function clearTabToken(): void {
   tabToken = null;
+}
+
+/** Save a login or setup result: the tab token in RAM, the auth state in the cache. */
+export function saveLogin(queryClient: QueryClient, { tab_token, ...state }: AuthSession): void {
+  setTabToken(tab_token);
+  queryClient.setQueryData(authStateQuery.queryKey, state);
 }
 
 /** The router state of the Login page. */

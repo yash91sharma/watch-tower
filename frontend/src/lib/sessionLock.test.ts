@@ -9,6 +9,7 @@ import {
   clearTabToken,
   getTabToken,
   lockToLogin,
+  saveLogin,
   safeReturnPath,
   setTabToken,
   useSessionLock,
@@ -273,4 +274,20 @@ test("lockToLogin clears the token and the session cache, then opens Login with 
   expect(queryClient.getQueryData(["overview"])).toBeUndefined();
   expect(queryClient.getQueryData(authStateQuery.queryKey)?.logged_in).toBe(false);
   expect(navigate).toHaveBeenCalledWith("/login", { replace: true, state: { from: "/settings" } });
+});
+
+test("saveLogin keeps the tab token in RAM and the auth state, without the token, in the cache", () => {
+  const queryClient = new QueryClient();
+  const state = {
+    setup_required: false,
+    logged_in: true,
+    has_passkeys: true,
+    idle_timeout_seconds: 300,
+    expires_at: "2026-01-01T00:05:00Z",
+  };
+
+  saveLogin(queryClient, { ...state, tab_token: "new-token" });
+
+  expect(getTabToken()).toBe("new-token");
+  expect(queryClient.getQueryData(authStateQuery.queryKey)).toEqual(state);
 });

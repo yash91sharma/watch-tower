@@ -27,6 +27,7 @@ export type PasskeyLoginOptions = Schemas["PasskeyLoginOptionsOut"];
 export type RegistrationCredentialIn = Schemas["RegistrationCredentialIn"];
 export type AuthenticationCredentialIn = Schemas["AuthenticationCredentialIn"];
 export type SetupBegin = Schemas["SetupBeginOut"];
+export type AuthSession = Schemas["AuthSessionOut"];
 export type Severity = Schemas["Severity"];
 export type Status = Schemas["Status"];
 export type Update = Schemas["UpdateOut"];
