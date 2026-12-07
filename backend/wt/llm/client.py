@@ -23,6 +23,7 @@ from pydantic import (
 from wt import clock
 from wt.db.models import Severity
 from wt.net import is_safe_outbound_url, safe_async_transport
+from wt.notify.messages import strip_text
 
 log = logging.getLogger(__name__)
 
@@ -98,12 +99,8 @@ TEST_MESSAGES = [
 ]
 
 
-def _strip_text(value: object) -> object:
-    return value.strip() if isinstance(value, str) else value
-
-
 NonEmptyText = Annotated[
-    str, BeforeValidator(_strip_text), StringConstraints(min_length=1)
+    str, BeforeValidator(strip_text), StringConstraints(min_length=1)
 ]
 
 
@@ -113,12 +110,6 @@ class LlmReply(BaseModel):
     summary: NonEmptyText
     reason: NonEmptyText
     severity: Severity
-
-
-class LlmResult(BaseModel):
-    severity: Severity
-    summary: str
-    reason: str = ""
 
 
 class TriageReply(BaseModel):
@@ -154,6 +145,16 @@ async def _url_error(
     if not await asyncio.to_thread(is_safe_outbound_url, url, docker_host):
         return "The LLM host is not allowed."
     return None
+
+
+def _http_client(timeout: int, docker_host: str | None) -> httpx.AsyncClient:
+    """An HTTP client with no redirects, no proxy from the env, and the SSRF guard."""
+    return httpx.AsyncClient(
+        timeout=timeout,
+        follow_redirects=False,
+        trust_env=False,
+        transport=safe_async_transport(docker_host),
+    )
 
 
 def _headers(api_key: SecretStr | None) -> dict[str, str]:
@@ -204,12 +205,7 @@ async def _complete_json[T: BaseModel](
     }
     for attempt in range(max_retries + 1):
         try:
-            async with httpx.AsyncClient(
-                timeout=timeout,
-                follow_redirects=False,
-                trust_env=False,
-                transport=safe_async_transport(docker_host),
-            ) as client:
+            async with _http_client(timeout, docker_host) as client:
                 response = await client.post(
                     f"{url}/v1/chat/completions", json=body, headers=headers
                 )
@@ -254,7 +250,7 @@ async def complete(
     messages: list[dict[str, str]],
     api_key: SecretStr | None,
     docker_host: str | None = None,
-) -> LlmResult | None:
+) -> LlmReply | None:
     """Ask the LLM for an update summary. Retry transient errors once after 5 s."""
     reply = await _complete_json(
         url=url,
@@ -268,14 +264,9 @@ async def complete(
         max_tokens=MAX_TOKENS,
         max_retries=MAX_RETRIES,
     )
-    if reply is None:
-        return None
-    log.debug("LLM severity %s: %s", reply.severity.value, reply.reason)
-    return LlmResult(
-        severity=reply.severity,
-        summary=reply.summary,
-        reason=reply.reason,
-    )
+    if reply is not None:
+        log.debug("LLM severity %s: %s", reply.severity.value, reply.reason)
+    return reply
 
 
 async def complete_triage(
@@ -319,12 +310,7 @@ async def check_connection(
     }
     started = time.monotonic()
     try:
-        async with httpx.AsyncClient(
-            timeout=TEST_TIMEOUT_SECONDS,
-            follow_redirects=False,
-            trust_env=False,
-            transport=safe_async_transport(docker_host),
-        ) as client:
+        async with _http_client(TEST_TIMEOUT_SECONDS, docker_host) as client:
             response = await client.post(
                 f"{url}/v1/chat/completions", json=body, headers=_headers(api_key)
             )

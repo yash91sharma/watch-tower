@@ -14,11 +14,13 @@ from wt.clock import FakeClock
 from wt.db.models import Severity
 from wt.llm.client import (
     LlmConnectionError,
-    LlmResult,
+    LlmReply,
+    _http_client,  # pyright: ignore[reportPrivateUsage]
     check_connection,
     complete,
     https_error,
 )
+from wt.net import _SafeNetworkBackend  # pyright: ignore[reportPrivateUsage]
 
 pytestmark = pytest.mark.anyio
 
@@ -72,7 +74,7 @@ async def test_good_reply(caplog: pytest.LogCaptureFixture) -> None:
             HTTPS_URL, "qwen3:4b", MESSAGES, api_key=SecretStr("s3cret-key")
         )
 
-    assert result == LlmResult(
+    assert result == LlmReply(
         severity=Severity.CRITICAL,
         summary="Fixes a security problem.",
         reason="Fixes a CVE in auth.",
@@ -119,7 +121,7 @@ async def test_strips_think_tags_and_code_fences(wrapped: str) -> None:
 
         result = await complete(URL, "m", MESSAGES, api_key=None)
 
-    assert result == LlmResult(
+    assert result == LlmReply(
         severity=Severity.CRITICAL,
         summary="Fixes a security problem.",
         reason="Fixes a CVE in auth.",
@@ -196,7 +198,7 @@ async def test_transient_error_recovers_on_retry(
 
         result = await complete(URL, "m", MESSAGES, api_key=None)
 
-    assert result == LlmResult(
+    assert result == LlmReply(
         severity=Severity.CRITICAL,
         summary="Fixes a security problem.",
         reason="Fixes a CVE in auth.",
@@ -447,3 +449,18 @@ def test_https_error_when_an_api_key_is_set(
     url: str, api_key: SecretStr | None, result: str | None
 ) -> None:
     assert https_error(url, api_key) == result
+
+
+async def test_the_http_client_has_no_redirects_no_proxy_env_and_the_ssrf_guard() -> (
+    None
+):
+    async with _http_client(15, "tcp://172.20.0.2:2375") as client:
+        transport = client._transport  # pyright: ignore[reportPrivateUsage]
+        assert isinstance(transport, httpx.AsyncHTTPTransport)
+        backend = transport._pool._network_backend  # pyright: ignore[reportPrivateUsage]
+
+        assert client.follow_redirects is False
+        assert client.trust_env is False
+        assert client.timeout == httpx.Timeout(15)
+        assert isinstance(backend, _SafeNetworkBackend)
+        assert backend._docker_host == "tcp://172.20.0.2:2375"  # pyright: ignore[reportPrivateUsage]
