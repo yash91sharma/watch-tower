@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from "react";
 
 import type { RangeKey } from "@/api/types";
+import { readStored, writeStored } from "@/lib/storage";
 
 const storageKey = "wt.metricsRange";
 const listeners = new Set<() => void>();
@@ -13,11 +14,11 @@ function subscribe(listener: () => void) {
 }
 
 function read() {
-  return localStorage.getItem(storageKey);
+  return readStored(storageKey);
 }
 
 function save(range: RangeKey) {
-  localStorage.setItem(storageKey, range);
+  writeStored(storageKey, range);
   for (const listener of listeners) listener();
 }
 

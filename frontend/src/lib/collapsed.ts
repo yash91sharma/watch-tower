@@ -2,9 +2,11 @@
 // under the key of the page, so each page has its own collapsed groups.
 import { useState } from "react";
 
+import { readStored, writeStored } from "@/lib/storage";
+
 function read(key: string): string[] {
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    const parsed: unknown = JSON.parse(readStored(key) ?? "[]");
     return Array.isArray(parsed) ? (parsed as string[]) : [];
   } catch {
     return [];
@@ -19,7 +21,7 @@ export function useCollapsed(key: string, open?: string | null) {
   const [collapsed, setCollapsed] = useState(() => read(key).filter((label) => label !== open));
 
   function save(next: string[]) {
-    localStorage.setItem(key, JSON.stringify(next));
+    writeStored(key, JSON.stringify(next));
     setCollapsed(next);
   }
 

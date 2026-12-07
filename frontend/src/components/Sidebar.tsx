@@ -11,6 +11,7 @@ import { Link, NavLink, useMatch } from "react-router";
 import { containersQuery } from "@/api/queries";
 import { useCollapsed } from "@/lib/collapsed";
 import { containerLogsPath, containerPath } from "@/lib/paths";
+import { readStored, writeStored } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 
 const openKey = "wt.sidebar";
@@ -22,11 +23,11 @@ function isLargeScreen() {
 
 /** The open state of the sidebar, for the toggle button and the sidebar. */
 export function useSidebar() {
-  const [open, setOpen] = useState(() => isLargeScreen() && localStorage.getItem(openKey) !== "closed");
+  const [open, setOpen] = useState(() => isLargeScreen() && readStored(openKey) !== "closed");
 
   function toggle() {
     const next = !open;
-    if (isLargeScreen()) localStorage.setItem(openKey, next ? "open" : "closed");
+    if (isLargeScreen()) writeStored(openKey, next ? "open" : "closed");
     setOpen(next);
   }
 

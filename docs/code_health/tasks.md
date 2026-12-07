@@ -65,7 +65,7 @@ Rules:
 - [x] **5.5** `OverviewSort`, `HistoryView` and the import body from `schema.d.ts`.
 - [x] **5.6** SSE payload models in the OpenAPI doc.
 - [x] **5.7** One idle default. One notification refresh function.
-- [ ] **5.8** `lib/storage.ts`: safe `localStorage` read and write.
+- [x] **5.8** `lib/storage.ts`: safe `localStorage` read and write.
 
 ## 6. Verification
 

@@ -10,6 +10,7 @@ import type {
   PasskeyRegisterOptions,
   RegistrationCredentialIn,
 } from "@/api/types";
+import { readStored, writeStored } from "@/lib/storage";
 
 interface SignalPublicKeyCredential {
   signalAllAcceptedCredentials?: (options: {
@@ -36,24 +37,12 @@ const AUTO_PASSKEY_KEY = "wt.autoPasskey";
 
 /** True when this device starts the passkey prompt automatically on the Login page. */
 export function isAutoPasskeyEnabled(): boolean {
-  try {
-    return localStorage.getItem(AUTO_PASSKEY_KEY) === "1";
-  } catch {
-    return false;
-  }
+  return readStored(AUTO_PASSKEY_KEY) === "1";
 }
 
 /** Save or clear the automatic passkey prompt preference for this device. */
 export function setAutoPasskeyEnabled(enabled: boolean): void {
-  try {
-    if (enabled) {
-      localStorage.setItem(AUTO_PASSKEY_KEY, "1");
-    } else {
-      localStorage.removeItem(AUTO_PASSKEY_KEY);
-    }
-  } catch {
-    // Ignore storage errors in restricted browser modes.
-  }
+  writeStored(AUTO_PASSKEY_KEY, enabled ? "1" : null);
 }
 
 /** True when `value` is a non-empty unpadded Base64URL text (required by Signal API). */

@@ -24,17 +24,18 @@ import { UsageCell } from "@/components/Usage";
 import { useCollapsed } from "@/lib/collapsed";
 import { usePageTitle } from "@/lib/pageTitle";
 import { containerPath } from "@/lib/paths";
+import { readStored, writeStored } from "@/lib/storage";
 
 const SORT_KEY = "wt.overviewSort";
 const VIEW_KEY = "wt.vmChartView";
 
 function readSort(): OverviewSort {
-  const kept = localStorage.getItem(SORT_KEY);
+  const kept = readStored(SORT_KEY);
   return kept === "cpu" || kept === "memory" ? kept : "name";
 }
 
 function readView(): HistoryView {
-  return localStorage.getItem(VIEW_KEY) === "by_app" ? "by_app" : "total";
+  return readStored(VIEW_KEY) === "by_app" ? "by_app" : "total";
 }
 
 export function OverviewPage() {
@@ -44,12 +45,12 @@ export function OverviewPage() {
   const { data, error } = useQuery(sortedOverviewQuery(sort));
 
   function updateSort(next: OverviewSort) {
-    localStorage.setItem(SORT_KEY, next);
+    writeStored(SORT_KEY, next);
     setSort(next);
   }
 
   function updateView(next: HistoryView) {
-    localStorage.setItem(VIEW_KEY, next);
+    writeStored(VIEW_KEY, next);
     setView(next);
   }
 
