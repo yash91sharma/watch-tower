@@ -73,17 +73,21 @@ def parse_json[T](
 
 
 async def wait_on_rate_limit[T](call: Callable[[], Awaitable[T]]) -> T:
-    """Run `call`. On a rate limit, wait until the reset (through clock) and run it again."""
+    """Run `call`. On a rate limit, wait until the reset (through clock) and run it again.
+
+    WT waits at most MAX_RATE_LIMIT_WAITS times. It stops when the call after the last
+    wait also gets the rate limit.
+    """
     waits = 0
     while True:
         try:
             return await call()
         except RateLimitedError as error:
-            seconds = max((error.reset_at - clock.now()).total_seconds(), 0) + 1
-            log.warning("%s rate limit. WT waits %d s.", error.service, seconds)
-            await clock.sleep(seconds)
-            waits += 1
             if waits == MAX_RATE_LIMIT_WAITS:
                 raise FetchError(
                     f"{error.service} rate limit: WT stopped after {MAX_RATE_LIMIT_WAITS} waits"
                 ) from None
+            seconds = max((error.reset_at - clock.now()).total_seconds(), 0) + 1
+            log.warning("%s rate limit. WT waits %d s.", error.service, seconds)
+            await clock.sleep(seconds)
+            waits += 1

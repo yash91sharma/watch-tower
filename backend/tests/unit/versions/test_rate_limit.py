@@ -120,3 +120,32 @@ async def test_limit_with_no_reset_header_waits_one_minute(
             await github.latest("owner/app", etag=None)
 
     assert error.value.reset_at == clock.now() + timedelta(minutes=1)
+
+
+async def test_a_call_after_the_third_wait_can_finish(
+    github: GitHub, clock: FakeClock
+) -> None:
+    start = clock.now()
+    with respx.mock:
+        route = respx.get(LATEST).mock(
+            side_effect=[limited(clock, seconds=10) for _ in range(3)] + [OK]
+        )
+
+        result = await wait_on_rate_limit(lambda: github.latest("owner/app", etag=None))
+
+    assert isinstance(result, Fetched)
+    assert route.call_count == 4
+    # The first wait is to the reset (10 s + 1 s). After it, the reset is past: 1 s each.
+    assert clock.now() - start == timedelta(seconds=13)
+
+
+async def test_gives_up_when_the_call_after_the_third_wait_is_limited(
+    github: GitHub, clock: FakeClock
+) -> None:
+    with respx.mock:
+        route = respx.get(LATEST).mock(return_value=limited(clock, seconds=10))
+
+        with pytest.raises(FetchError):
+            await wait_on_rate_limit(lambda: github.latest("owner/app", etag=None))
+
+    assert route.call_count == 4

@@ -27,7 +27,7 @@ Rules:
   - **Test:** the run fails; a WT log line shows the error.
 - [x] **1.9** `wt/llm/client.py`: catch `httpx.HTTPError`.
   - **Test:** bad gzip from the LLM server gives the normal failed result.
-- [ ] **1.10** `wt/versions/fetch.py`: try again after each rate-limit wait.
+- [x] **1.10** `wt/versions/fetch.py`: try again after each rate-limit wait.
   - **Test:** limited 3 times, then OK, gives OK.
 - [ ] **1.11** `wt/net.py`: public httpcore names.
   - **Test:** ruff bans `httpcore._backends`.
