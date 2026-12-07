@@ -39,4 +39,7 @@ async def run_metrics(
         finally:
             await client.close()
 
-    await asyncio.gather(watch_settings(engine, bus, apply), poll_loop())
+    # A TaskGroup: when one task fails, it stops the other task too.
+    async with asyncio.TaskGroup() as group:
+        group.create_task(watch_settings(engine, bus, apply))
+        group.create_task(poll_loop())

@@ -15,7 +15,7 @@ Rules:
   - **Test:** 10 lost clients, then a normal client gets 200, not 429.
 - [x] **1.3** `wt/api/static.py`: a path that `resolve()` rejects is "not a file".
   - **Test:** `GET /a%00b` gives the SPA page, not 500.
-- [ ] **1.4** `wt/health/monitor.py`, `wt/metrics/worker.py`: `asyncio.TaskGroup`, not `gather`.
+- [x] **1.4** `wt/health/monitor.py`, `wt/metrics/worker.py`: `asyncio.TaskGroup`, not `gather`.
   - **Test:** when `watch_settings` fails, the poll loop stops too.
 - [ ] **1.5** `wt/main.py`: restart a crashed worker after 60 s.
   - **Test:** a worker that fails once is logged and starts again after the delay.

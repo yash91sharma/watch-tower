@@ -94,4 +94,7 @@ async def run_health(monitor: HealthMonitor, engine: Engine, bus: Bus) -> None:
     def apply(settings: Settings) -> None:
         monitor.settings = settings
 
-    await asyncio.gather(tick_loop(), watch_settings(engine, bus, apply))
+    # A TaskGroup: when one task fails, it stops the other task too.
+    async with asyncio.TaskGroup() as group:
+        group.create_task(tick_loop())
+        group.create_task(watch_settings(engine, bus, apply))

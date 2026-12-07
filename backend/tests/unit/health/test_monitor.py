@@ -169,3 +169,19 @@ async def test_on_change_gets_each_change(db_engine: Engine, clock: FakeClock) -
     )
 
     assert changes == [("web", EventKind.BECAME_UNHEALTHY)]
+
+
+class BrokenMonitor(HealthMonitor):
+    async def tick(self) -> None:
+        raise RuntimeError("tick failed")
+
+
+async def test_a_failed_tick_also_stops_the_settings_watch(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    bus = Bus()
+
+    with pytest.RaisesGroup(pytest.RaisesExc(RuntimeError, match="tick failed")):
+        await run_health(BrokenMonitor(db_engine, Settings()), db_engine, bus)
+
+    assert bus.subscriber_count == 0

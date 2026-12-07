@@ -29,9 +29,8 @@ class Polls:
     async def __call__(self, docker: DockerApi) -> bool:
         self.times.append(clock.now())
         self.clients.append(docker)
-        for count, event in self._waiters.items():
-            if len(self.times) >= count:
-                event.set()
+        for count in [count for count in self._waiters if len(self.times) >= count]:
+            self._waiters.pop(count).set()
         return self._results.pop(0) if self._results else True
 
     async def wait_for(self, count: int) -> None:
@@ -42,6 +41,10 @@ class Polls:
 
     def gaps(self) -> list[float]:
         return [(b - a).total_seconds() for a, b in zip(self.times, self.times[1:])]
+
+    def last_gap(self) -> float:
+        """The last gap. Fast: with the fake clock, the worker can poll very often."""
+        return (self.times[-1] - self.times[-2]).total_seconds()
 
 
 class Clients:
@@ -78,7 +81,7 @@ async def test_a_settings_change_changes_the_interval(
     bus.publish(Topic.SETTINGS)
     # The fake clock does not wait, so some polls can come before the settings reload.
     async with asyncio.timeout(5):
-        while polls.gaps()[-1] != 60.0:
+        while polls.last_gap() != 60.0:
             await polls.wait_for(len(polls.times) + 1)
     task.cancel()
 
@@ -108,3 +111,17 @@ async def test_a_cancel_closes_the_client(db_engine: Engine, clock: FakeClock) -
     await asyncio.gather(task, return_exceptions=True)
 
     assert [client.closed for client in clients.made] == [True]
+
+
+async def test_a_failed_poll_also_stops_the_settings_watch(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    bus = Bus()
+
+    async def broken_poll(docker: DockerApi) -> bool:
+        raise RuntimeError("poll failed")
+
+    with pytest.RaisesGroup(pytest.RaisesExc(RuntimeError, match="poll failed")):
+        await run_metrics(broken_poll, Clients(), db_engine, bus)
+
+    assert bus.subscriber_count == 0
