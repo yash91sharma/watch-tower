@@ -10,6 +10,7 @@ import { Link, NavLink, useMatch } from "react-router";
 
 import { containersQuery } from "@/api/queries";
 import { useCollapsed } from "@/lib/collapsed";
+import { containerLogsPath, containerPath } from "@/lib/paths";
 import { cn } from "@/lib/utils";
 
 const openKey = "wt.sidebar";
@@ -67,7 +68,7 @@ export function Sidebar({ id, onNavigate }: { id: string; onNavigate: () => void
               {group.containers.map((item) => (
                 <li key={item.name}>
                   <Link
-                    to={`/containers/${item.name}`}
+                    to={containerPath(item.name)}
                     onClick={onNavigate}
                     className={cn(
                       "block rounded-md px-2 py-1 break-all hover:bg-muted",
@@ -78,10 +79,10 @@ export function Sidebar({ id, onNavigate }: { id: string; onNavigate: () => void
                   </Link>
                   {item.name === current && (
                     <ul className="my-1 ml-4 border-l pl-2">
-                      <SubLink to={`/containers/${item.name}`} onNavigate={onNavigate}>
+                      <SubLink to={containerPath(item.name)} onNavigate={onNavigate}>
                         Details
                       </SubLink>
-                      <SubLink to={`/containers/${item.name}/logs`} onNavigate={onNavigate}>
+                      <SubLink to={containerLogsPath(item.name)} onNavigate={onNavigate}>
                         Logs
                       </SubLink>
                     </ul>

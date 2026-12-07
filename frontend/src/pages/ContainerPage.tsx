@@ -15,6 +15,7 @@ import { Section } from "@/components/Section";
 import { UpdateBlock } from "@/components/UpdateBlock";
 import { Button } from "@/components/ui/button";
 import { usePageTitle } from "@/lib/pageTitle";
+import { containerLogsPath } from "@/lib/paths";
 
 export function ContainerPage() {
   const { name = "" } = useParams();
@@ -27,7 +28,7 @@ export function ContainerPage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-semibold break-all">{name}</h1>
         <Button asChild variant="outline" size="sm">
-          <Link to={`/containers/${name}/logs`}>Logs</Link>
+          <Link to={containerLogsPath(name)}>Logs</Link>
         </Button>
       </div>
       {data === undefined ? <QueryPending error={error} /> : <Details container={data} />}

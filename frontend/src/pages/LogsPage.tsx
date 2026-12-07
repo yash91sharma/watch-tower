@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { useDownload } from "@/lib/download";
 import { matchingLines } from "@/lib/logs";
 import { usePageTitle } from "@/lib/pageTitle";
+import { containerPath } from "@/lib/paths";
 
 const TAIL_SIZES = [100, 500, 1000, 5000, 10000];
 
@@ -42,7 +43,7 @@ export function LogsPage() {
   return (
     <div className="space-y-3">
       <Breadcrumb
-        crumbs={[{ label: "Apps", to: "/apps" }, { label: name, to: `/containers/${name}` }, { label: "Logs" }]}
+        crumbs={[{ label: "Apps", to: "/apps" }, { label: name, to: containerPath(name) }, { label: "Logs" }]}
       />
       <h1 className="text-xl font-semibold break-all">Logs: {name}</h1>
       {/* One row: search, the view toggles, then the tail size and the download at the end. */}

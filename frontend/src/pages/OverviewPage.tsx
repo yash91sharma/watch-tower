@@ -23,6 +23,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { UsageCell } from "@/components/Usage";
 import { useCollapsed } from "@/lib/collapsed";
 import { usePageTitle } from "@/lib/pageTitle";
+import { containerPath } from "@/lib/paths";
 
 const SORT_KEY = "wt.overviewSort";
 const VIEW_KEY = "wt.vmChartView";
@@ -258,7 +259,7 @@ function GroupCard({
           {group.containers.map((item) => (
             <TableRow key={item.name}>
               <TableCell className="break-all whitespace-normal">
-                <Link className="underline underline-offset-4" to={`/containers/${item.name}`}>
+                <Link className="underline underline-offset-4" to={containerPath(item.name)}>
                   {item.name}
                 </Link>
               </TableCell>

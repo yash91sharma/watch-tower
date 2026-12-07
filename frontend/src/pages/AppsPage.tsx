@@ -20,6 +20,7 @@ import { type Usage, UsageCell, useUsage } from "@/components/Usage";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCollapsed } from "@/lib/collapsed";
 import { usePageTitle } from "@/lib/pageTitle";
+import { containerLogsPath, containerPath } from "@/lib/paths";
 import { cn } from "@/lib/utils";
 
 export function AppsPage() {
@@ -116,11 +117,11 @@ function GroupTable({
             <TableRow key={item.name} className="group even:bg-muted/30">
               <TableCell className={cn(STICKY_NAME, STICKY_ROW_TINT, "max-sm:whitespace-normal")}>
                 <div className="flex items-center gap-1 max-sm:w-36">
-                  <Link className="font-medium underline underline-offset-4 max-sm:break-all" to={`/containers/${item.name}`}>
+                  <Link className="font-medium underline underline-offset-4 max-sm:break-all" to={containerPath(item.name)}>
                     {item.name}
                   </Link>
                   <Button asChild variant="ghost" size="icon-xs">
-                    <Link to={`/containers/${item.name}/logs`} aria-label={`Logs of ${item.name}`} title="Logs">
+                    <Link to={containerLogsPath(item.name)} aria-label={`Logs of ${item.name}`} title="Logs">
                       <ScrollText aria-hidden />
                     </Link>
                   </Button>
