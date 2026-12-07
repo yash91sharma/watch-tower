@@ -21,10 +21,15 @@ MAD_SCALE = 1.4826
 MIN_SIGMA_CPU = 2.0
 MIN_SIGMA_LOAD = 0.15
 MIN_SIGMA_CORES = 0.05
+MIN_SIGMA_MEMORY = 1.0
 
 DISK_CRITICAL_PERCENT = 90.0
 SWAP_CRITICAL_PERCENT = 80.0
 ANOMALY_RECOVERY_FACTOR = 0.5
+# Container CPU with no baseline yet: alert only at this many times the cores limit.
+NO_BASELINE_CPU_FACTOR = 2.0
+# Container CPU recovers below this part of the cores limit.
+CPU_RECOVERY_FACTOR = 0.7
 
 
 @dataclass(frozen=True)
@@ -128,8 +133,19 @@ def _eval_cap_and_anomaly(
     floor: float,
     min_sigma: float,
     rules: PresetRules,
+    min_samples: int = BASELINE_MIN_SAMPLES,
+    max_window: int | None = None,
+    rise: float | None = None,
 ) -> SignalEval:
-    base = _baseline_slice(values, min_sigma=min_sigma)
+    """A CRITICAL alert above the cap, or a NORMAL alert above the floor and the
+    baseline. The anomaly margin above the median is `rise`, else z-threshold sigmas.
+    """
+    base = _baseline_slice(
+        values, min_sigma=min_sigma, min_samples=min_samples, max_window=max_window
+    )
+    margin = 0.0
+    if base is not None:
+        margin = rules.z_threshold * base.sigma if rise is None else rise
     trig_tail = _tail(values, rules.trigger_minutes)
     finding: SignalFinding | None = None
     if trig_tail is not None:
@@ -145,7 +161,7 @@ def _eval_cap_and_anomaly(
                 duration_minutes=rules.trigger_minutes,
             )
         elif base is not None:
-            anom_bound = base.median + rules.z_threshold * base.sigma
+            anom_bound = base.median + margin
             if all(value >= floor and value >= anom_bound for value in trig_tail):
                 finding = SignalFinding(
                     kind=kind,
@@ -163,9 +179,7 @@ def _eval_cap_and_anomaly(
         if base is None:
             recovered = True
         else:
-            rec_bound = (
-                base.median + ANOMALY_RECOVERY_FACTOR * rules.z_threshold * base.sigma
-            )
+            rec_bound = base.median + ANOMALY_RECOVERY_FACTOR * margin
             recovered = all(value < floor or value < rec_bound for value in rec_tail)
     return SignalEval(triggered=finding, recovered=recovered)
 
@@ -198,55 +212,18 @@ def eval_vm_load(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
 
 def eval_vm_memory(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
     """Evaluate VM Memory % against hard cap and sharp rise above 6-hour median."""
-    values: list[float | None] = [point.mem_percent for point in points]
-    base = _baseline_slice(
-        values,
-        min_sigma=1.0,
+    return _eval_cap_and_anomaly(
+        kind=AlertKind.VM_MEMORY,
+        values=[point.mem_percent for point in points],
+        cap=rules.vm_mem_cap,
+        recover=rules.vm_mem_recover,
+        floor=rules.vm_mem_rise_floor,
+        min_sigma=MIN_SIGMA_MEMORY,
+        rules=rules,
         min_samples=SHORT_BASELINE_MIN_SAMPLES,
         max_window=MEM_RISE_WINDOW_MINUTES,
+        rise=rules.vm_mem_rise_delta,
     )
-    trig_tail = _tail(values, rules.trigger_minutes)
-    finding: SignalFinding | None = None
-    if trig_tail is not None:
-        latest = trig_tail[-1]
-        if all(value >= rules.vm_mem_cap for value in trig_tail):
-            finding = SignalFinding(
-                kind=AlertKind.VM_MEMORY,
-                severity=Severity.CRITICAL,
-                trigger=AlertTrigger.THRESHOLD,
-                current=latest,
-                baseline=base.median if base is not None else None,
-                cap=rules.vm_mem_cap,
-                duration_minutes=rules.trigger_minutes,
-            )
-        elif base is not None:
-            rise_bound = base.median + rules.vm_mem_rise_delta
-            if all(
-                value >= rules.vm_mem_rise_floor and value >= rise_bound
-                for value in trig_tail
-            ):
-                finding = SignalFinding(
-                    kind=AlertKind.VM_MEMORY,
-                    severity=Severity.NORMAL,
-                    trigger=AlertTrigger.ANOMALY,
-                    current=latest,
-                    baseline=base.median,
-                    cap=rules.vm_mem_cap,
-                    duration_minutes=rules.trigger_minutes,
-                )
-
-    rec_tail = _tail(values, rules.recovery_minutes)
-    recovered = False
-    if rec_tail is not None and all(value < rules.vm_mem_recover for value in rec_tail):
-        if base is None:
-            recovered = True
-        else:
-            rec_bound = base.median + ANOMALY_RECOVERY_FACTOR * rules.vm_mem_rise_delta
-            recovered = all(
-                value < rules.vm_mem_rise_floor or value < rec_bound
-                for value in rec_tail
-            )
-    return SignalEval(triggered=finding, recovered=recovered)
 
 
 def eval_vm_disk(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
@@ -329,20 +306,23 @@ def eval_container_cpu(
                     duration_minutes=rules.container_cpu_minutes,
                     container_name=name,
                 )
-        elif all(value >= rules.container_cpu_cores * 2.0 for value in trig_tail):
+        elif all(
+            value >= rules.container_cpu_cores * NO_BASELINE_CPU_FACTOR
+            for value in trig_tail
+        ):
             finding = SignalFinding(
                 kind=AlertKind.CONTAINER_CPU,
                 severity=Severity.NORMAL,
                 trigger=AlertTrigger.THRESHOLD,
                 current=latest,
                 baseline=None,
-                cap=rules.container_cpu_cores * 2.0,
+                cap=rules.container_cpu_cores * NO_BASELINE_CPU_FACTOR,
                 duration_minutes=rules.container_cpu_minutes,
                 container_name=name,
             )
     rec_tail = _tail(cores_series, rules.recovery_minutes)
     recovered = rec_tail is not None and all(
-        value < rules.container_cpu_cores * 0.7 for value in rec_tail
+        value < rules.container_cpu_cores * CPU_RECOVERY_FACTOR for value in rec_tail
     )
     return SignalEval(triggered=finding, recovered=recovered)
 

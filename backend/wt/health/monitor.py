@@ -95,7 +95,7 @@ async def run_health(monitor: HealthMonitor, engine: Engine, bus: Bus) -> None:
             await clock.sleep(TICK_SECONDS)
             await monitor.tick()
 
-    def apply(settings: Settings) -> None:
+    async def apply(settings: Settings) -> None:
         monitor.settings = settings
 
     # A TaskGroup: when one task fails, it stops the other task too.

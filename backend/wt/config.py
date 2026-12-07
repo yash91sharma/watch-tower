@@ -10,7 +10,7 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal, get_args
 
@@ -233,10 +233,10 @@ def write_settings(session: Session, settings: Settings) -> None:
 
 
 async def watch_settings(
-    engine: Engine, bus: Bus, on_change: Callable[[Settings], None]
+    engine: Engine, bus: Bus, on_change: Callable[[Settings], Awaitable[None]]
 ) -> None:
-    """Reload settings on every `Topic.SETTINGS` event and pass them to `on_change`."""
+    """Reload settings on every `Topic.SETTINGS` event and await `on_change` with them."""
     with bus.subscribe([Topic.SETTINGS]) as subscription:
         while True:
             await subscription.get()
-            on_change(await asyncio.to_thread(load_settings, engine))
+            await on_change(await asyncio.to_thread(load_settings, engine))

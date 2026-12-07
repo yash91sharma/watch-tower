@@ -24,7 +24,7 @@ async def run_metrics(
     """Run until WT stops it (task cancel)."""
     interval = (await asyncio.to_thread(load_settings, engine)).metrics_interval_seconds
 
-    def apply(settings: Settings) -> None:
+    async def apply(settings: Settings) -> None:
         nonlocal interval
         interval = settings.metrics_interval_seconds
 

@@ -44,7 +44,7 @@ Rules:
 - [x] **3.2** One origin check (comparison test first).
 - [x] **3.3** One copy of the safe methods, cookie attributes and 429 text. The push-token Bearer parse is stricter: ask the admin (D3).
 - [x] **3.4** One Disk I/O sum, `VM_OVERHEAD_LABEL`, CPU cores fallback and alert keys.
-- [ ] **3.5** `eval_vm_memory` uses `_eval_cap_and_anomaly` (comparison test first). Named factors. `run_alerts` uses `watch_settings`.
+- [x] **3.5** `eval_vm_memory` uses `_eval_cap_and_anomaly` (comparison test first). Named factors. `run_alerts` uses `watch_settings`.
 - [ ] **3.6** LLM client: one `strip_text`, one reply model, one httpx client setup.
 - [ ] **3.7** `wt notify` and `POST /api/push/send` use one send function.
 

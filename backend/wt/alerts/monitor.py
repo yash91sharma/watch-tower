@@ -32,7 +32,7 @@ from wt.alerts.detect import (
 from wt.alerts.presets import PresetRules, preset_rules
 from wt.alerts.triage import MAX_LOG_LINES, triage_alert
 from wt.bus import Bus, Topic
-from wt.config import Env, Settings, load_settings
+from wt.config import Env, Settings, watch_settings
 from wt.db import LOCAL_HOST_ID
 from wt.db.models import (
     AlertKind,
@@ -465,8 +465,4 @@ class AlertMonitor:
 
 async def run_alerts(monitor: AlertMonitor, engine: Engine, bus: Bus) -> None:
     """Keep `monitor.settings` in sync with settings changes."""
-    with bus.subscribe([Topic.SETTINGS]) as subscription:
-        while True:
-            await subscription.get()
-            settings = await asyncio.to_thread(load_settings, engine)
-            await monitor.apply_settings(settings)
+    await watch_settings(engine, bus, monitor.apply_settings)

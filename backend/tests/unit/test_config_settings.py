@@ -1,5 +1,6 @@
 """Tests for the UI settings in wt.config."""
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -7,7 +8,9 @@ from pydantic import ValidationError
 from sqlalchemy import Engine
 from sqlmodel import Session
 
-from wt.config import Settings, load_settings, save_settings
+from tests.wait import wait_until
+from wt.bus import Bus, Topic
+from wt.config import Settings, load_settings, save_settings, watch_settings
 from wt.db.models import Setting
 
 
@@ -125,3 +128,24 @@ def test_the_upper_limits_save_and_load(db_engine: Engine) -> None:
     save_settings(db_engine, settings)
 
     assert load_settings(db_engine) == settings
+
+
+@pytest.mark.anyio
+async def test_watch_settings_awaits_the_change_with_the_new_settings(
+    db_engine: Engine,
+) -> None:
+    bus, seen = Bus(), asyncio.Queue[Settings]()
+
+    async def on_change(settings: Settings) -> None:
+        await seen.put(settings)
+
+    task = asyncio.create_task(watch_settings(db_engine, bus, on_change))
+    await wait_until(lambda: bus.subscriber_count == 1)
+    save_settings(db_engine, Settings(metrics_interval_seconds=60))
+    bus.publish(Topic.SETTINGS)
+
+    async with asyncio.timeout(5):
+        changed = await seen.get()
+    task.cancel()
+
+    assert changed.metrics_interval_seconds == 60
