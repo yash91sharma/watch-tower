@@ -24,6 +24,7 @@ def test_no_admin_makes_a_token_and_logs_it_once(
     token.check(token.value)
     token.check("wrong")
     assert caplog.text.count(token.value) == 1
+    assert "No admin is set up. Open WT and use this setup token: " in caplog.text
 
 
 def test_token_stays_the_same_until_use(db_engine: Engine) -> None:
@@ -51,6 +52,7 @@ def test_token_fails_after_use(db_engine: Engine) -> None:
     token.use()
 
     assert token.value is None
+    assert token.pending_secret is None
     assert token.check(value) is False
 
 

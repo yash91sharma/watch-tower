@@ -38,7 +38,13 @@ from webauthn.helpers.structs import (
 
 from wt import clock
 from wt.db.models import Passkey
-from wt.net import format_origin, parse_http_url
+from wt.net import (
+    OriginError,
+    OriginProblem,
+    check_request_origin,
+    format_origin,
+    parse_http_url,
+)
 
 MAX_PASSKEYS = 20
 CHALLENGE_BYTES = 32
@@ -47,6 +53,11 @@ MAX_PENDING_CHALLENGES = 16
 RP_NAME = "Watch Tower"
 ADMIN_USER_NAME = "admin"
 ADMIN_DISPLAY_NAME = "Watch Tower Admin"
+_ORIGIN_ERRORS: dict[OriginProblem, str] = {
+    "origin": "Give a valid Origin header.",
+    "host": "Give a valid Host header.",
+    "match": "Origin does not match Host.",
+}
 
 ChallengeKind = Literal["register", "login"]
 
@@ -113,15 +124,11 @@ def rp_id_from_host(host: str | None) -> str | None:
 
 def webauthn_origin(origin: str | None, host: str | None) -> tuple[str, str]:
     """Validate `Origin` and `Host` headers and return `(rp_id, expected_origin)`."""
-    parsed = parse_http_url(origin or "")
-    if parsed is None or parsed.path or parsed.hostname is None:
-        raise PasskeyError("Give a valid Origin header.")
-    host_parsed = parse_http_url(f"{parsed.scheme}://{host or ''}")
-    if host_parsed is None or host_parsed.path:
-        raise PasskeyError("Give a valid Host header.")
+    try:
+        parsed = check_request_origin(origin, host)
+    except OriginError as error:
+        raise PasskeyError(_ORIGIN_ERRORS[error.reason]) from None
     expected_origin = format_origin(parsed)
-    if expected_origin != format_origin(host_parsed):
-        raise PasskeyError("Origin does not match Host.")
     rp_id = rp_id_from_host(parsed.hostname)
     if rp_id is None:
         raise PasskeyError("Passkeys need a domain name, not an IP address.")

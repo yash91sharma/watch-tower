@@ -32,8 +32,17 @@ def test_clear_browser_and_legacy_cookies() -> None:
     clear_legacy_cookie(response)
 
     cookies = response.headers.getlist("set-cookie")
-    assert any(c.startswith('wt_browser="";') and "Max-Age=0" in c for c in cookies)
-    assert any(c.startswith('wt_session="";') and "Max-Age=0" in c for c in cookies)
+    assert [cookie.split(";", 1)[0] for cookie in cookies] == [
+        'wt_browser=""',
+        'wt_session=""',
+    ]
+    # The browser deletes a cookie only if the attributes match the set cookie.
+    for cookie in cookies:
+        assert "Max-Age=0" in cookie
+        assert "HttpOnly" in cookie
+        assert "Secure" in cookie
+        assert "SameSite=strict" in cookie
+        assert "Path=/;" in cookie or cookie.endswith("Path=/")
 
 
 def test_bearer_token_parsing() -> None:

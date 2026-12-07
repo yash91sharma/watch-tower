@@ -8,8 +8,12 @@ import httpx
 import pytest
 
 from wt.net import (
+    OriginError,
     _SafeNetworkBackend,  # pyright: ignore[reportPrivateUsage]
+    check_request_origin,
+    format_origin,
     is_safe_outbound_url,
+    parse_http_url,
     resolve_safe_ip,
     safe_async_transport,
     same_origin,
@@ -244,3 +248,112 @@ async def test_safe_network_backend_sleeps_with_the_inner_backend() -> None:
     await _SafeNetworkBackend(Inner()).sleep(0.5)
 
     assert slept == [0.5]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost",
+        "http://LOCALHOST.",
+        "http://app.localhost",
+        "http://app.LOCALHOST",
+    ],
+)
+def test_localhost_names_are_blocked_by_name(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when the DNS gives a public IP for the name."""
+    names = ["localhost", "localhost.", "LOCALHOST.", "app.localhost", "app.LOCALHOST"]
+    monkeypatch.setattr(
+        socket, "getaddrinfo", fake_resolve({name: ["93.184.216.34"] for name in names})
+    )
+
+    assert is_safe_outbound_url(url, require_dns=False) is False
+
+
+def test_resolve_safe_ip_fails_closed_when_the_docker_host_does_not_resolve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", fake_resolve({}))
+
+    assert resolve_safe_ip("10.0.0.5", "tcp://missing-proxy:2375") is None
+
+
+def test_parse_http_url_allows_a_query_only_when_asked() -> None:
+    assert parse_http_url("https://push.example.com/send?x=1") is None
+    assert parse_http_url("https://push.example.com/send?x=1", allow_query=True)
+
+
+@pytest.mark.anyio
+async def test_a_request_through_the_safe_transport_to_the_docker_host_is_blocked() -> (
+    None
+):
+    async with httpx.AsyncClient(
+        transport=safe_async_transport("tcp://172.20.0.2:2375")
+    ) as client:
+        with pytest.raises(httpx.ConnectError, match="Blocked outbound host"):
+            await client.get("http://172.20.0.2:2375/")
+
+
+@pytest.mark.anyio
+async def test_safe_network_backend_gives_the_options_to_the_inner_backend() -> None:
+    calls: list[tuple[str, int, float | None, str | None, object]] = []
+    option = (socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+
+    class Inner(httpcore.AsyncNetworkBackend):
+        async def connect_tcp(
+            self,
+            host: str,
+            port: int,
+            timeout: float | None = None,
+            local_address: str | None = None,
+            socket_options: object = None,
+        ) -> httpcore.AsyncNetworkStream:
+            calls.append((host, port, timeout, local_address, socket_options))
+            raise httpcore.ConnectError("stop")
+
+    with pytest.raises(httpcore.ConnectError, match="stop"):
+        await _SafeNetworkBackend(Inner()).connect_tcp(
+            "10.0.0.5", 80, timeout=3, local_address="10.0.0.1", socket_options=[option]
+        )
+
+    assert calls == [("10.0.0.5", 80, 3, "10.0.0.1", [option])]
+
+
+@pytest.mark.parametrize(
+    ("origin", "host", "expected"),
+    [
+        ("https://wt.example.com", "wt.example.com", "https://wt.example.com"),
+        ("https://WT.example.com", "wt.example.com:443", "https://wt.example.com"),
+        ("https://wt:8443", "wt:8443", "https://wt:8443"),
+        ("http://localhost:5173", "localhost:5173", "http://localhost:5173"),
+    ],
+)
+def test_check_request_origin_accepts_an_origin_that_matches_the_host(
+    origin: str, host: str, expected: str
+) -> None:
+    assert format_origin(check_request_origin(origin, host)) == expected
+
+
+@pytest.mark.parametrize(
+    ("origin", "host", "reason"),
+    [
+        (None, "wt", "origin"),
+        ("", "wt", "origin"),
+        ("null", "wt", "origin"),
+        ("https://wt/path", "wt", "origin"),
+        ("https://wt", None, "host"),
+        ("https://wt", "", "host"),
+        ("https://wt", "bad host", "host"),
+        ("https://wt", "wt/path", "host"),
+        ("https://evil.example.com", "wt", "match"),
+        ("https://wt:8443", "wt", "match"),
+    ],
+)
+def test_check_request_origin_gives_the_reason_of_a_failure(
+    origin: str | None, host: str | None, reason: str
+) -> None:
+    with pytest.raises(OriginError) as caught:
+        check_request_origin(origin, host)
+
+    assert caught.value.reason == reason

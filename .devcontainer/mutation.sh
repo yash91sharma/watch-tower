@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Mutation test (task 16.23, run by hand): mutmut on wt/versions, wt/health and wt/notify (see
-# [tool.mutmut] in backend/pyproject.toml). Run it in wt_dev. It fails if the score is < 80%.
+# Mutation test (task 16.23, run by hand): mutmut on wt/versions, wt/health, wt/notify and the
+# security code (see [tool.mutmut] in backend/pyproject.toml). Run it in wt_dev. It fails if
+# the score is < 80%.
 # A timeout counts as killed. See the survived mutants with: uv run mutmut results
 set -euo pipefail
 cd /workspace/backend
+# mutmut runs the tests in backend/mutants, where the pytest path "../e2e" is wrong.
+export PYTHONPATH=/workspace/e2e
 
 rm -rf mutants
 uv run mutmut run

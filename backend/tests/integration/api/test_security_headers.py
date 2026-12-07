@@ -62,6 +62,7 @@ async def test_csrf_blocks_cross_origin_and_same_site_mutations(
     response = await user_client.post("/api/checks", headers=headers)
 
     assert response.status_code == 403
+    assert response.json()["detail"] == "Cross-origin request is not allowed"
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["cache-control"] == "no-store, private"
 
@@ -98,6 +99,7 @@ async def test_csrf_blocks_non_json_content_type_on_api_mutation(
     )
 
     assert response.status_code == 415
+    assert response.json()["detail"] == "Use Content-Type: application/json"
     assert response.headers["x-content-type-options"] == "nosniff"
 
 
@@ -113,3 +115,14 @@ async def test_csrf_does_not_block_bearer_push_send(
 
     # Reaches push route auth check (401 when WT_PUSH_TOKEN is unset), not 403 CSRF.
     assert response.status_code == 401
+
+
+@pytest.mark.anyio
+async def test_csrf_allows_json_with_parameters(user_client: httpx.AsyncClient) -> None:
+    response = await user_client.post(
+        "/api/auth/logout",
+        content=b"{}",
+        headers={"Content-Type": "application/json; charset=utf-8; x=1"},
+    )
+
+    assert response.status_code == 204

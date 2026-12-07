@@ -10,7 +10,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from wt.api.deps import is_api_path
 from wt.api.errors import error_response
-from wt.net import format_origin, parse_http_url
+from wt.net import OriginError, check_request_origin
 
 CSP = (
     b"default-src 'self'; img-src 'self' data:; "
@@ -29,16 +29,6 @@ _CSRF_EXEMPT_PATHS = frozenset({"/api/push/send"})
 _ALLOWED_FETCH_SITES = frozenset({"same-origin", "none"})
 
 
-def _origin_matches_host(origin: str, host: str) -> bool:
-    parsed = parse_http_url(origin)
-    if parsed is None or parsed.path or parsed.hostname is None:
-        return False
-    host_parsed = parse_http_url(f"{parsed.scheme}://{host}")
-    if host_parsed is None or host_parsed.path:
-        return False
-    return format_origin(parsed) == format_origin(host_parsed)
-
-
 def _csrf_error(scope: Scope) -> Response | None:
     """Reject cross-origin, same-site, and non-JSON mutations on cookie-auth API routes."""
     method = str(scope.get("method", "GET")).upper()
@@ -50,8 +40,11 @@ def _csrf_error(scope: Scope) -> Response | None:
     if fetch_site is not None and fetch_site.lower() not in _ALLOWED_FETCH_SITES:
         return error_response(403, "Cross-origin request is not allowed")
     origin = headers.get("origin")
-    if origin is not None and not _origin_matches_host(origin, headers.get("host", "")):
-        return error_response(403, "Cross-origin request is not allowed")
+    if origin is not None:
+        try:
+            check_request_origin(origin, headers.get("host"))
+        except OriginError:
+            return error_response(403, "Cross-origin request is not allowed")
     content_type = headers.get("content-type")
     if content_type is not None:
         media_type = content_type.split(";", 1)[0].strip().lower()

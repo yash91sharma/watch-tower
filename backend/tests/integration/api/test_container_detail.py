@@ -112,7 +112,10 @@ async def test_container_with_no_update(
 async def test_unknown_or_excluded_gives_404(
     ctx: AppContext, user_client: httpx.AsyncClient, name: str
 ) -> None:
-    assert (await user_client.get(f"/api/containers/{name}")).status_code == 404
+    response = await user_client.get(f"/api/containers/{name}")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == f"No container {name!r}"
 
 
 async def test_gone_container_gives_404(
@@ -120,7 +123,10 @@ async def test_gone_container_gives_404(
 ) -> None:
     ctx.inventory.remove("db", "id-db")
 
-    assert (await user_client.get("/api/containers/db")).status_code == 404
+    response = await user_client.get("/api/containers/db")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "No container 'db'"
 
 
 def test_each_event_kind_has_a_label() -> None:

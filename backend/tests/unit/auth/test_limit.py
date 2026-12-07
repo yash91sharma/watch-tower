@@ -90,3 +90,12 @@ def test_window_limit_blocks_after_max_calls_and_recovers(clock: FakeClock) -> N
 
     clock.advance(50)
     assert limit.take() is None
+
+
+def test_window_limit_waits_at_least_1_second(clock: FakeClock) -> None:
+    limit = WindowLimit(max_calls=1, window=timedelta(seconds=60))
+
+    assert limit.take() is None
+    clock.advance(59.5)
+
+    assert limit.take() == 1

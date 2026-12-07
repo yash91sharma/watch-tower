@@ -65,9 +65,11 @@ async def test_dummy_route_gives_401_with_missing_or_mismatched_half(
 
     # Mismatched cookie -> 401.
     client.cookies.set(sessions.BROWSER_COOKIE, sessions.new_browser_token())
-    assert (
-        await client.get("/api/test/dummy", headers={"Authorization": f"Bearer {tab}"})
-    ).status_code == 401
+    response = await client.get(
+        "/api/test/dummy", headers={"Authorization": f"Bearer {tab}"}
+    )
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Log in first"
 
 
 @pytest.mark.anyio

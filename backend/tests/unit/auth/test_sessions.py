@@ -41,6 +41,9 @@ def test_browser_token_validation() -> None:
     assert sessions.is_valid_browser_token(None) is False
     assert sessions.is_valid_browser_token("") is False
     assert sessions.is_valid_browser_token("short") is False
+    assert sessions.is_valid_browser_token("x" * 31) is False
+    assert sessions.is_valid_browser_token("x" * 32) is True
+    assert sessions.is_valid_browser_token("x" * 128) is True
     assert sessions.is_valid_browser_token("x" * 129) is False
 
 

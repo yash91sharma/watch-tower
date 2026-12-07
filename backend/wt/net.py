@@ -9,6 +9,7 @@ import asyncio
 import socket
 from collections.abc import Iterable
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, ip_address
+from typing import Literal
 from urllib.parse import SplitResult, urlsplit
 
 import httpcore
@@ -56,6 +57,33 @@ def same_origin(first: str, second: str) -> bool:
     if left is None or right is None:
         return False
     return _origin(left) == _origin(right)
+
+
+OriginProblem = Literal["origin", "host", "match"]
+
+
+class OriginError(ValueError):
+    """The Origin header is not valid, the Host header is not valid, or they differ."""
+
+    def __init__(self, reason: OriginProblem) -> None:
+        super().__init__(reason)
+        self.reason: OriginProblem = reason
+
+
+def check_request_origin(origin: str | None, host: str | None) -> SplitResult:
+    """The parsed `Origin` header if it is a bare HTTP(S) origin that matches `Host`.
+
+    The CSRF check and the passkey check use it. Raises OriginError.
+    """
+    parsed = parse_http_url(origin or "")
+    if parsed is None or parsed.path or parsed.hostname is None:
+        raise OriginError("origin")
+    host_parsed = parse_http_url(f"{parsed.scheme}://{host or ''}")
+    if host_parsed is None or host_parsed.path:
+        raise OriginError("host")
+    if format_origin(parsed) != format_origin(host_parsed):
+        raise OriginError("match")
+    return parsed
 
 
 def is_safe_outbound_url(

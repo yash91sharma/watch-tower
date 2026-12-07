@@ -34,6 +34,7 @@ def test_provisioning_uri_has_the_issuer() -> None:
     assert parsed.netloc == "totp"
     assert query["issuer"] == ["Watch Tower"]
     assert query["secret"] == ["JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"]
+    assert parsed.path == "/Watch%20Tower:admin"
 
 
 @pytest.mark.parametrize("steps", [-1, 0, 1])
@@ -93,3 +94,13 @@ def test_qr_svg_is_a_standalone_svg_document() -> None:
 
     assert svg.startswith("<svg")
     assert 'xmlns="http://www.w3.org/2000/svg"' in svg
+
+
+def test_a_code_in_the_middle_of_a_step_gives_the_whole_step(clock: FakeClock) -> None:
+    clock.advance(31 - clock.now().timestamp() % 30)
+    secret = totp.new_secret()
+
+    step = totp.verify(secret, code_at(secret, clock, 0), last_step=None)
+
+    assert step == current_step(clock)
+    assert isinstance(step, int)
