@@ -322,3 +322,26 @@ async def test_on_minute_saved_callback_runs_with_cores(
     clock.advance(60)
     await sampler.poll(docker)
     assert seen == [2]
+
+
+async def test_a_failed_on_minute_saved_is_logged_and_the_poll_continues(
+    db_engine: Engine,
+    docker: FakeDocker,
+    vm_root: Path,
+    tmp_path: Path,
+    clock: FakeClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def broken(cores: int) -> None:
+        raise RuntimeError("alerts failed")
+
+    inventory = Inventory(db_engine)
+    sampler = Sampler(
+        db_engine, inventory, Bus(), tmp_path, vm_root, on_minute_saved=broken
+    )
+    await sampler.poll(docker)
+    clock.advance(60)
+
+    assert await sampler.poll(docker) is True
+    assert "The check after the saved minute stopped with an error" in caplog.text
+    assert "alerts failed" in caplog.text

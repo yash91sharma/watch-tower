@@ -21,7 +21,7 @@ Rules:
   - **Test:** a worker that fails once is logged and starts again after the delay.
 - [x] **1.6** `wt/docker/connection.py`: set `connected=False` on an unexpected error.
   - **Test:** a listener error gives `connected` false.
-- [ ] **1.7** Sampler alert check and Docker health notify: catch and log errors.
+- [x] **1.7** Sampler alert check and Docker health notify: catch and log errors.
   - **Test:** a failed side effect is logged; the next poll or event runs.
 - [ ] **1.8** `wt/versions/check.py`: log a failed "Check now" run.
   - **Test:** the run fails; a WT log line shows the error.

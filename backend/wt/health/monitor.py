@@ -68,7 +68,11 @@ class HealthMonitor:
         log.info("Container %s: %s", name, kind.value)
         await asyncio.to_thread(_save_event, self._engine, name, kind, time)
         if self._on_change is not None:
-            await self._on_change(name, kind)
+            try:
+                await self._on_change(name, kind)
+            except Exception:
+                # A failed notification must not stop the Docker events or the ticks.
+                log.exception("The notification for %s stopped with an error", name)
 
 
 def _save_event(engine: Engine, name: str, kind: EventKind, time: datetime) -> None:

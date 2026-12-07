@@ -185,3 +185,22 @@ async def test_a_failed_tick_also_stops_the_settings_watch(
         await run_health(BrokenMonitor(db_engine, Settings()), db_engine, bus)
 
     assert bus.subscriber_count == 0
+
+
+async def test_a_failed_on_change_is_logged_and_the_event_is_saved(
+    db_engine: Engine, clock: FakeClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    add_container(db_engine)
+
+    async def broken(name: str, kind: EventKind) -> None:
+        raise RuntimeError("notify failed")
+
+    monitor = HealthMonitor(db_engine, Settings(), on_change=broken)
+
+    await monitor.on_event(
+        DockerEvent("health_status", "id-1", "web", clock.now(), "unhealthy")
+    )
+
+    assert event_rows(db_engine) == [("web", EventKind.BECAME_UNHEALTHY)]
+    assert "The notification for web stopped with an error" in caplog.text
+    assert "notify failed" in caplog.text

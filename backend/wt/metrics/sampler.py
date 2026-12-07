@@ -99,7 +99,13 @@ class Sampler:
                         (item.cpus for item in self.containers.values()), default=0
                     )
                 )
-                await self._on_minute_saved(cores)
+                try:
+                    await self._on_minute_saved(cores)
+                except Exception:
+                    # A failed check (for example the alerts) must not stop the metrics.
+                    log.exception(
+                        "The check after the saved minute stopped with an error"
+                    )
         minute = self._minute = self._minute or _Minute(start)
 
         docker_ok = await self._poll_containers(docker)
