@@ -4,8 +4,9 @@ import logging
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from wt.api.deps import (
@@ -310,13 +311,13 @@ def logout(
     request: Request,
     ctx: Ctx,
     response: Response,
-    all: bool = False,
+    all_sessions: Annotated[bool, Query(alias="all")] = False,
     wt_browser: BrowserCookie = None,
 ) -> None:
     """Delete the current tab session (or all sessions with ?all=true)."""
     tab_token = bearer_token(request.headers.get("authorization"))
     if wt_browser is not None and tab_token is not None:
-        if all:
+        if all_sessions:
             if (
                 sessions.get_valid_session(ctx.engine, wt_browser, tab_token)
                 is not None
