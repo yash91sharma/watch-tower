@@ -69,5 +69,5 @@ Rules:
 
 ## 6. Verification
 
-- [ ] **6.1** `.devcontainer/check.sh` passes.
-- [ ] **6.2** The E2E run in the test containers passes with no baseline update.
+- [x] **6.1** `.devcontainer/check.sh` passes.
+- [x] **6.2** The E2E run in the test containers passes with no baseline update.
