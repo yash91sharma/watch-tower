@@ -4,8 +4,7 @@ import { render } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 
 import { onUnauthorized } from "@/api/client";
-import { clearSessionCache } from "@/api/queries";
-import { clearTabToken, safeReturnPath } from "@/lib/sessionLock";
+import { lockToLogin, safeReturnPath } from "@/lib/sessionLock";
 import { routes } from "@/routes";
 
 // Same 401 handler as in App.tsx.
@@ -14,9 +13,7 @@ export function renderRoute(path: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   onUnauthorized(() => {
     const from = safeReturnPath(router.state.location.pathname + router.state.location.search);
-    clearTabToken();
-    clearSessionCache(queryClient);
-    void router.navigate("/login", { replace: true, state: { from } });
+    lockToLogin(queryClient, (to, options) => router.navigate(to, options), { from });
   });
   const result = render(
     <QueryClientProvider client={queryClient}>

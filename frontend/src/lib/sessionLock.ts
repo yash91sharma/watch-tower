@@ -1,8 +1,10 @@
 // Per-tab session lock: RAM-only tab token, activity-driven keepalive, visibility privacy cover,
 // wall-clock idle and background timeout checks, and best-effort pagehide logout.
+import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { api } from "@/api/client";
+import { clearSessionCache } from "@/api/queries";
 
 const KEEPALIVE_INTERVAL_MS = 60_000;
 const IDLE_CHECK_INTERVAL_MS = 15_000;
@@ -26,6 +28,23 @@ export function setTabToken(token: string | null): void {
 /** Remove the tab's Bearer token from RAM. */
 export function clearTabToken(): void {
   tabToken = null;
+}
+
+/** The router state of the Login page. */
+export interface LoginState {
+  from?: string;
+  skipAutoPasskey?: boolean;
+}
+
+/** Lock the tab: clear the RAM token and all cached session data, then open Login. */
+export function lockToLogin(
+  queryClient: QueryClient,
+  navigate: (to: "/login", options: { replace: true; state: LoginState }) => unknown,
+  state: LoginState,
+): void {
+  clearTabToken();
+  clearSessionCache(queryClient);
+  void navigate("/login", { replace: true, state });
 }
 
 /** Mark that the admin clicked Log out, so AuthGuard resets the post-login path to "/". */

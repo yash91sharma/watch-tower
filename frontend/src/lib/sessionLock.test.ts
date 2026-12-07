@@ -2,9 +2,13 @@ import { act, renderHook } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { QueryClient } from "@tanstack/react-query";
+
+import { authStateQuery } from "@/api/queries";
 import {
   clearTabToken,
   getTabToken,
+  lockToLogin,
   safeReturnPath,
   setTabToken,
   useSessionLock,
@@ -255,4 +259,18 @@ test("periodic timer sends keepalive after earlier activity and pageshow verifie
   });
   expect(keepalives).toBe(2);
   expect(result.current.covered).toBe(false);
+});
+
+test("lockToLogin clears the token and the session cache, then opens Login with the state", () => {
+  setTabToken("tab-token");
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(["overview"], { secret: true });
+  const navigate = vi.fn();
+
+  lockToLogin(queryClient, navigate, { from: "/settings" });
+
+  expect(getTabToken()).toBeNull();
+  expect(queryClient.getQueryData(["overview"])).toBeUndefined();
+  expect(queryClient.getQueryData(authStateQuery.queryKey)?.logged_in).toBe(false);
+  expect(navigate).toHaveBeenCalledWith("/login", { replace: true, state: { from: "/settings" } });
 });

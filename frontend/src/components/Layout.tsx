@@ -4,7 +4,7 @@ import { LogOut, PanelLeft } from "lucide-react";
 import { useCallback, useId, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 
-import { authStateQuery, clearSessionCache } from "@/api/queries";
+import { authStateQuery } from "@/api/queries";
 import { version } from "../../package.json";
 
 import { api, unwrap } from "@/api/client";
@@ -13,7 +13,7 @@ import { Logo } from "@/components/Logo";
 import { NotificationBell } from "@/components/NotificationBell";
 import { Sidebar, useSidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
-import { clearTabToken, markManualLogout, safeReturnPath, useSessionLock } from "@/lib/sessionLock";
+import { lockToLogin, markManualLogout, safeReturnPath, useSessionLock } from "@/lib/sessionLock";
 
 const DEFAULT_IDLE_SECONDS = 300;
 
@@ -27,10 +27,7 @@ export function Layout() {
   const idleTimeoutSeconds = authState.data?.idle_timeout_seconds ?? DEFAULT_IDLE_SECONDS;
 
   const lockSession = useCallback(() => {
-    const from = safeReturnPath(location.pathname + location.search);
-    clearTabToken();
-    clearSessionCache(queryClient);
-    void navigate("/login", { replace: true, state: { from } });
+    lockToLogin(queryClient, navigate, { from: safeReturnPath(location.pathname + location.search) });
   }, [location.pathname, location.search, navigate, queryClient]);
 
   const { covered } = useSessionLock({ idleTimeoutSeconds, onLock: lockSession });
@@ -41,9 +38,7 @@ export function Layout() {
     },
     onSuccess: () => {
       markManualLogout();
-      clearTabToken();
-      clearSessionCache(queryClient);
-      void navigate("/login", { replace: true, state: { skipAutoPasskey: true } });
+      lockToLogin(queryClient, navigate, { skipAutoPasskey: true });
     },
   });
 
