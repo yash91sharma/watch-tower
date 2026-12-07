@@ -15,7 +15,7 @@ from pydantic import (
     model_validator,
 )
 
-from wt.api.deps import Ctx
+from wt.api.deps import Ctx, bearer_token
 from wt.api.errors import too_many_attempts
 from wt.bus import Topic
 from wt.crypto import SecretKeyError
@@ -100,14 +100,11 @@ def _require_push_token(
     if retry_after is not None:
         raise too_many_attempts(retry_after)
     expected = ctx.env.push_token
+    token = bearer_token(authorization)
     if (
         expected is None
-        or authorization is None
-        or not authorization.startswith("Bearer ")
-        or not hmac.compare_digest(
-            authorization.removeprefix("Bearer ").encode(),
-            expected.get_secret_value().encode(),
-        )
+        or token is None
+        or not hmac.compare_digest(token.encode(), expected.get_secret_value().encode())
     ):
         ctx.push_limit.failure()
         raise HTTPException(401, "Invalid or missing push token")

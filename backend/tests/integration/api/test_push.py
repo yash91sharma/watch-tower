@@ -280,3 +280,28 @@ async def test_script_push_send_rate_limits_failed_tokens(
     blocked = await client.post("/api/push/send", json=payload, headers=good_headers)
     assert blocked.status_code == 429
     assert int(blocked.headers["retry-after"]) >= 1
+
+
+@pytest.mark.parametrize(
+    ("header", "status"),
+    [
+        (f"bearer {PUSH_TOKEN}", 409),
+        (f"  BEARER   {PUSH_TOKEN}  ", 409),
+        (f"Bearer {PUSH_TOKEN} extra", 401),
+        ("Bearer", 401),
+    ],
+)
+async def test_script_push_send_parses_bearer_like_the_session(
+    client: httpx.AsyncClient, header: str, status: int
+) -> None:
+    """The scheme name has no case and spaces around the token do not matter.
+
+    The token is correct, but there are no subscriptions: 409 shows that auth passed.
+    """
+    response = await client.post(
+        "/api/push/send",
+        json={"title": "t", "body": "b"},
+        headers={"Authorization": header},
+    )
+
+    assert response.status_code == status

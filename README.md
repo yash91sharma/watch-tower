@@ -125,7 +125,7 @@ The Overview page (`/`) shows the resources of the Docker VM (on OrbStack, the L
 | `WT_GITHUB_API_URL` | `https://api.github.com` | GitHub API URL. Change it only for tests. |
 | `WT_DOCKERHUB_API_URL` | `https://hub.docker.com` | Docker Hub API URL. Change it only for tests. |
 | `WT_GITHUB_TOKEN` | none | Secret. GitHub token for a higher API rate limit. |
-| `WT_PUSH_TOKEN` | none | Secret. Bearer token for `POST /api/push/send` (notifications from scripts). |
+| `WT_PUSH_TOKEN` | none | Secret. Bearer token for `POST /api/push/send` (notifications from scripts). No spaces in the token. |
 | `WT_LLM_API_KEY` | none | Secret. API key of the LLM server. |
 | `WT_SECRET_KEY` | none | Secret. Encrypts the TOTP secret and Web Push keys in `wt.db`. |
 | `WT_PUSH_TEST_URL` | none | Override the allowed Web Push origin. Change it only for tests. |
