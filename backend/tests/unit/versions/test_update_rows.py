@@ -282,7 +282,8 @@ async def test_old_rows_are_not_current(
 
     assert [row.to_version for row in updates(db_engine)] == ["1.1", "1.2"]
     current_row = current(db_engine)
-    assert current_row is not None and current_row.to_version == "1.2"
+    assert current_row is not None
+    assert current_row.to_version == "1.2"
 
     await inventory.update(replace(WEB, image="nginx:1.2"))
     with respx.mock:

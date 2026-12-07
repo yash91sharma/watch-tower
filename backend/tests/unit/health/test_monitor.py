@@ -8,6 +8,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
 from tests.factories import make_info
+from tests.wait import wait_until
 from wt.bus import Bus, Topic
 from wt.clock import FakeClock
 from wt.config import Settings, save_settings
@@ -120,16 +121,15 @@ async def test_worker_ticks_every_30_seconds_and_reloads_on_settings(
     start = clock.now()
     task = asyncio.create_task(run_health(monitor, db_engine, bus))
     try:
-        while bus.subscriber_count == 0:
-            await asyncio.sleep(0)  # noqa: TID251  (let the worker subscribe)
+        await wait_until(lambda: bus.subscriber_count > 0)
         save_settings(db_engine, Settings(restart_window_minutes=1))
         bus.publish(Topic.SETTINGS)
-        async with asyncio.timeout(5):
-            while (
-                monitor.settings.restart_window_minutes != 1
-                or len(event_rows(db_engine)) < 2
-            ):
-                await asyncio.sleep(0.01)  # noqa: TID251  (real wait for the worker)
+        await wait_until(
+            lambda: (
+                monitor.settings.restart_window_minutes == 1
+                and len(event_rows(db_engine)) >= 2
+            )
+        )
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)

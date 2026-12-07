@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime
+from itertools import pairwise
 
 import pytest
 from sqlalchemy import Engine
@@ -40,7 +41,7 @@ class Polls:
         await asyncio.wait_for(event.wait(), timeout=5)
 
     def gaps(self) -> list[float]:
-        return [(b - a).total_seconds() for a, b in zip(self.times, self.times[1:])]
+        return [(b - a).total_seconds() for a, b in pairwise(self.times)]
 
     def last_gap(self) -> float:
         """The last gap. Fast: with the fake clock, the worker can poll very often."""

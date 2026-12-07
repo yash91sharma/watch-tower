@@ -58,7 +58,8 @@ async def add_containers(
     with Session(ctx.engine) as session:
         for i in range(first, last):
             row = find_container(session, f"c{i}")
-            assert row is not None and row.id is not None
+            assert row is not None
+            assert row.id is not None
             session.add(
                 RepoCache(
                     repo=f"o/r{i}",

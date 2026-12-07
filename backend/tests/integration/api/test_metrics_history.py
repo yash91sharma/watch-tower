@@ -55,7 +55,8 @@ def container_row(
 ) -> ContainerSample:
     with Session(ctx.engine) as session:
         row = find_container(session, "web")
-        assert row is not None and row.id is not None
+        assert row is not None
+        assert row.id is not None
         container_id = row.id
     return ContainerSample(
         container_id=container_id,
@@ -407,7 +408,8 @@ async def test_vm_history_by_app_stacks_top_5_other_and_overhead(
         )
         for idx, name in enumerate([*(f"c{i}" for i in range(6)), "c0b"]):
             row = find_container(session, name)
-            assert row is not None and row.id is not None
+            assert row is not None
+            assert row.id is not None
             session.add(
                 ContainerSample(
                     container_id=row.id,

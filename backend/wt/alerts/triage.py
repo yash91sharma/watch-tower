@@ -119,7 +119,8 @@ async def triage_alert(
     if attribution.top_container is not None and fetch_logs is not None:
         log_text = trim_logs(await fetch_logs(attribution.top_container))
 
-    assert settings.llm_url is not None and settings.llm_model is not None  # noqa: S101
+    assert settings.llm_url is not None  # noqa: S101  (should_skip_triage checks it)
+    assert settings.llm_model is not None  # noqa: S101  (should_skip_triage checks it)
     reply = await complete_triage(
         settings.llm_url,
         settings.llm_model,

@@ -13,7 +13,9 @@ def test_off_has_no_rules_and_active_presets_are_ordered() -> None:
     high = preset_rules("high")
     medium = preset_rules("medium")
     low = preset_rules("low")
-    assert high is not None and medium is not None and low is not None
+    assert high is not None
+    assert medium is not None
+    assert low is not None
     assert high.vm_cpu_cap < medium.vm_cpu_cap < low.vm_cpu_cap
     assert high.trigger_minutes < medium.trigger_minutes < low.trigger_minutes
     assert high.z_threshold < medium.z_threshold < low.z_threshold

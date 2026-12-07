@@ -35,4 +35,5 @@ async def test_restart_of_a_container_gives_events(
         await asyncio.to_thread(wait_healthy, ["wt_test_healthy"])
 
     live = inventory.get("wt_test_healthy")
-    assert live is not None and live.state == "running"
+    assert live is not None
+    assert live.state == "running"

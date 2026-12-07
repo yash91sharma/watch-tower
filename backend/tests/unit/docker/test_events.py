@@ -35,7 +35,8 @@ async def test_start_event_updates_the_inventory_and_publishes(
     await handle_event(event("start"), docker, inventory, bus)
 
     live = inventory.get("web")
-    assert live is not None and live.state == "running"
+    assert live is not None
+    assert live.state == "running"
     assert await subscription.get() == Message(Topic.CONTAINER, {"name": "web"})
 
 
@@ -50,7 +51,8 @@ async def test_health_event_reads_the_new_health(db_engine: Engine) -> None:
     )
 
     live = inventory.get("web")
-    assert live is not None and live.health == "unhealthy"
+    assert live is not None
+    assert live.health == "unhealthy"
 
 
 async def test_destroy_removes_the_container_and_publishes(db_engine: Engine) -> None:
@@ -76,7 +78,8 @@ async def test_destroy_with_an_old_docker_id_keeps_the_new_container(
     await handle_event(event("destroy", docker_id="id-old"), docker, inventory, bus)
 
     live = inventory.get("web")
-    assert live is not None and live.docker_id == "id-new"
+    assert live is not None
+    assert live.docker_id == "id-new"
     assert subscription.empty()
 
 

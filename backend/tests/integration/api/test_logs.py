@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from tests.factories import make_info
 from tests.fake_docker import FakeDocker
 from tests.integration.api.asgi_stream import lose_client, open_stream
+from tests.wait import wait_until
 from wt.auth import sessions
 from wt.clock import FakeClock
 from wt.context import AppContext
@@ -117,9 +118,7 @@ async def test_disconnect_stops_the_docker_stream(
         assert "line 0" in await stream.next_chunk()
         assert fake.closed is False
 
-    async with asyncio.timeout(2):
-        while not fake.closed:
-            await asyncio.sleep(0.01)  # noqa: TID251  (real wait for the cleanup)
+    await wait_until(lambda: fake.closed)
 
 
 async def test_download_has_all_lines_and_headers(

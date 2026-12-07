@@ -11,6 +11,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from tests.factories import make_info
+from tests.wait import wait_until
 from wt.bus import Bus
 from wt.clock import FakeClock
 from wt.config import Env
@@ -90,8 +91,7 @@ async def test_a_second_run_during_a_run_does_not_start(
     with respx.mock:
         respx.get(url__regex=rf"{API}/repos/.*/releases/latest").mock(side_effect=slow)
         first = asyncio.create_task(runner.run())
-        while not runner.running:
-            await asyncio.sleep(0)  # noqa: TID251  (let the first run start)
+        await wait_until(lambda: runner.running)
 
         assert await runner.run() is False
 
@@ -264,7 +264,5 @@ async def test_a_failed_check_now_run_is_logged(
 
     runner.start()
 
-    async with asyncio.timeout(5):
-        while "Check now stopped with an error" not in caplog.text:
-            await asyncio.sleep(0.01)  # noqa: TID251  (real wait for the background run)
+    await wait_until(lambda: "Check now stopped with an error" in caplog.text)
     assert "after run failed" in caplog.text

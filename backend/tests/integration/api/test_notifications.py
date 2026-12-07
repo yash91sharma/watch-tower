@@ -52,7 +52,8 @@ async def test_list_mark_read_delete_and_clear_publish_sse(
             path="/containers/web",
         ),
     )
-    assert first.id is not None and second.id is not None
+    assert first.id is not None
+    assert second.id is not None
 
     listed = (await user_client.get("/api/notifications")).json()
     assert listed["unread_count"] == 2

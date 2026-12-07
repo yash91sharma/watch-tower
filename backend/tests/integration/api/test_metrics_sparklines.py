@@ -45,7 +45,8 @@ def add(
 ) -> None:
     with Session(ctx.engine) as session:
         row = find_container(session, name)
-        assert row is not None and row.id is not None
+        assert row is not None
+        assert row.id is not None
         session.add(
             ContainerSample(
                 container_id=row.id,

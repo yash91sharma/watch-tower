@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 
 from tests.integration.api.asgi_stream import lose_client, open_stream
+from tests.wait import wait_until
 from wt.auth import sessions
 from wt.bus import Topic
 from wt.clock import FakeClock
@@ -72,9 +73,7 @@ async def test_disconnect_removes_the_subscriber(app: FastAPI) -> None:
 
 
 async def wait_for_count(ctx: AppContext, count: int) -> bool:
-    async with asyncio.timeout(2):
-        while ctx.bus.subscriber_count != count:
-            await asyncio.sleep(0.01)  # noqa: TID251  (real wait for the cleanup)
+    await wait_until(lambda: ctx.bus.subscriber_count == count)
     return True
 
 

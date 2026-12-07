@@ -47,7 +47,8 @@ def test_record_list_read_delete_and_clear(db_engine: Engine, clock: FakeClock) 
         kind=NotificationKind.UPDATE,
         message=Message(title="Update web", body="1.0 -> 1.1", path="/containers/web"),
     )
-    assert first.id is not None and second.id is not None
+    assert first.id is not None
+    assert second.id is not None
 
     unread, items = list_notifications(db_engine)
     assert unread == 2

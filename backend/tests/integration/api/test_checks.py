@@ -8,6 +8,7 @@ import respx
 from fastapi import FastAPI
 
 from tests.factories import make_info
+from tests.wait import wait_until
 from wt.bus import Topic
 from wt.context import AppContext
 
@@ -25,9 +26,7 @@ async def add_web(ctx: AppContext) -> None:
 
 
 async def wait_until_idle(ctx: AppContext) -> None:
-    async with asyncio.timeout(5):
-        while ctx.checker.running:
-            await asyncio.sleep(0.01)  # noqa: TID251  (real wait for the background run)
+    await wait_until(lambda: not ctx.checker.running)
 
 
 async def test_status_before_the_first_run(user_client: httpx.AsyncClient) -> None:
@@ -55,8 +54,7 @@ async def test_start_409_during_a_run_and_status_after(
 
         started = await user_client.post("/api/checks")
         assert started.status_code == 202
-        while not ctx.checker.running:
-            await asyncio.sleep(0)  # noqa: TID251  (let the run start)
+        await wait_until(lambda: ctx.checker.running)
 
         assert (await user_client.post("/api/checks")).status_code == 409
         assert (await user_client.get("/api/checks/status")).json()["running"] is True
