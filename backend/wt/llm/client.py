@@ -136,11 +136,21 @@ class LlmConnectionError(Exception):
     """Safe user-facing error from a short LLM connection test."""
 
 
+def https_error(url: str, api_key: SecretStr | None) -> str | None:
+    """The error text if an API key is set and the URL is not https://, else None.
+
+    WT does not send the API key in plain text.
+    """
+    if api_key is not None and not url.lower().startswith("https://"):
+        return "Use https:// when WT_LLM_API_KEY is set."
+    return None
+
+
 async def _url_error(
     url: str, api_key: SecretStr | None, docker_host: str | None
 ) -> str | None:
-    if api_key is not None and not url.lower().startswith("https://"):
-        return "Use https:// when WT_LLM_API_KEY is set."
+    if (error := https_error(url, api_key)) is not None:
+        return error
     if not await asyncio.to_thread(is_safe_outbound_url, url, docker_host):
         return "The LLM host is not allowed."
     return None

@@ -19,7 +19,7 @@ from wt.config import (
     load_settings,
     save_settings,
 )
-from wt.llm.client import LlmConnectionError, check_connection
+from wt.llm.client import LlmConnectionError, check_connection, https_error
 from wt.net import is_safe_outbound_url
 
 router = APIRouter(prefix="/settings", tags=["settings"])
@@ -67,8 +67,8 @@ def llm_url_error(url: str | None, env: Env) -> str | None:
     """Return an error text if `url` is not allowed for `env`, else None."""
     if url is None:
         return None
-    if env.llm_api_key is not None and not url.lower().startswith("https://"):
-        return "Use https:// when WT_LLM_API_KEY is set."
+    if (error := https_error(url, env.llm_api_key)) is not None:
+        return error
     if not is_safe_outbound_url(url, env.docker_host, require_dns=False):
         return "This host is not allowed"
     return None

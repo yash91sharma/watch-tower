@@ -40,7 +40,7 @@ Rules:
 
 ## 3. Backend: one rule in one place
 
-- [ ] **3.1** One LLM URL rule.
+- [x] **3.1** One "https:// with an API key" rule. The host checks stay apart: they differ on purpose (DNS, error text).
 - [ ] **3.2** One origin check (comparison test first).
 - [ ] **3.3** One copy of the safe methods, cookie attributes, Bearer parse and 429 text.
 - [ ] **3.4** One Disk I/O sum, `VM_OVERHEAD_LABEL`, CPU cores fallback and alert keys.

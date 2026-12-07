@@ -17,6 +17,7 @@ from wt.llm.client import (
     LlmResult,
     check_connection,
     complete,
+    https_error,
 )
 
 pytestmark = pytest.mark.anyio
@@ -428,3 +429,21 @@ async def test_connection_test_with_a_reply_that_cannot_be_decoded() -> None:
             match="The LLM reply did not match the expected JSON format.",
         ):
             await check_connection(URL, "m", api_key=None)
+
+
+@pytest.mark.parametrize(
+    ("url", "api_key", "result"),
+    [
+        (
+            "http://llm.test",
+            SecretStr("key"),
+            "Use https:// when WT_LLM_API_KEY is set.",
+        ),
+        ("HTTPS://llm.test", SecretStr("key"), None),
+        ("http://llm.test", None, None),
+    ],
+)
+def test_https_error_when_an_api_key_is_set(
+    url: str, api_key: SecretStr | None, result: str | None
+) -> None:
+    assert https_error(url, api_key) == result
