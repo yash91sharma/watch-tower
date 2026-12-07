@@ -62,7 +62,7 @@ Rules:
 - [x] **5.2** One "save the login result" function.
 - [x] **5.3** `useDownload` hook.
 - [x] **5.4** `lib/paths.ts`: container links.
-- [ ] **5.5** `OverviewSort`, `HistoryView` and the import body from `schema.d.ts`.
+- [x] **5.5** `OverviewSort`, `HistoryView` and the import body from `schema.d.ts`.
 - [ ] **5.6** SSE payload models in the OpenAPI doc.
 - [ ] **5.7** One idle default. One notification refresh function.
 - [ ] **5.8** `lib/storage.ts`: safe `localStorage` read and write.

@@ -5,6 +5,7 @@ import { useState, type ChangeEvent } from "react";
 
 import { api, ApiError, unwrap } from "@/api/client";
 import { containersQuery, settingsQuery } from "@/api/queries";
+import type { ConfigImportBody } from "@/api/types";
 import { Field } from "@/components/Field";
 import { FormError } from "@/components/FormError";
 import { Section } from "@/components/Section";
@@ -19,11 +20,11 @@ export function ConfigFile() {
   // A new key empties the file input, so that the same file can be chosen again.
   const [inputKey, setInputKey] = useState(0);
 
-  const importConfig = async (body: unknown, dryRun: boolean) =>
-    unwrap(await api.POST("/api/config/import", { params: { query: { dry_run: dryRun } }, body: body as never }));
-  const check = useMutation({ mutationFn: (body: unknown) => importConfig(body, true) });
+  const importConfig = async (body: ConfigImportBody, dryRun: boolean) =>
+    unwrap(await api.POST("/api/config/import", { params: { query: { dry_run: dryRun } }, body }));
+  const check = useMutation({ mutationFn: (body: ConfigImportBody) => importConfig(body, true) });
   const save = useMutation({
-    mutationFn: (body: unknown) => importConfig(body, false),
+    mutationFn: (body: ConfigImportBody) => importConfig(body, false),
     onSuccess: async () => {
       done();
       await queryClient.invalidateQueries({ queryKey: settingsQuery.queryKey });

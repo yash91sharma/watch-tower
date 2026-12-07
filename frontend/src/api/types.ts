@@ -1,7 +1,8 @@
 // Named types for the API data, from the generated schema (pnpm gen:api).
-import type { components } from "@/api/schema";
+import type { components, operations } from "@/api/schema";
 
 type Schemas = components["schemas"];
+type Query<Operation extends keyof operations> = NonNullable<operations[Operation]["parameters"]["query"]>;
 
 export type ContainerOut = Schemas["ContainerOut"];
 export type ContainerDetail = Schemas["ContainerDetail"];
@@ -16,8 +17,9 @@ export type NotificationItem = Schemas["NotificationOut"];
 export type ResourceAlert = Schemas["ResourceAlertOut"];
 export type Breakdown = Schemas["BreakdownOut"];
 export type BreakdownSlice = Schemas["BreakdownSlice"];
-export type OverviewSort = "name" | "cpu" | "memory";
-export type HistoryView = "total" | "by_app";
+export type OverviewSort = NonNullable<Query<"get_overview_api_metrics_overview_get">["sort"]>;
+export type HistoryView = NonNullable<Query<"get_vm_history_api_metrics_vm_history_get">["view"]>;
+export type ConfigImportBody = Schemas["JsonValue"];
 export type PushState = Schemas["PushStateOut"];
 export type PushSubscription = Schemas["PushSubscriptionOut"];
 export type PasskeyState = Schemas["PasskeyStateOut"];
