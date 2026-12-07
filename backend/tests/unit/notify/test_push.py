@@ -18,7 +18,6 @@ from wt.db.models import Notification, NotificationKind, PushSubscription, Setti
 from wt.notify.messages import Message
 from wt.notify.push import (
     MAX_SUBSCRIPTIONS,
-    VAPID_SETTING_KEY,
     SubscriptionLimitError,
     delete_subscription,
     endpoint_hash,
@@ -28,6 +27,7 @@ from wt.notify.push import (
     send_all,
     send_custom,
 )
+from wt.notify.webpush import VAPID_SETTING_KEY
 
 pytestmark = pytest.mark.anyio
 

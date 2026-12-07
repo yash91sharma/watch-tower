@@ -8,7 +8,6 @@ import json
 import os
 import re
 import struct
-from dataclasses import dataclass
 from urllib.parse import SplitResult
 
 from cryptography.hazmat.primitives import hashes
@@ -17,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from pydantic import BaseModel
 
 from wt.net import format_origin, is_safe_outbound_url, parse_http_url, same_origin
 
@@ -34,8 +34,13 @@ class WebPushError(ValueError):
     """Invalid Web Push key, payload or endpoint."""
 
 
-@dataclass(frozen=True)
-class VapidKeys:
+# The Setting row of the VAPID keys. The stored private key is sealed with WT_SECRET_KEY.
+VAPID_SETTING_KEY = "vapid"
+
+
+class VapidKeys(BaseModel, frozen=True):
+    """The VAPID key pair (base64url). Also the JSON shape of the stored row."""
+
     public_key: str
     private_key: str
 

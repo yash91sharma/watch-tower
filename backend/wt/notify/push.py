@@ -21,6 +21,7 @@ from wt.net import safe_async_transport
 from wt.notify.history import record_notification
 from wt.notify.messages import Message
 from wt.notify.webpush import (
+    VAPID_SETTING_KEY,
     VapidKeys,
     WebPushError,
     encrypt_payload,
@@ -31,7 +32,6 @@ from wt.notify.webpush import (
 
 log = logging.getLogger(__name__)
 
-VAPID_SETTING_KEY = "vapid"
 MAX_SUBSCRIPTIONS = 20
 MAX_CALLS = 10
 TIMEOUT_SECONDS = 10
@@ -199,18 +199,16 @@ def _vapid_in_session(session: Session, secret_key: SecretStr | None) -> VapidKe
         session.add(
             Setting(
                 key=VAPID_SETTING_KEY,
-                value={
-                    "public_key": keys.public_key,
-                    "private_key": seal_secret(keys.private_key, secret_key),
-                },
+                value=keys.model_copy(
+                    update={"private_key": seal_secret(keys.private_key, secret_key)}
+                ).model_dump(),
             )
         )
         session.commit()
         return keys
-    stored: dict[str, str] = row.value
-    return VapidKeys(
-        public_key=stored["public_key"],
-        private_key=open_secret(stored["private_key"], secret_key),
+    stored = VapidKeys.model_validate(row.value)
+    return stored.model_copy(
+        update={"private_key": open_secret(stored.private_key, secret_key)}
     )
 
 

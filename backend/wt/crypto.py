@@ -11,6 +11,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from wt.db.models import ADMIN_ID, Admin, PushSubscription, Setting
+from wt.notify.webpush import VAPID_SETTING_KEY, VapidKeys
 
 log = logging.getLogger(__name__)
 
@@ -92,11 +93,14 @@ def reseal_secrets(engine: Engine, key: SecretStr | None) -> int:
                     session.add(admin)
                     updated += 1
 
-            vapid = session.get(Setting, "vapid")
+            vapid = session.get(Setting, VAPID_SETTING_KEY)
             if vapid is not None:
-                sealed = _reseal_value(vapid.value["private_key"], key)
+                stored = VapidKeys.model_validate(vapid.value)
+                sealed = _reseal_value(stored.private_key, key)
                 if sealed is not None:
-                    vapid.value = {**vapid.value, "private_key": sealed}
+                    vapid.value = stored.model_copy(
+                        update={"private_key": sealed}
+                    ).model_dump()
                     session.add(vapid)
                     updated += 1
 

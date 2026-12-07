@@ -9,10 +9,10 @@ import asyncio
 import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, Collection
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
 
+from pydantic import BaseModel, field_serializer
 from sqlalchemy import Engine
 from sqlmodel import Session
 
@@ -29,9 +29,9 @@ from wt.versions.rules import container_status, is_version_tag
 from wt.versions.source import Source, SourceKind, parse_source
 from wt.versions.updates import plan_updates, save_update
 
-# The setting row with the last run time and the status counts.
 log = logging.getLogger(__name__)
 
+# The setting row with the last run time and the status counts.
 CHECK_STATUS_KEY = "check_status"
 MAX_STEP_SECONDS = 300
 BUSY_RETRY_SECONDS = 5
@@ -41,24 +41,23 @@ class Runner(Protocol):
     async def run(self) -> bool: ...
 
 
-@dataclass(frozen=True)
-class CheckStatus:
-    last_run: datetime | None
+class CheckStatus(BaseModel, frozen=True):
+    """The last check run. Also the JSON shape of the stored row."""
+
+    # None after partial runs only (no full run yet).
+    last_run: datetime | None = None
     # Status value -> number of containers.
-    counts: dict[str, int]
+    counts: dict[str, int] = {}
+
+    @field_serializer("last_run")
+    def _iso(self, value: datetime | None) -> str | None:
+        return value.isoformat() if value else None
 
 
 def read_check_status(session: Session) -> CheckStatus:
     """Read the last check status in `session`."""
     row = session.get(Setting, CHECK_STATUS_KEY)
-    if row is None:
-        return CheckStatus(None, {})
-    # last_run is None after partial runs only (no full run yet).
-    last_run = row.value["last_run"]
-    return CheckStatus(
-        datetime.fromisoformat(last_run) if last_run else None,
-        dict(row.value["counts"]),
-    )
+    return CheckStatus() if row is None else CheckStatus.model_validate(row.value)
 
 
 def load_check_status(engine: Engine) -> CheckStatus:
@@ -209,9 +208,6 @@ def _save_status(engine: Engine, rows: list[Container], full: bool) -> None:
             ).value
             for row in rows
         )
-        value = {
-            "last_run": last_run.isoformat() if last_run else None,
-            "counts": dict(counts),
-        }
+        value = CheckStatus(last_run=last_run, counts=dict(counts)).model_dump()
         session.merge(Setting(key=CHECK_STATUS_KEY, value=value))
         session.commit()
