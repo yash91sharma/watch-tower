@@ -41,6 +41,13 @@ def cores_used(percent: float | None, cpus: int) -> float | None:
     return None if percent is None else percent / 100 * cpus
 
 
+def disk_io_bps(read: float | None, write: float | None) -> float | None:
+    """Disk I/O: read plus write bytes/s. None if both are unknown."""
+    if read is None and write is None:
+        return None
+    return (read or 0.0) + (write or 0.0)
+
+
 def memory_used(stats: ContainerStats) -> int:
     """Used memory: usage minus the inactive file cache (the same as `docker stats`)."""
     return max(stats.mem_usage - stats.mem_inactive_file, 0)

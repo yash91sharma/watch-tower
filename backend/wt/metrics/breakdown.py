@@ -11,7 +11,7 @@ from sqlmodel import Session, col, select
 from wt.db import LOCAL_HOST_ID
 from wt.db.models import Container, ContainerSample, VmSample
 from wt.docker.inventory import LiveGroup
-from wt.metrics.calc import cores_used
+from wt.metrics.calc import cores_used, disk_io_bps
 from wt.metrics.history import (
     ChartOut,
     HistoryOut,
@@ -23,13 +23,12 @@ from wt.metrics.history import (
     build_series,
     load_chart,
 )
-from wt.metrics.labels import bytes_label, cpu_label, rate_label
+from wt.metrics.labels import VM_OVERHEAD_LABEL, bytes_label, cpu_label, rate_label
 from wt.metrics.sampler import Sampler
 from wt.metrics.store import select_samples
 
 TOP_APPS = 5
 OTHER_APPS_LABEL = "Other apps"
-VM_OVERHEAD_LABEL = "VM overhead"
 LOAD_NOTE = "Load is VM-wide. Check CPU and Disk I/O by app to see what drives load."
 
 SliceKind = Literal["app", "other", "overhead"]
@@ -151,15 +150,13 @@ def build_breakdown(
 
     def get_io(name: str) -> float | None:
         item = sampler.containers.get(name)
-        if item is None or (item.disk_read_bps is None and item.disk_write_bps is None):
-            return None
-        return (item.disk_read_bps or 0.0) + (item.disk_write_bps or 0.0)
+        return (
+            None
+            if item is None
+            else disk_io_bps(item.disk_read_bps, item.disk_write_bps)
+        )
 
-    vm_io: float | None = None
-    if vm is not None and (
-        vm.disk_read_bps is not None or vm.disk_write_bps is not None
-    ):
-        vm_io = (vm.disk_read_bps or 0.0) + (vm.disk_write_bps or 0.0)
+    vm_io = None if vm is None else disk_io_bps(vm.disk_read_bps, vm.disk_write_bps)
 
     return BreakdownOut(
         cpu=_build_slices(
@@ -293,13 +290,9 @@ def vm_history_by_app(session: Session, range_key: RangeKey) -> HistoryOut:
         idx = slots.index(srow.time)
         add_slot(cpu_by_app, app, idx, srow.cpu_percent)
         add_slot(mem_by_app, app, idx, float(srow.mem_used))
-        if srow.disk_read_bps is not None or srow.disk_write_bps is not None:
-            add_slot(
-                io_by_app,
-                app,
-                idx,
-                (srow.disk_read_bps or 0.0) + (srow.disk_write_bps or 0.0),
-            )
+        add_slot(
+            io_by_app, app, idx, disk_io_bps(srow.disk_read_bps, srow.disk_write_bps)
+        )
 
     vm_cpu: list[float | None] = [None] * slots.count
     vm_mem: list[float | None] = [None] * slots.count

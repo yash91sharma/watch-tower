@@ -75,6 +75,15 @@ class Sampler:
         self.containers: dict[str, ContainerValues] = {}
         self.vm: VmValues | None = None
 
+    @property
+    def cores(self) -> int:
+        """The CPU cores of the VM. When WT cannot read the VM: the cores that the
+        containers see (all containers of a VM see the same cores). 0 if none.
+        """
+        if self.vm is not None:
+            return self.vm.cores
+        return max((item.cpus for item in self.containers.values()), default=0)
+
     def vm_network(self) -> Network:
         """The VM network in and out (bytes/s): the sum of the containers."""
         values = self.containers.values()
@@ -92,15 +101,8 @@ class Sampler:
             self._bus.publish(Topic.METRICS, {"kind": "history"})
             self._minute = None
             if self._on_minute_saved is not None:
-                cores = (
-                    self.vm.cores
-                    if self.vm is not None
-                    else max(
-                        (item.cpus for item in self.containers.values()), default=0
-                    )
-                )
                 try:
-                    await self._on_minute_saved(cores)
+                    await self._on_minute_saved(self.cores)
                 except Exception:
                     # A failed check (for example the alerts) must not stop the metrics.
                     log.exception(

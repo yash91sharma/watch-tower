@@ -14,6 +14,7 @@ from wt.clock import FakeClock
 from wt.db import find_container
 from wt.db.models import ContainerSample, MetricTier, VmSample
 from wt.docker.inventory import Inventory
+from wt.metrics.calc import ContainerValues
 from wt.metrics.sampler import Sampler
 
 pytestmark = pytest.mark.anyio
@@ -345,3 +346,31 @@ async def test_a_failed_on_minute_saved_is_logged_and_the_poll_continues(
     assert await sampler.poll(docker) is True
     assert "The check after the saved minute stopped with an error" in caplog.text
     assert "alerts failed" in caplog.text
+
+
+async def test_cores_are_the_vm_cores_else_the_cores_that_the_containers_see(
+    db_engine: Engine,
+    docker: FakeDocker,
+    vm_root: Path,
+    tmp_path: Path,
+    clock: FakeClock,
+) -> None:
+    sampler, _, _ = await make_sampler(db_engine, docker, vm_root, tmp_path)
+    assert sampler.cores == 0
+
+    sampler.containers["web"] = ContainerValues(
+        cpu_percent=None,
+        cpus=4,
+        mem_used=0,
+        mem_limit=0,
+        net_rx_bps=None,
+        net_tx_bps=None,
+        disk_read_bps=None,
+        disk_write_bps=None,
+    )
+    assert sampler.cores == 4
+
+    set_counters(docker, clock, vm_root, step=1)
+    await sampler.poll(docker)
+    assert sampler.vm is not None
+    assert sampler.cores == sampler.vm.cores == 2

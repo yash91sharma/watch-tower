@@ -12,6 +12,7 @@ from wt.metrics.calc import (
     ContainerValues,
     container_values,
     cores_used,
+    disk_io_bps,
     mean,
     mean_int,
     memory_used,
@@ -160,3 +161,10 @@ def test_total_skips_the_values_that_are_none() -> None:
     assert total([]) is None
     # 0 is a value: the sum of zeros is 0, not None.
     assert total([0, None]) == 0
+
+
+def test_disk_io_bps_is_read_plus_write() -> None:
+    assert disk_io_bps(100.0, 50.0) == 150.0
+    assert disk_io_bps(None, 50.0) == 50.0
+    assert disk_io_bps(100.0, None) == 100.0
+    assert disk_io_bps(None, None) is None

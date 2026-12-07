@@ -5,6 +5,8 @@ Bytes use binary units (KiB = 1024 B), the same as `docker stats`. No value give
 
 NO_VALUE = "-"
 UNITS = ("B", "KiB", "MiB", "GiB", "TiB")
+# The part of a VM value that no container uses (the OS, Docker, other processes).
+VM_OVERHEAD_LABEL = "VM overhead"
 
 
 def _unit(value: float) -> tuple[float, str]:

@@ -20,6 +20,7 @@ from wt.alerts.detect import (
     SignalEval,
     SignalFinding,
     VmPoint,
+    alert_key,
     eval_container_cpu,
     eval_container_memory,
     eval_vm_cpu,
@@ -34,6 +35,7 @@ from wt.bus import Bus, Topic
 from wt.config import Env, Settings, load_settings
 from wt.db import LOCAL_HOST_ID
 from wt.db.models import (
+    AlertKind,
     AlertTrigger,
     ContainerSample,
     MetricTier,
@@ -47,7 +49,7 @@ from wt.docker.types import (
     DockerApi,
     DockerUnavailableError,
 )
-from wt.metrics.calc import cores_used, mean
+from wt.metrics.calc import cores_used, disk_io_bps, mean
 from wt.metrics.store import select_samples
 from wt.notify.dispatch import notify_resource_alert
 
@@ -196,7 +198,7 @@ def _load_snapshot(
         growth_rows = [r for r in rows if r.time >= growth_start] or rows[-1:]
         mem_growth = max(growth_rows[-1].mem_used - growth_rows[0].mem_used, 0)
         io_values = [
-            (r.disk_read_bps or 0.0) + (r.disk_write_bps or 0.0) for r in recent
+            disk_io_bps(r.disk_read_bps, r.disk_write_bps) or 0.0 for r in recent
         ]
         windows.append(
             ContainerMetricsWindow(
@@ -359,17 +361,21 @@ class AlertMonitor:
                 return
 
             evals: dict[str, SignalEval] = {
-                "vm:cpu": eval_vm_cpu(snapshot.vm_points, rules),
-                "vm:memory": eval_vm_memory(snapshot.vm_points, rules),
-                "vm:load": eval_vm_load(snapshot.vm_points, rules),
-                "vm:disk": eval_vm_disk(snapshot.vm_points, rules),
-                "vm:swap": eval_vm_swap(snapshot.vm_points, rules),
+                alert_key(AlertKind.VM_CPU): eval_vm_cpu(snapshot.vm_points, rules),
+                alert_key(AlertKind.VM_MEMORY): eval_vm_memory(
+                    snapshot.vm_points, rules
+                ),
+                alert_key(AlertKind.VM_LOAD): eval_vm_load(snapshot.vm_points, rules),
+                alert_key(AlertKind.VM_DISK): eval_vm_disk(snapshot.vm_points, rules),
+                alert_key(AlertKind.VM_SWAP): eval_vm_swap(snapshot.vm_points, rules),
             }
             for name, series in snapshot.container_cpu_cores.items():
-                evals[f"container:cpu:{name}"] = eval_container_cpu(name, series, rules)
-            for name, series in snapshot.container_mem_pct.items():
-                evals[f"container:memory:{name}"] = eval_container_memory(
+                evals[alert_key(AlertKind.CONTAINER_CPU, name)] = eval_container_cpu(
                     name, series, rules
+                )
+            for name, series in snapshot.container_mem_pct.items():
+                evals[alert_key(AlertKind.CONTAINER_MEMORY, name)] = (
+                    eval_container_memory(name, series, rules)
                 )
 
             # Resolve alerts whose signal recovered or whose container stopped.
@@ -413,7 +419,7 @@ class AlertMonitor:
             active_vm_culprits = {
                 key: row.container_name
                 for key, row in snapshot.active.items()
-                if key in ("vm:cpu", "vm:memory")
+                if key in (alert_key(AlertKind.VM_CPU), alert_key(AlertKind.VM_MEMORY))
             }
             to_open = deduplicate_findings(candidates, attributions, active_vm_culprits)
 

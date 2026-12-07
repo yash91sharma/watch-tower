@@ -27,7 +27,6 @@ SETTINGS = Settings(llm_url=LLM_URL, llm_model="qwen3:4b")
 
 def _finding(kind: AlertKind = AlertKind.VM_CPU) -> SignalFinding:
     return SignalFinding(
-        alert_key="vm:cpu",
         kind=kind,
         severity=Severity.CRITICAL,
         trigger=AlertTrigger.THRESHOLD,

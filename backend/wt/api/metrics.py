@@ -242,9 +242,7 @@ def get_overview(ctx: Ctx, sort: OverviewSort = "name") -> OverviewOut:
     with Session(ctx.engine) as session:
         groups = ctx.inventory.live_groups(session)
         alerts = active_alerts(session)
-    # All containers of a VM see the same cores (also when WT cannot read the VM).
-    container_cores = (item.cpus for item in sampler.containers.values())
-    cores = sampler.vm.cores if sampler.vm else max(container_cores, default=0)
+    cores = sampler.cores
     apps = running = count = 0
     for group in groups:
         apps += 1 if group.project is not None else len(group.members)

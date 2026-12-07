@@ -46,11 +46,20 @@ class VmPoint:
     swap_percent: float | None
 
 
+def alert_key(kind: AlertKind, container: str | None = None) -> str:
+    """The key of one alert signal: "vm:cpu", or "container:cpu:<name>".
+
+    The DB stores it (`ResourceAlert.alert_key`), so the format must not change.
+    """
+    scope, _, signal = kind.value.partition("_")
+    key = f"{scope}:{signal}"
+    return key if container is None else f"{key}:{container}"
+
+
 @dataclass(frozen=True)
 class SignalFinding:
     """A triggered alert rule ready for attribution and deduplication."""
 
-    alert_key: str
     kind: AlertKind
     severity: Severity
     trigger: AlertTrigger
@@ -59,6 +68,10 @@ class SignalFinding:
     cap: float
     duration_minutes: int
     container_name: str | None = None
+
+    @property
+    def alert_key(self) -> str:
+        return alert_key(self.kind, self.container_name)
 
 
 @dataclass(frozen=True)
@@ -108,7 +121,6 @@ def _baseline_slice(
 
 def _eval_cap_and_anomaly(
     *,
-    alert_key: str,
     kind: AlertKind,
     values: Sequence[float | None],
     cap: float,
@@ -124,7 +136,6 @@ def _eval_cap_and_anomaly(
         latest = trig_tail[-1]
         if all(value >= cap for value in trig_tail):
             finding = SignalFinding(
-                alert_key=alert_key,
                 kind=kind,
                 severity=Severity.CRITICAL,
                 trigger=AlertTrigger.THRESHOLD,
@@ -137,7 +148,6 @@ def _eval_cap_and_anomaly(
             anom_bound = base.median + rules.z_threshold * base.sigma
             if all(value >= floor and value >= anom_bound for value in trig_tail):
                 finding = SignalFinding(
-                    alert_key=alert_key,
                     kind=kind,
                     severity=Severity.NORMAL,
                     trigger=AlertTrigger.ANOMALY,
@@ -163,7 +173,6 @@ def _eval_cap_and_anomaly(
 def eval_vm_cpu(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
     """Evaluate VM CPU % against hard cap and 24-hour robust baseline."""
     return _eval_cap_and_anomaly(
-        alert_key="vm:cpu",
         kind=AlertKind.VM_CPU,
         values=[point.cpu_percent for point in points],
         cap=rules.vm_cpu_cap,
@@ -177,7 +186,6 @@ def eval_vm_cpu(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
 def eval_vm_load(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
     """Evaluate VM load_5 / cores against hard cap and 24-hour robust baseline."""
     return _eval_cap_and_anomaly(
-        alert_key="vm:load",
         kind=AlertKind.VM_LOAD,
         values=[point.load_ratio for point in points],
         cap=rules.vm_load_cap,
@@ -203,7 +211,6 @@ def eval_vm_memory(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
         latest = trig_tail[-1]
         if all(value >= rules.vm_mem_cap for value in trig_tail):
             finding = SignalFinding(
-                alert_key="vm:memory",
                 kind=AlertKind.VM_MEMORY,
                 severity=Severity.CRITICAL,
                 trigger=AlertTrigger.THRESHOLD,
@@ -219,7 +226,6 @@ def eval_vm_memory(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
                 for value in trig_tail
             ):
                 finding = SignalFinding(
-                    alert_key="vm:memory",
                     kind=AlertKind.VM_MEMORY,
                     severity=Severity.NORMAL,
                     trigger=AlertTrigger.ANOMALY,
@@ -254,7 +260,6 @@ def eval_vm_disk(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
         )
         return SignalEval(
             triggered=SignalFinding(
-                alert_key="vm:disk",
                 kind=AlertKind.VM_DISK,
                 severity=severity,
                 trigger=AlertTrigger.THRESHOLD,
@@ -281,7 +286,6 @@ def eval_vm_swap(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
             Severity.CRITICAL if latest >= SWAP_CRITICAL_PERCENT else Severity.NORMAL
         )
         finding = SignalFinding(
-            alert_key="vm:swap",
             kind=AlertKind.VM_SWAP,
             severity=severity,
             trigger=AlertTrigger.THRESHOLD,
@@ -316,7 +320,6 @@ def eval_container_cpu(
             anom_bound = base.median + rules.z_threshold * base.sigma
             if all(value >= anom_bound for value in trig_tail):
                 finding = SignalFinding(
-                    alert_key=f"container:cpu:{name}",
                     kind=AlertKind.CONTAINER_CPU,
                     severity=Severity.NORMAL,
                     trigger=AlertTrigger.ANOMALY,
@@ -328,7 +331,6 @@ def eval_container_cpu(
                 )
         elif all(value >= rules.container_cpu_cores * 2.0 for value in trig_tail):
             finding = SignalFinding(
-                alert_key=f"container:cpu:{name}",
                 kind=AlertKind.CONTAINER_CPU,
                 severity=Severity.NORMAL,
                 trigger=AlertTrigger.THRESHOLD,
@@ -357,7 +359,6 @@ def eval_container_memory(
         value >= rules.container_mem_cap for value in trig_tail
     ):
         finding = SignalFinding(
-            alert_key=f"container:memory:{name}",
             kind=AlertKind.CONTAINER_MEMORY,
             severity=Severity.CRITICAL,
             trigger=AlertTrigger.THRESHOLD,

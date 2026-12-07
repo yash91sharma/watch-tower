@@ -1,12 +1,15 @@
 """Unit and property tests for wt.alerts.detect."""
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from wt.alerts.detect import (
     BASELINE_EXCLUDE_MINUTES,
     BASELINE_MIN_SAMPLES,
+    SignalFinding,
     VmPoint,
+    alert_key,
     eval_container_cpu,
     eval_container_memory,
     eval_vm_cpu,
@@ -241,3 +244,36 @@ def test_container_memory_near_limit() -> None:
 
     assert eval_container_memory("wt", [70.0] * 3, MED).recovered is True
     assert eval_container_memory("wt", [80.0] * 3, MED).recovered is False
+
+
+@pytest.mark.parametrize(
+    ("kind", "container", "key"),
+    [
+        (AlertKind.VM_CPU, None, "vm:cpu"),
+        (AlertKind.VM_MEMORY, None, "vm:memory"),
+        (AlertKind.VM_LOAD, None, "vm:load"),
+        (AlertKind.VM_DISK, None, "vm:disk"),
+        (AlertKind.VM_SWAP, None, "vm:swap"),
+        (AlertKind.CONTAINER_CPU, "db", "container:cpu:db"),
+        (AlertKind.CONTAINER_MEMORY, "db", "container:memory:db"),
+    ],
+)
+def test_alert_key_keeps_the_format_in_the_db(
+    kind: AlertKind, container: str | None, key: str
+) -> None:
+    assert alert_key(kind, container) == key
+
+
+def test_a_finding_gives_the_alert_key_of_its_kind_and_container() -> None:
+    finding = SignalFinding(
+        kind=AlertKind.CONTAINER_MEMORY,
+        severity=Severity.NORMAL,
+        trigger=AlertTrigger.ANOMALY,
+        current=1.0,
+        baseline=None,
+        cap=1.0,
+        duration_minutes=5,
+        container_name="db",
+    )
+
+    assert finding.alert_key == "container:memory:db"

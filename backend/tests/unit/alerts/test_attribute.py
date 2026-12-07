@@ -13,7 +13,6 @@ GIB = 1024**3
 
 def _finding(
     kind: AlertKind,
-    alert_key: str,
     current: float,
     cap: float = 85.0,
     baseline: float | None = None,
@@ -22,7 +21,6 @@ def _finding(
     container_name: str | None = None,
 ) -> SignalFinding:
     return SignalFinding(
-        alert_key=alert_key,
         kind=kind,
         severity=severity,
         trigger=trigger,
@@ -56,7 +54,6 @@ def _container(
 def test_vm_cpu_attributes_top_app_and_container() -> None:
     finding = _finding(
         AlertKind.VM_CPU,
-        "vm:cpu",
         78.0,
         baseline=6.0,
         trigger=AlertTrigger.ANOMALY,
@@ -81,7 +78,7 @@ def test_vm_cpu_attributes_top_app_and_container() -> None:
 
 
 def test_vm_cpu_attributes_vm_overhead_when_untracked_dominates() -> None:
-    finding = _finding(AlertKind.VM_CPU, "vm:cpu", 90.0)
+    finding = _finding(AlertKind.VM_CPU, 90.0)
     containers = [_container("web", "web", cpu=5.0)]
 
     result = attribute_finding(
@@ -94,7 +91,7 @@ def test_vm_cpu_attributes_vm_overhead_when_untracked_dominates() -> None:
 
 
 def test_vm_memory_highlights_top_app_and_fastest_grower() -> None:
-    finding = _finding(AlertKind.VM_MEMORY, "vm:memory", 88.0)
+    finding = _finding(AlertKind.VM_MEMORY, 88.0)
     containers = [
         _container("postgres", "db", mem=3 * GIB, mem_growth=0),
         _container("leaky", "app", mem=2 * GIB, mem_growth=int(1.2 * GIB)),
@@ -115,7 +112,7 @@ def test_vm_memory_highlights_top_app_and_fastest_grower() -> None:
 
 
 def test_vm_memory_overhead_dominates() -> None:
-    finding = _finding(AlertKind.VM_MEMORY, "vm:memory", 90.0)
+    finding = _finding(AlertKind.VM_MEMORY, 90.0)
     containers = [_container("tiny", "tiny", mem=100 * 1024 * 1024)]
 
     result = attribute_finding(
@@ -131,7 +128,7 @@ def test_vm_memory_overhead_dominates() -> None:
 
 
 def test_vm_load_uses_cpu_and_disk_io() -> None:
-    finding = _finding(AlertKind.VM_LOAD, "vm:load", 1.8, cap=1.5)
+    finding = _finding(AlertKind.VM_LOAD, 1.8, cap=1.5)
     # Low CPU, high Disk I/O -> picks disk-heavy app.
     containers = [
         _container("backup", "restic", cpu=3.0, disk_io=80 * 1024 * 1024),
@@ -161,7 +158,7 @@ def test_vm_load_uses_cpu_and_disk_io() -> None:
 
 def test_vm_disk_and_swap_attribution() -> None:
     disk = attribute_finding(
-        _finding(AlertKind.VM_DISK, "vm:disk", 87.0),
+        _finding(AlertKind.VM_DISK, 87.0),
         [],
         vm_cpu=5.0,
         vm_mem_bytes=2 * GIB,
@@ -172,7 +169,7 @@ def test_vm_disk_and_swap_attribution() -> None:
     assert "87%" in disk.fallback_message
 
     swap = attribute_finding(
-        _finding(AlertKind.VM_SWAP, "vm:swap", 68.0, cap=60.0),
+        _finding(AlertKind.VM_SWAP, 68.0, cap=60.0),
         [_container("java", "app", mem=4 * GIB)],
         vm_cpu=5.0,
         vm_mem_bytes=7 * GIB,
@@ -186,7 +183,6 @@ def test_container_cpu_and_memory_attribution() -> None:
     c_cpu = attribute_finding(
         _finding(
             AlertKind.CONTAINER_CPU,
-            "container:cpu:worker",
             1.25,
             cap=1.0,
             baseline=0.05,
@@ -206,7 +202,6 @@ def test_container_cpu_and_memory_attribution() -> None:
     c_mem = attribute_finding(
         _finding(
             AlertKind.CONTAINER_MEMORY,
-            "container:memory:wt",
             89.0,
             cap=85.0,
             container_name="wt",
@@ -221,16 +216,14 @@ def test_container_cpu_and_memory_attribution() -> None:
 
 
 def test_deduplicate_suppresses_container_alert_covered_by_vm_alert() -> None:
-    vm_cpu = _finding(AlertKind.VM_CPU, "vm:cpu", 90.0)
+    vm_cpu = _finding(AlertKind.VM_CPU, 90.0)
     c_cpu_same = _finding(
         AlertKind.CONTAINER_CPU,
-        "container:cpu:immich_ml",
         2.0,
         container_name="immich_ml",
     )
     c_cpu_other = _finding(
         AlertKind.CONTAINER_CPU,
-        "container:cpu:worker",
         1.1,
         container_name="worker",
     )
@@ -250,16 +243,14 @@ def test_deduplicate_suppresses_container_alert_covered_by_vm_alert() -> None:
     assert [f.alert_key for f in kept] == ["vm:cpu", "container:cpu:worker"]
 
     # Also suppressed when vm:memory is already active for that container.
-    c_mem = _finding(
-        AlertKind.CONTAINER_MEMORY, "container:memory:db", 90.0, container_name="db"
-    )
+    c_mem = _finding(AlertKind.CONTAINER_MEMORY, 90.0, container_name="db")
     kept2 = deduplicate_findings([c_mem], {}, active_vm_culprits={"vm:memory": "db"})
     assert kept2 == []
 
 
 def test_empty_container_fallbacks_for_cpu_memory_and_load() -> None:
     cpu = attribute_finding(
-        _finding(AlertKind.VM_CPU, "vm:cpu", 10.0),
+        _finding(AlertKind.VM_CPU, 10.0),
         [_container("idle", "idle", cpu=0.0)],
         vm_cpu=10.0,
         vm_mem_bytes=0,
@@ -269,7 +260,7 @@ def test_empty_container_fallbacks_for_cpu_memory_and_load() -> None:
     assert "VM CPU is 10%" in cpu.fallback_message
 
     mem = attribute_finding(
-        _finding(AlertKind.VM_MEMORY, "vm:memory", 86.0),
+        _finding(AlertKind.VM_MEMORY, 86.0),
         [],
         vm_cpu=5.0,
         vm_mem_bytes=0,
@@ -279,7 +270,7 @@ def test_empty_container_fallbacks_for_cpu_memory_and_load() -> None:
     assert "VM memory is 86%" in mem.fallback_message
 
     load = attribute_finding(
-        _finding(AlertKind.VM_LOAD, "vm:load", 1.7, cap=1.5),
+        _finding(AlertKind.VM_LOAD, 1.7, cap=1.5),
         [],
         vm_cpu=5.0,
         vm_mem_bytes=0,

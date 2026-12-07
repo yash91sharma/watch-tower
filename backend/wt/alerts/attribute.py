@@ -3,11 +3,10 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from wt.alerts.detect import SignalFinding
+from wt.alerts.detect import SignalFinding, alert_key
 from wt.db.models import AlertKind, AlertTrigger
-from wt.metrics.labels import bytes_label, rate_label
+from wt.metrics.labels import VM_OVERHEAD_LABEL, bytes_label, rate_label
 
-VM_OVERHEAD_LABEL = "VM overhead"
 # Minimum untracked share before attributing a VM spike to untracked VM overhead.
 CPU_OVERHEAD_MIN_GAP = 15.0
 MEM_OVERHEAD_MIN_GAP_RATIO = 0.20
@@ -346,15 +345,16 @@ def deduplicate_findings(
     active_vm_culprits: Mapping[str, str | None],
 ) -> list[SignalFinding]:
     """Drop container alerts already covered by an active or triggered VM alert."""
+    cpu_key, mem_key = alert_key(AlertKind.VM_CPU), alert_key(AlertKind.VM_MEMORY)
     cpu_culprit = (
-        attributions["vm:cpu"].top_container
-        if "vm:cpu" in attributions
-        else active_vm_culprits.get("vm:cpu")
+        attributions[cpu_key].top_container
+        if cpu_key in attributions
+        else active_vm_culprits.get(cpu_key)
     )
     mem_culprit = (
-        attributions["vm:memory"].top_container
-        if "vm:memory" in attributions
-        else active_vm_culprits.get("vm:memory")
+        attributions[mem_key].top_container
+        if mem_key in attributions
+        else active_vm_culprits.get(mem_key)
     )
     kept: list[SignalFinding] = []
     for finding in findings:
