@@ -17,7 +17,7 @@ Rules:
   - **Test:** `GET /a%00b` gives the SPA page, not 500.
 - [x] **1.4** `wt/health/monitor.py`, `wt/metrics/worker.py`: `asyncio.TaskGroup`, not `gather`.
   - **Test:** when `watch_settings` fails, the poll loop stops too.
-- [ ] **1.5** `wt/main.py`: restart a crashed worker after 60 s.
+- [x] **1.5** `wt/main.py`: restart a crashed worker after 60 s.
   - **Test:** a worker that fails once is logged and starts again after the delay.
 - [ ] **1.6** `wt/docker/connection.py`: set `connected=False` in `finally`.
   - **Test:** a listener error gives `connected` false.

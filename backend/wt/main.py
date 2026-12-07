@@ -13,7 +13,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from wt import api
+from wt import api, clock
 from wt.alerts.monitor import AlertMonitor, run_alerts
 from wt.api import errors, static
 from wt.api.headers import SecurityHeadersMiddleware
@@ -33,6 +33,9 @@ from wt.notify.dispatch import notify_health, notify_updates
 from wt.versions.check import CheckRunner, run_scheduler
 
 log = logging.getLogger(__name__)
+
+# The wait before WT starts a worker again after it stopped with an error.
+WORKER_RESTART_SECONDS = 60
 
 
 async def cleanup_worker(ctx: AppContext) -> None:
@@ -159,10 +162,21 @@ def create_app(
 
 
 async def _run_worker(worker: Worker, ctx: AppContext) -> None:
-    """Run a worker. If it stops with an error, log the error. The other workers continue."""
-    try:
-        await worker(ctx)
-    except asyncio.CancelledError:
-        raise
-    except Exception:
-        log.exception("Worker %s stopped with an error", worker.__name__)
+    """Run a worker until WT stops it (task cancel).
+
+    If the worker stops with an error, log the error and start the worker again after
+    WORKER_RESTART_SECONDS. The other workers continue.
+    """
+    while True:
+        try:
+            await worker(ctx)
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception(
+                "Worker %s stopped with an error. WT starts it again in %d s",
+                worker.__name__,
+                WORKER_RESTART_SECONDS,
+            )
+        await clock.sleep(WORKER_RESTART_SECONDS)

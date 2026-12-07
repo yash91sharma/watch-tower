@@ -1,6 +1,7 @@
 """Tests for wt.main: app, lifespan, workers and proxy headers."""
 
 import asyncio
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -12,10 +13,11 @@ from tests.factories import make_info
 from tests.fake_docker import FakeDocker
 from wt import clock, main
 from wt.bus import Topic
+from wt.clock import FakeClock
 from wt.config import Env
 from wt.context import AppContext, Worker
 from wt.db.models import Host
-from wt.main import create_app
+from wt.main import WORKER_RESTART_SECONDS, create_app
 from wt.versions.check import CheckRunner
 
 
@@ -245,3 +247,47 @@ async def test_metrics_worker_starts_after_the_first_docker_sync(
 
 def test_the_metrics_worker_is_one_of_the_workers() -> None:
     assert main.metrics_worker in main.WORKERS
+
+
+@pytest.mark.anyio
+async def test_a_crashed_worker_starts_again_after_a_delay(
+    tmp_path: Path, clock: FakeClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    starts: list[datetime] = []
+    running_again = asyncio.Event()
+
+    async def flaky(ctx: AppContext) -> None:
+        starts.append(clock.now())
+        if len(starts) == 1:
+            raise RuntimeError("boom")
+        running_again.set()
+        await asyncio.Event().wait()
+
+    app = create_app(make_env(tmp_path), workers=[flaky])
+
+    async with app.router.lifespan_context(app):
+        await asyncio.wait_for(running_again.wait(), 5)
+
+    assert (starts[1] - starts[0]).total_seconds() == WORKER_RESTART_SECONDS == 60
+    assert (
+        "Worker flaky stopped with an error. WT starts it again in 60 s" in caplog.text
+    )
+
+
+@pytest.mark.anyio
+async def test_a_worker_that_returns_does_not_start_again(
+    tmp_path: Path, clock: FakeClock
+) -> None:
+    starts = 0
+
+    async def once(ctx: AppContext) -> None:
+        nonlocal starts
+        starts += 1
+
+    app = create_app(make_env(tmp_path), workers=[once])
+
+    async with app.router.lifespan_context(app):
+        for _ in range(5):
+            await clock.sleep(WORKER_RESTART_SECONDS)
+
+    assert starts == 1
