@@ -12,7 +12,7 @@ import { FormError } from "@/components/FormError";
 import { LogView } from "@/components/LogView";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { downloadFile } from "@/lib/download";
+import { useDownload } from "@/lib/download";
 import { matchingLines } from "@/lib/logs";
 import { usePageTitle } from "@/lib/pageTitle";
 
@@ -29,20 +29,7 @@ export function LogsPage() {
   const [onlyMatches, setOnlyMatches] = useState(false);
   const [position, setPosition] = useState(0);
   const [pretty, setPretty] = useState(false);
-  const [downloadError, setDownloadError] = useState<Error | null>(null);
-  const [downloading, setDownloading] = useState(false);
-
-  async function onDownload() {
-    setDownloadError(null);
-    setDownloading(true);
-    try {
-      await downloadFile(`/api/containers/${encodeURIComponent(name)}/logs.txt`, `${name}.log`);
-    } catch (caught) {
-      setDownloadError(caught as Error);
-    } finally {
-      setDownloading(false);
-    }
-  }
+  const download = useDownload(`/api/containers/${encodeURIComponent(name)}/logs.txt`, `${name}.log`);
 
   const matches = useMemo(() => matchingLines(lines, query), [lines, query]);
   // The buffer can drop old lines, so keep the position in the range.
@@ -90,13 +77,13 @@ export function LogsPage() {
               ))}
             </select>
           </label>
-          <Button type="button" size="sm" variant="outline" disabled={downloading} onClick={() => void onDownload()}>
+          <Button type="button" size="sm" variant="outline" disabled={download.pending} onClick={download.start}>
             <Download aria-hidden />
             Download
           </Button>
         </div>
       </div>
-      <FormError error={containerError ?? downloadError ?? error} />
+      <FormError error={containerError ?? download.error ?? error} />
       <LogView
         lines={onlyMatches && query ? matches : lines}
         query={query}

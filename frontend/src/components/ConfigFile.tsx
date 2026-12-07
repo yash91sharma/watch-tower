@@ -9,28 +9,15 @@ import { Field } from "@/components/Field";
 import { FormError } from "@/components/FormError";
 import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
-import { downloadFile } from "@/lib/download";
+import { useDownload } from "@/lib/download";
 import { plural } from "@/lib/utils";
 
 export function ConfigFile() {
   const queryClient = useQueryClient();
   const [fileError, setFileError] = useState<string | null>(null);
-  const [exportError, setExportError] = useState<Error | null>(null);
-  const [exporting, setExporting] = useState(false);
+  const exportFile = useDownload("/api/config/export", "watch-tower-config.json");
   // A new key empties the file input, so that the same file can be chosen again.
   const [inputKey, setInputKey] = useState(0);
-
-  async function onExport() {
-    setExportError(null);
-    setExporting(true);
-    try {
-      await downloadFile("/api/config/export", "watch-tower-config.json");
-    } catch (caught) {
-      setExportError(caught as Error);
-    } finally {
-      setExporting(false);
-    }
-  }
 
   const importConfig = async (body: unknown, dryRun: boolean) =>
     unwrap(await api.POST("/api/config/import", { params: { query: { dry_run: dryRun } }, body: body as never }));
@@ -74,7 +61,7 @@ export function ConfigFile() {
       <p className="text-sm text-muted-foreground">
         The file has the settings and the release sources. It has no secrets.
       </p>
-      <Button type="button" variant="outline" size="sm" disabled={exporting} onClick={() => void onExport()}>
+      <Button type="button" variant="outline" size="sm" disabled={exportFile.pending} onClick={exportFile.start}>
         Export
       </Button>
       <Field
@@ -84,7 +71,7 @@ export function ConfigFile() {
         accept="application/json,.json"
         onChange={(event) => void onFile(event)}
       />
-      <FormError error={fileError ?? exportError ?? dryRunError ?? check.error ?? save.error} />
+      <FormError error={fileError ?? exportFile.error ?? dryRunError ?? check.error ?? save.error} />
       {result?.valid && (
         <div className="space-y-2 text-sm">
           <p>

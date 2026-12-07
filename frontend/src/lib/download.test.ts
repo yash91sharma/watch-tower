@@ -1,8 +1,9 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { ApiError, onUnauthorized } from "@/api/client";
-import { downloadFile } from "@/lib/download";
+import { downloadFile, useDownload } from "@/lib/download";
 import { clearTabToken, setTabToken } from "@/lib/sessionLock";
 import { server } from "@/test/server";
 
@@ -79,4 +80,44 @@ test("downloadFile triggers onUnauthorized on 401 and throws ApiError on other H
     message: "Server Error",
   });
   await expect(downloadFile("/api/config/export", "wt.json")).rejects.toBeInstanceOf(ApiError);
+});
+
+test("useDownload shows the pending state, keeps the error and clears it on the next try", async () => {
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  let release: () => void = () => undefined;
+  server.use(
+    http.get("*/api/config/export", async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return new HttpResponse(null, { status: 500, statusText: "Server Error" });
+    }),
+  );
+  const { result } = renderHook(() => useDownload("/api/config/export", "wt.json"));
+  expect(result.current.pending).toBe(false);
+  expect(result.current.error).toBeNull();
+
+  act(() => {
+    result.current.start();
+  });
+  await waitFor(() => {
+    expect(result.current.pending).toBe(true);
+  });
+  release();
+  await waitFor(() => {
+    expect(result.current.pending).toBe(false);
+  });
+  expect(result.current.error).toMatchObject({ status: 500 });
+
+  server.use(http.get("*/api/config/export", () => new HttpResponse("{}")));
+  act(() => {
+    result.current.start();
+  });
+  expect(result.current.error).toBeNull();
+  await waitFor(() => {
+    expect(result.current.pending).toBe(false);
+  });
+  expect(result.current.error).toBeNull();
 });

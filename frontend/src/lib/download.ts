@@ -1,4 +1,6 @@
 // Authenticated file download using fetch() + Blob URL so the per-tab Bearer token is sent.
+import { useState } from "react";
+
 import { ApiError, triggerUnauthorized } from "@/api/client";
 import { authHeaders } from "@/lib/sessionLock";
 
@@ -30,4 +32,31 @@ export async function downloadFile(url: string, fallbackName: string): Promise<v
   link.click();
   link.remove();
   URL.revokeObjectURL(blobUrl);
+}
+
+/** The state of one download button: `start` it, show `pending` and `error`. */
+export interface Download {
+  start: () => void;
+  pending: boolean;
+  error: Error | null;
+}
+
+/** Download `url` on `start`. A new start clears the last error. */
+export function useDownload(url: string, fallbackName: string): Download {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+
+  async function run() {
+    setError(null);
+    setPending(true);
+    try {
+      await downloadFile(url, fallbackName);
+    } catch (caught) {
+      setError(caught as Error);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return { start: () => void run(), pending, error };
 }
