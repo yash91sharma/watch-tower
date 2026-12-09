@@ -146,6 +146,18 @@ export async function clearPasskeys(request: APIRequestContext): Promise<void> {
   }
 }
 
+/** Delete all WT MCP tokens through the API. */
+export async function clearMcpTokens(request: APIRequestContext): Promise<void> {
+  const response = await request.get("/api/mcp-tokens");
+  if (!response.ok()) throw new Error(`GET /api/mcp-tokens: ${String(response.status())}`);
+  const state = (await response.json()) as {
+    tokens: { id: number }[];
+  };
+  for (const item of state.tokens) {
+    await request.delete(`/api/mcp-tokens/${String(item.id)}`);
+  }
+}
+
 /** Fake Web Push: all decrypted messages received on `channel`. */
 export async function pushMessages(channel: string): Promise<PushMessage[]> {
   const response = await controlFetch("Fake Push messages", `${PUSH_URL}/_control/messages/${channel}`);

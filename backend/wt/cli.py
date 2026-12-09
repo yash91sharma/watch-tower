@@ -53,7 +53,7 @@ def serve(_args: argparse.Namespace) -> None:
 
 
 def reset_admin(_args: argparse.Namespace) -> None:
-    """Delete the admin password, TOTP secret, passkeys, sessions and push subscriptions."""
+    """Delete the admin password, TOTP secret, passkeys, sessions, push subscriptions, and MCP tokens."""
     with _db(Env().data_dir) as engine:
         admin.reset_admin(engine)
     print(f"The admin is reset. {_RESET_NEXT_STEP}")
@@ -104,7 +104,7 @@ def openapi(_args: argparse.Namespace) -> None:
 _COMMANDS: dict[str, tuple[str, Callable[[argparse.Namespace], None]]] = {
     "serve": ("Start the API and the workers.", serve),
     "reset-admin": (
-        "Delete the admin password, TOTP, passkeys, sessions and push subscriptions.",
+        "Delete the admin password, TOTP, passkeys, sessions, push subscriptions and MCP tokens.",
         reset_admin,
     ),
     "revoke-sessions": ("Delete all login sessions.", revoke_sessions),

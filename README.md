@@ -77,7 +77,7 @@ docker restart wt
 docker logs wt
 ```
 
-The reset deletes the password, the TOTP key, all passkeys, all sessions and all push subscriptions. After the restart, the log has a new setup token. Do the first setup again. The settings and the container data stay.
+The reset deletes the password, the TOTP key, all passkeys, all sessions, all push subscriptions and all MCP tokens. After the restart, the log has a new setup token. Do the first setup again. The settings and the container data stay.
 
 To revoke all login sessions without resetting the admin or deleting passkeys:
 
@@ -172,3 +172,18 @@ WT finds new versions from the release source of each container:
  - Docker Hub: the image tags, with no release notes. Enter `https://hub.docker.com/r/namespace/repo`. Use this for apps with no GitHub releases (for example SearXNG).
 
 The source label comes first. An image on Docker Hub with no label gets its Docker Hub repo. On Docker Hub, WT compares only tags of the same kind: the same `v`, number of parts and suffix (`16.4-alpine` updates to `16.5-alpine`, not to `17`). A commit hash suffix matches any commit hash (`2026.11.20-a7959eeaf` updates to `2026.11.26-b5605b8f2`).
+
+## MCP (Open WebUI and AI agents)
+
+WT exposes a read-only, stateless Streamable HTTP MCP server at `/mcp` (`https://wt.example.com/mcp`, or `http://wt:8000/mcp` on an internal Docker network).
+
+1. Open **Settings** and scroll to **MCP**.
+2. Enter a token name (for example `Open WebUI`). Leave **Allow container logs** off unless you trust the client with capped, secret-redacted logs.
+3. Click **Create token** and copy the token once. WT stores only its SHA-256 hash.
+4. In Open WebUI (**Admin Settings > Integrations > External Tool Servers > Add Connection**):
+   - Set **Type** to `MCP (Streamable HTTP)`.
+   - Set **URL** to `https://wt.example.com/mcp` (or `http://wt:8000/mcp` if Open WebUI shares a Docker network with WT).
+   - Set **Auth** to `Bearer` and paste the token.
+5. To turn log access on or off for an existing client, use the **Allow logs** checkbox in Settings. To revoke access immediately, click **Remove**.
+
+When no MCP tokens exist, `/mcp` rejects all requests. Containers with `wt.enable=false` stay hidden from all MCP tools. `wt reset-admin` deletes all MCP tokens; `wt revoke-sessions` keeps them.

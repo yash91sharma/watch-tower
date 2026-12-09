@@ -106,6 +106,9 @@ source_paths = [
     "wt/notify/",
     # Security code.
     "wt/auth/",
+    "wt/mcp/protocol.py",
+    "wt/mcp/redact.py",
+    "wt/mcp/router.py",
     "wt/net.py",
     "wt/api/headers.py",
     "wt/api/deps.py",
@@ -119,6 +122,7 @@ tests_dir = [
     "tests/unit/notify/",
     "tests/unit/auth/",
     "tests/unit/api/",
+    "tests/unit/mcp/",
     "tests/unit/test_net.py",
     "tests/integration/",
 ]

@@ -217,6 +217,22 @@ def test_migration_0007_creates_and_drops_alerts_and_notifications(
     assert "notification" not in tables
 
 
+def test_migration_0008_creates_and_drops_mcp_token(empty_engine: Engine) -> None:
+    with empty_engine.begin() as conn:
+        command.upgrade(alembic_config(conn), "0007")
+    assert "mcp_token" not in inspect(empty_engine).get_table_names()
+
+    upgrade(empty_engine)
+
+    with empty_engine.connect() as conn:
+        command.check(alembic_config(conn))
+    assert "mcp_token" in inspect(empty_engine).get_table_names()
+
+    with empty_engine.begin() as conn:
+        command.downgrade(alembic_config(conn), "0007")
+    assert "mcp_token" not in inspect(empty_engine).get_table_names()
+
+
 @pytest.mark.parametrize(
     ("obj", "expected"),
     [

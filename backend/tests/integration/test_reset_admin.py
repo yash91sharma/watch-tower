@@ -15,7 +15,7 @@ from wt.cli import main
 from wt.clock import now
 from wt.config import Env
 from wt.context import AppContext
-from wt.db.models import Admin, AuthSession, Passkey, PushSubscription
+from wt.db.models import Admin, AuthSession, McpToken, Passkey, PushSubscription
 from wt.main import create_app
 
 PASSWORD = "a long admin password"
@@ -99,6 +99,15 @@ async def test_reset_then_restart_gives_setup(
                     created=now(),
                 )
             )
+            session.add(
+                McpToken(
+                    token_hash="m" * 64,
+                    token_prefix="wtm_test01",
+                    label="Open WebUI",
+                    allow_logs=False,
+                    created=now(),
+                )
+            )
             session.commit()
 
     monkeypatch.setenv("WT_DATA_DIR", str(data_dir))
@@ -133,3 +142,4 @@ async def test_reset_then_restart_gives_setup(
             assert session.exec(select(AuthSession)).first() is None
             assert session.exec(select(PushSubscription)).first() is None
             assert session.exec(select(Passkey)).first() is None
+            assert session.exec(select(McpToken)).first() is None

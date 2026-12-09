@@ -352,6 +352,21 @@ class Passkey(SQLModel, table=True):
     last_used: datetime | None = _time(nullable=True)
 
 
+class McpToken(SQLModel, table=True):
+    """A named Bearer token for the read-only MCP endpoint. WT stores only the SHA-256 hash."""
+
+    __tablename__ = "mcp_token"  # pyright: ignore[reportAssignmentType]
+    __table_args__ = (UniqueConstraint("token_hash"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    token_hash: str
+    token_prefix: str
+    label: str
+    allow_logs: bool = False
+    created: datetime = _time()
+    last_used: datetime | None = _time(nullable=True)
+
+
 class ResourceAlert(SQLModel, table=True):
     """An active or resolved VM/container resource alert. Kept for ALERT_MAX_AGE after resolve."""
 

@@ -27,6 +27,7 @@ from wt.docker.client import DockerClient
 from wt.docker.connection import keep_connected
 from wt.docker.inventory import Inventory
 from wt.health.monitor import HealthMonitor, run_health
+from wt.mcp.router import router as mcp_router
 from wt.metrics.sampler import Sampler
 from wt.metrics.worker import run_metrics
 from wt.notify.dispatch import notify_health, notify_updates
@@ -155,6 +156,7 @@ def create_app(
         openapi_url=None,
     )
     app.include_router(api.router)
+    app.include_router(mcp_router)
     errors.install(app)
     static.install(app, static_dir)
     app.add_middleware(SecurityHeadersMiddleware)

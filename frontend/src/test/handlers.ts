@@ -7,6 +7,7 @@ import type { History } from "@/api/types";
 import {
   containerDetail,
   history,
+  mcpTokensOut,
   notificationsOut,
   overview,
   passkeyStateOut,
@@ -37,6 +38,7 @@ export const handlers: HttpHandler[] = [
   http.get("*/api/containers/:name", ({ params }) => HttpResponse.json(containerDetail({ name: String(params.name) }))),
   http.get("*/api/settings", () => HttpResponse.json(settingsOut())),
   http.get("*/api/passkeys", () => HttpResponse.json(passkeyStateOut())),
+  http.get("*/api/mcp-tokens", () => HttpResponse.json(mcpTokensOut())),
   http.get("*/api/push", () => HttpResponse.json(pushStateOut())),
   http.get("*/api/notifications", () => HttpResponse.json(notificationsOut())),
   http.post("*/api/notifications/read", () => new HttpResponse(null, { status: 204 })),

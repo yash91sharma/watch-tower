@@ -10,6 +10,7 @@ import { ConfigFile } from "@/components/ConfigFile";
 import { Field } from "@/components/Field";
 import { FormError } from "@/components/FormError";
 import { LeaveGuard } from "@/components/LeaveGuard";
+import { McpTokens } from "@/components/McpTokens";
 import { Notifications } from "@/components/Notifications";
 import { Passkeys } from "@/components/Passkeys";
 import { QueryPending } from "@/components/QueryPending";
@@ -58,6 +59,7 @@ export function SettingsPage() {
           <SettingsForm values={data.values} intervals={data.metrics_intervals} presets={data.alert_presets} />
           <Passkeys />
           <Notifications />
+          <McpTokens />
           <Secrets secrets={data.secrets} />
         </>
       )}

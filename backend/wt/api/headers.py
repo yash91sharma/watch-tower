@@ -8,7 +8,7 @@ from starlette.datastructures import Headers
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from wt.api.deps import READ_ONLY_METHODS, is_api_path
+from wt.api.deps import READ_ONLY_METHODS, is_api_path, is_mcp_path
 from wt.api.errors import error_response
 from wt.net import OriginError, check_request_origin
 
@@ -34,7 +34,7 @@ def _csrf_error(scope: Scope) -> Response | None:
     path = str(scope.get("path", ""))
     if (
         method in READ_ONLY_METHODS
-        or not is_api_path(path)
+        or not (is_api_path(path) or is_mcp_path(path))
         or path in _CSRF_EXEMPT_PATHS
     ):
         return None
@@ -66,7 +66,7 @@ class SecurityHeadersMiddleware:
             return
 
         path = str(scope.get("path", ""))
-        is_api = is_api_path(path)
+        is_api = is_api_path(path) or is_mcp_path(path)
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":

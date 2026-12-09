@@ -13,6 +13,7 @@ from wt.api import (
     containers,
     health,
     logs,
+    mcp_tokens,
     metrics,
     notifications,
     passkeys,
@@ -37,6 +38,7 @@ router.include_router(push.public_router)
 protected = APIRouter(dependencies=[Depends(require_session)])
 protected.include_router(settings.router)
 protected.include_router(passkeys.router)
+protected.include_router(mcp_tokens.router)
 protected.include_router(push.router)
 protected.include_router(config_file.router)
 protected.include_router(checks.router)

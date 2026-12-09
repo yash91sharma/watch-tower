@@ -62,6 +62,11 @@ export const passkeysQuery = queryOptions({
   queryFn: async () => unwrap(await api.GET("/api/passkeys")),
 });
 
+export const mcpTokensQuery = queryOptions({
+  queryKey: ["mcp-tokens"],
+  queryFn: async () => unwrap(await api.GET("/api/mcp-tokens")),
+});
+
 export const notificationsQuery = queryOptions({
   queryKey: ["notifications"],
   queryFn: async () => unwrap(await api.GET("/api/notifications")),

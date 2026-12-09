@@ -20,7 +20,7 @@ export default defineConfig({
     host: true,
     port: 5173,
     strictPort: true,
-    proxy: { "/api": BACKEND_URL },
+    proxy: { "/api": BACKEND_URL, "/mcp": BACKEND_URL },
   },
   test: {
     environment: "jsdom",

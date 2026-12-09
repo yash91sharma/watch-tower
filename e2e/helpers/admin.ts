@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 import { type APIRequestContext, type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
 
-import { BASE_URL, clearPasskeys, clearPushSubscriptions, resetPush, setupToken } from "./stack";
+import { BASE_URL, clearMcpTokens, clearPasskeys, clearPushSubscriptions, resetPush, setupToken } from "./stack";
 import { totp } from "./totp";
 
 const STATE_FILE = "/tmp/wt-e2e-state.json";
@@ -150,6 +150,13 @@ export function clearPushAfterAll(): void {
 export function clearPasskeysAfterAll(): void {
   test.afterAll(async ({ browser }) => {
     await withSessionRequest(browser, clearPasskeys);
+  });
+}
+
+/** Remove all WT MCP tokens after a spec file. */
+export function clearMcpTokensAfterAll(): void {
+  test.afterAll(async ({ browser }) => {
+    await withSessionRequest(browser, clearMcpTokens);
   });
 }
 

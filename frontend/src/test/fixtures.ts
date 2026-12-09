@@ -5,6 +5,7 @@ import type {
   ContainerUsage,
   GroupUsage,
   History,
+  McpTokensState,
   NotificationsOut,
   Overview,
   PasskeyState,
@@ -82,6 +83,15 @@ export function passkeyStateOut(fields: Partial<PasskeyState> = {}): PasskeyStat
     rp_id: "localhost",
     user_id: "MDEyMzQ1Njc4OWFiY2RlZg",
     passkeys: [],
+    ...fields,
+  };
+}
+
+/** MCP token state: default /mcp endpoint and no saved tokens. */
+export function mcpTokensOut(fields: Partial<McpTokensState> = {}): McpTokensState {
+  return {
+    endpoint_path: "/mcp",
+    tokens: [],
     ...fields,
   };
 }

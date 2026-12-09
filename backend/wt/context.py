@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import Engine
@@ -39,9 +40,14 @@ class AppContext:
     docker_state: DockerState = field(default_factory=DockerState)
     login_limit: LoginLimit = field(default_factory=LoginLimit)
     push_limit: LoginLimit = field(default_factory=LoginLimit)
+    mcp_limit: LoginLimit = field(default_factory=LoginLimit)
+    mcp_call_limit: WindowLimit = field(
+        default_factory=lambda: WindowLimit(max_calls=120, window=timedelta(minutes=1))
+    )
     passkey_begin_limit: WindowLimit = field(default_factory=WindowLimit)
     passkey_challenges: PasskeyChallenges = field(default_factory=PasskeyChallenges)
     active_log_streams: set[object] = field(default_factory=set[object])
+    active_mcp_log_reads: set[object] = field(default_factory=set[object])
 
 
 # A worker runs until WT stops it (task cancel).

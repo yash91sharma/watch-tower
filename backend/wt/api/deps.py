@@ -95,6 +95,11 @@ def is_api_path(path: str) -> bool:
     return path == "/api" or path.startswith("/api/")
 
 
+def is_mcp_path(path: str) -> bool:
+    """True when `path` targets the MCP Streamable HTTP endpoint."""
+    return path == "/mcp"
+
+
 def set_browser_cookie(response: Response, token: str) -> None:
     """Set the HttpOnly browser-session cookie (no Max-Age so browser close drops it)."""
     response.set_cookie(sessions.BROWSER_COOKIE, token, **_COOKIE_ATTRIBUTES)

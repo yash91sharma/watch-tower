@@ -307,6 +307,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Mcp Tokens
+         * @description List saved MCP tokens, oldest first, with the MCP endpoint path.
+         */
+        get: operations["get_mcp_tokens_api_mcp_tokens_get"];
+        put?: never;
+        /**
+         * Add Mcp Token
+         * @description Create one MCP token and return its secret one time.
+         */
+        post: operations["add_mcp_token_api_mcp_tokens_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp-tokens/{token_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Mcp Token
+         * @description Revoke one MCP token immediately.
+         */
+        delete: operations["remove_mcp_token_api_mcp_tokens__token_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Patch Mcp Token
+         * @description Update the per-token log access flag.
+         */
+        patch: operations["patch_mcp_token_api_mcp_tokens__token_id__patch"];
+        trace?: never;
+    };
     "/api/push": {
         parameters: {
             query?: never;
@@ -1164,6 +1212,52 @@ export interface components {
             password: string;
             /** Totp Code */
             totp_code: string;
+        };
+        /** McpTokenCreateIn */
+        McpTokenCreateIn: {
+            /** Label */
+            label: string;
+            /**
+             * Allow Logs
+             * @default false
+             */
+            allow_logs: boolean;
+        };
+        /** McpTokenCreatedOut */
+        McpTokenCreatedOut: {
+            token: components["schemas"]["McpTokenOut"];
+            /** Secret */
+            secret: string;
+        };
+        /** McpTokenOut */
+        McpTokenOut: {
+            /** Id */
+            id: number;
+            /** Label */
+            label: string;
+            /** Token Prefix */
+            token_prefix: string;
+            /** Allow Logs */
+            allow_logs: boolean;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Last Used */
+            last_used: string | null;
+        };
+        /** McpTokenUpdateIn */
+        McpTokenUpdateIn: {
+            /** Allow Logs */
+            allow_logs: boolean;
+        };
+        /** McpTokensOut */
+        McpTokensOut: {
+            /** Endpoint Path */
+            endpoint_path: string;
+            /** Tokens */
+            tokens: components["schemas"]["McpTokenOut"][];
         };
         /**
          * MetricsEvent
@@ -2364,6 +2458,176 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_mcp_tokens_api_mcp_tokens_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpTokensOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_mcp_token_api_mcp_tokens_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpTokenCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpTokenCreatedOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_mcp_token_api_mcp_tokens__token_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: number;
+            };
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    patch_mcp_token_api_mcp_tokens__token_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: number;
+            };
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpTokenUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpTokenOut"];
+                };
             };
             /** @description Validation error */
             422: {
