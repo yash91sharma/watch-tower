@@ -1,6 +1,7 @@
 """Curated read-only MCP tools tuned for 7B-32B local models."""
 
 import asyncio
+from collections.abc import Callable
 from contextlib import aclosing
 from datetime import timedelta
 from typing import Any, Literal
@@ -11,19 +12,23 @@ from sqlmodel import Session, col, select
 from wt import clock
 from wt.alerts.monitor import active_alerts
 from wt.api.containers import EVENT_LABELS, NO_NOTES, container_out
-from wt.api.metrics import get_overview
+from wt.api.metrics import vm_out
 from wt.context import AppContext
-from wt.db import LOCAL_HOST_ID
+from wt.db import LOCAL_HOST_ID, find_container
 from wt.db.models import (
     EVENT_MAX_AGE,
+    Container,
     Event,
     NotificationKind,
+    RepoCache,
     ResourceAlert,
     Severity,
+    Update,
 )
+from wt.docker.inventory import LiveContainer, LiveGroup
 from wt.docker.logs import LogLine
 from wt.docker.types import ContainerNotFoundError, DockerUnavailableError
-from wt.mcp.protocol import ToolDef, ToolError
+from wt.mcp.protocol import ToolDef, ToolError, ToolHandler
 from wt.mcp.redact import (
     DEFAULT_LOG_LINES,
     MAX_FETCH_LINES,
@@ -37,6 +42,7 @@ from wt.mcp.summarize import (
     summarize_container_range,
     summarize_vm_range,
 )
+from wt.metrics.breakdown import build_breakdown
 from wt.metrics.calc import cores_used
 from wt.metrics.history import RangeKey
 from wt.metrics.labels import (
@@ -46,23 +52,25 @@ from wt.metrics.labels import (
     network_label,
     used_of_label,
 )
-from wt.notify.history import list_notifications
-from wt.versions.cache import status_caches
-from wt.versions.check import load_check_status
+from wt.notify.history import count_unread_notifications, list_notifications
+from wt.versions.cache import cache_key, status_cache, status_caches
+from wt.versions.check import read_check_status
 from wt.versions.rules import Status
-from wt.versions.updates import current_updates
+from wt.versions.updates import current_update, current_updates
 
 MAX_RELEASE_NOTES_CHARS = 3000
 MAX_MCP_LOG_READS = 4
 
 
-class EmptyArgs(BaseModel):
+class _ToolArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-class ListContainersArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+class EmptyArgs(_ToolArgs):
+    pass
 
+
+class ListContainersArgs(_ToolArgs):
     project: str | None = Field(
         default=None, description="Compose project name filter."
     )
@@ -77,9 +85,7 @@ class ListContainersArgs(BaseModel):
     )
 
 
-class ContainerDetailArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class ContainerDetailArgs(_ToolArgs):
     name: str = Field(min_length=1, max_length=128, description="Exact container name.")
     include_release_notes: bool = Field(
         default=False,
@@ -87,9 +93,7 @@ class ContainerDetailArgs(BaseModel):
     )
 
 
-class MetricsSummaryArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class MetricsSummaryArgs(_ToolArgs):
     range: RangeKey = Field(
         default="24h", description="Time window: 1h, 6h, 24h, 7d, or 30d."
     )
@@ -99,17 +103,13 @@ class MetricsSummaryArgs(BaseModel):
     )
 
 
-class ListUpdatesArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class ListUpdatesArgs(_ToolArgs):
     severity: Literal["all", "critical", "normal"] = Field(
         default="all", description="Filter updates by severity."
     )
 
 
-class ListAlertsArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class ListAlertsArgs(_ToolArgs):
     status: Literal["active", "resolved", "all"] = Field(
         default="active", description="Show active, resolved, or all alerts."
     )
@@ -118,9 +118,7 @@ class ListAlertsArgs(BaseModel):
     )
 
 
-class ListNotificationsArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class ListNotificationsArgs(_ToolArgs):
     kind: Literal["all", "alert", "health", "update", "custom"] = Field(
         default="all", description="Notification source filter."
     )
@@ -132,9 +130,7 @@ class ListNotificationsArgs(BaseModel):
     )
 
 
-class ContainerLogsArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class ContainerLogsArgs(_ToolArgs):
     name: str = Field(min_length=1, max_length=128, description="Exact container name.")
     lines: int = Field(
         default=DEFAULT_LOG_LINES,
@@ -158,6 +154,28 @@ class ContainerLogsArgs(BaseModel):
     )
 
 
+def _sync_tool[A: BaseModel](
+    model: type[A], fn: Callable[[AppContext, A], dict[str, Any]]
+) -> ToolHandler:
+    async def handler(ctx: AppContext, args: BaseModel) -> dict[str, Any]:
+        assert isinstance(args, model)  # noqa: S101
+        return await asyncio.to_thread(fn, ctx, args)
+
+    return handler
+
+
+def _find_live(
+    session: Session, ctx: AppContext, name: str
+) -> tuple[Container, LiveContainer]:
+    """Look up one live enabled container by exact name, or raise ToolError with hints."""
+    live = ctx.inventory.get(name)
+    row = find_container(session, name) if live is not None else None
+    if live is not None and row is not None and row.enabled:
+        return row, live
+    live_names = [item.name for item, _ in ctx.inventory.live_rows(session)]
+    raise _not_found_error(name, live_names)
+
+
 def _not_found_error(name: str, live_names: list[str]) -> ToolError:
     suggestions = suggest_containers(name, live_names)
     if suggestions:
@@ -172,21 +190,24 @@ def _not_found_error(name: str, live_names: list[str]) -> ToolError:
     )
 
 
-def _overview_sync(ctx: AppContext) -> dict[str, Any]:
-    overview = get_overview(ctx)
-    unread_count, _ = list_notifications(ctx.engine)
+def _load_live_state(
+    session: Session, ctx: AppContext
+) -> tuple[list[LiveGroup], dict[str, RepoCache], dict[str, Update]]:
+    groups = ctx.inventory.live_groups(session)
+    caches = status_caches(session)
+    rows = [row for group in groups for row, _ in group.members]
+    return groups, caches, current_updates(session, rows, caches)
+
+
+def _overview_sync(ctx: AppContext, _args: EmptyArgs) -> dict[str, Any]:
     with Session(ctx.engine) as session:
-        groups = ctx.inventory.live_groups(session)
-        caches = status_caches(session)
-        rows = [row for group in groups for row, _ in group.members]
-        updates = current_updates(session, rows, caches)
+        groups, caches, updates = _load_live_state(session, ctx)
+        alerts = active_alerts(session)
+        unread_count = count_unread_notifications(session)
         unhealthy: list[str] = []
         stopped: list[str] = []
         critical_updates: list[dict[str, str]] = []
-        update_count = 0
-        running = 0
-        total_containers = 0
-        apps = 0
+        update_count = running = total_containers = apps = 0
         for group in groups:
             apps += 1 if group.project is not None else len(group.members)
             for row, live in group.members:
@@ -208,9 +229,11 @@ def _overview_sync(ctx: AppContext) -> dict[str, Any]:
                                 "to": item.latest_version,
                             }
                         )
+    vm = vm_out(ctx.sampler)
+    breakdown = build_breakdown(groups, ctx.sampler, ctx.sampler.cores)
     return {
         "docker_connected": ctx.docker_state.connected,
-        "vm": overview.vm.model_dump() if overview.vm is not None else None,
+        "vm": vm.model_dump() if vm is not None else None,
         "counts": {
             "apps": apps,
             "containers_running": running,
@@ -219,7 +242,7 @@ def _overview_sync(ctx: AppContext) -> dict[str, Any]:
             "stopped": len(stopped),
             "updates": update_count,
             "critical_updates": len(critical_updates),
-            "active_alerts": len(overview.active_alerts),
+            "active_alerts": len(alerts),
             "unread_notifications": unread_count,
         },
         "problems": {
@@ -231,40 +254,26 @@ def _overview_sync(ctx: AppContext) -> dict[str, Any]:
                     "container": alert.container_name,
                     "message": alert.message,
                 }
-                for alert in overview.active_alerts
+                for alert in alerts
             ],
             "unhealthy_containers": unhealthy,
             "stopped_containers": stopped,
             "critical_updates": critical_updates,
         },
         "top_apps": {
-            "cpu": [
+            key: [
                 {"label": s.label, "value": s.value_label, "share": s.share_percent}
-                for s in overview.breakdown.cpu
-            ],
-            "memory": [
-                {"label": s.label, "value": s.value_label, "share": s.share_percent}
-                for s in overview.breakdown.memory
-            ],
-            "disk_io": [
-                {"label": s.label, "value": s.value_label, "share": s.share_percent}
-                for s in overview.breakdown.disk_io
-            ],
+                for s in getattr(breakdown, key)
+            ]
+            for key in ("cpu", "memory", "disk_io")
         },
     }
-
-
-async def _tool_overview(ctx: AppContext, _args: BaseModel) -> dict[str, Any]:
-    return await asyncio.to_thread(_overview_sync, ctx)
 
 
 def _list_containers_sync(ctx: AppContext, args: ListContainersArgs) -> dict[str, Any]:
     project_filter = args.project.lower() if args.project else None
     with Session(ctx.engine) as session:
-        groups = ctx.inventory.live_groups(session)
-        caches = status_caches(session)
-        rows = [row for group in groups for row, _ in group.members]
-        updates = current_updates(session, rows, caches)
+        groups, caches, updates = _load_live_state(session, ctx)
         items: list[dict[str, Any]] = []
         for group in groups:
             if project_filter is not None and group.label.lower() != project_filter:
@@ -307,32 +316,22 @@ def _list_containers_sync(ctx: AppContext, args: ListContainersArgs) -> dict[str
     return {"count": len(items), "containers": items}
 
 
-async def _tool_list_containers(ctx: AppContext, args: BaseModel) -> dict[str, Any]:
-    assert isinstance(args, ListContainersArgs)  # noqa: S101
-    return await asyncio.to_thread(_list_containers_sync, ctx, args)
-
-
 def _container_detail_sync(
     ctx: AppContext, args: ContainerDetailArgs
 ) -> dict[str, Any]:
     with Session(ctx.engine) as session:
-        live_rows = ctx.inventory.live_rows(session)
-        by_name = {row.name: (row, live) for row, live in live_rows}
-        pair = by_name.get(args.name)
-        if pair is None:
-            raise _not_found_error(args.name, list(by_name))
-        row, live = pair
-        caches = status_caches(session)
-        update = current_updates(session, [row], caches).get(row.name)
+        row, live = _find_live(session, ctx, args.name)
+        key = cache_key(row.release_source, row.tag)
+        cache = status_cache(session, key)
+        caches = {key: cache} if cache is not None else {}
+        update = current_update(session, row, cache)
         out = container_out(row, live, caches, update)
         since = clock.now() - EVENT_MAX_AGE
-        events = list(
-            session.exec(
-                select(Event)
-                .where(Event.container_id == row.id, col(Event.time) >= since)
-                .order_by(col(Event.time).desc())
-            ).all()
-        )
+        events = session.exec(
+            select(Event)
+            .where(Event.container_id == row.id, col(Event.time) >= since)
+            .order_by(col(Event.time).desc())
+        ).all()
     usage = ctx.sampler.containers.get(row.name)
     metrics = (
         {
@@ -383,35 +382,19 @@ def _container_detail_sync(
     }
 
 
-async def _tool_container_detail(ctx: AppContext, args: BaseModel) -> dict[str, Any]:
-    assert isinstance(args, ContainerDetailArgs)  # noqa: S101
-    return await asyncio.to_thread(_container_detail_sync, ctx, args)
-
-
 def _metrics_summary_sync(ctx: AppContext, args: MetricsSummaryArgs) -> dict[str, Any]:
     with Session(ctx.engine) as session:
         if args.container is None:
             return summarize_vm_range(session, args.range)
-        live_rows = ctx.inventory.live_rows(session)
-        by_name = {row.name: row for row, _ in live_rows}
-        row = by_name.get(args.container)
-        if row is None or row.id is None:
-            raise _not_found_error(args.container, list(by_name))
+        row, _ = _find_live(session, ctx, args.container)
+        assert row.id is not None  # noqa: S101
         return summarize_container_range(session, row.id, row.name, args.range)
 
 
-async def _tool_metrics_summary(ctx: AppContext, args: BaseModel) -> dict[str, Any]:
-    assert isinstance(args, MetricsSummaryArgs)  # noqa: S101
-    return await asyncio.to_thread(_metrics_summary_sync, ctx, args)
-
-
 def _list_updates_sync(ctx: AppContext, args: ListUpdatesArgs) -> dict[str, Any]:
-    check_status = load_check_status(ctx.engine)
     with Session(ctx.engine) as session:
-        groups = ctx.inventory.live_groups(session)
-        caches = status_caches(session)
-        rows = [row for group in groups for row, _ in group.members]
-        updates = current_updates(session, rows, caches)
+        check_status = read_check_status(session)
+        groups, caches, updates = _load_live_state(session, ctx)
         items: list[dict[str, Any]] = []
         for group in groups:
             for row, live in group.members:
@@ -443,11 +426,6 @@ def _list_updates_sync(ctx: AppContext, args: ListUpdatesArgs) -> dict[str, Any]
     }
 
 
-async def _tool_list_updates(ctx: AppContext, args: BaseModel) -> dict[str, Any]:
-    assert isinstance(args, ListUpdatesArgs)  # noqa: S101
-    return await asyncio.to_thread(_list_updates_sync, ctx, args)
-
-
 def _list_alerts_sync(ctx: AppContext, args: ListAlertsArgs) -> dict[str, Any]:
     with Session(ctx.engine) as session:
         if args.status == "active":
@@ -456,13 +434,9 @@ def _list_alerts_sync(ctx: AppContext, args: ListAlertsArgs) -> dict[str, Any]:
             stmt = select(ResourceAlert).where(ResourceAlert.host_id == LOCAL_HOST_ID)
             if args.status == "resolved":
                 stmt = stmt.where(col(ResourceAlert.resolved_at).is_not(None))
-            rows = list(
-                session.exec(
-                    stmt.order_by(col(ResourceAlert.started_at).desc()).limit(
-                        args.limit
-                    )
-                ).all()
-            )
+            rows = session.exec(
+                stmt.order_by(col(ResourceAlert.started_at).desc()).limit(args.limit)
+            ).all()
     return {
         "count": len(rows),
         "alerts": [
@@ -485,19 +459,15 @@ def _list_alerts_sync(ctx: AppContext, args: ListAlertsArgs) -> dict[str, Any]:
     }
 
 
-async def _tool_list_alerts(ctx: AppContext, args: BaseModel) -> dict[str, Any]:
-    assert isinstance(args, ListAlertsArgs)  # noqa: S101
-    return await asyncio.to_thread(_list_alerts_sync, ctx, args)
-
-
 def _list_notifications_sync(
     ctx: AppContext, args: ListNotificationsArgs
 ) -> dict[str, Any]:
     unread, rows = list_notifications(ctx.engine)
+    target_kind = NotificationKind(args.kind) if args.kind != "all" else None
     filtered = [
         row
         for row in rows
-        if (args.kind == "all" or row.kind is NotificationKind(args.kind))
+        if (target_kind is None or row.kind is target_kind)
         and (not args.unread_only or row.read_at is None)
     ][: args.limit]
     return {
@@ -518,19 +488,10 @@ def _list_notifications_sync(
     }
 
 
-async def _tool_list_notifications(ctx: AppContext, args: BaseModel) -> dict[str, Any]:
-    assert isinstance(args, ListNotificationsArgs)  # noqa: S101
-    return await asyncio.to_thread(_list_notifications_sync, ctx, args)
-
-
 def _live_docker_id(ctx: AppContext, name: str) -> str:
     with Session(ctx.engine) as session:
-        live_rows = ctx.inventory.live_rows(session)
-        by_name = {row.name: live.docker_id for row, live in live_rows}
-        docker_id = by_name.get(name)
-        if docker_id is None:
-            raise _not_found_error(name, list(by_name))
-        return docker_id
+        _, live = _find_live(session, ctx, name)
+        return live.docker_id
 
 
 async def _tool_container_logs(ctx: AppContext, args: BaseModel) -> dict[str, Any]:
@@ -566,7 +527,8 @@ async def _tool_container_logs(ctx: AppContext, args: BaseModel) -> dict[str, An
         await docker.close()
         ctx.active_mcp_log_reads.discard(slot)
 
-    prepared = prepare_logs(
+    prepared = await asyncio.to_thread(
+        prepare_logs,
         raw_lines,
         max_lines=args.lines,
         stream=args.stream,
@@ -593,7 +555,7 @@ MCP_TOOLS: tuple[ToolDef, ...] = (
         ),
         input_model=EmptyArgs,
         requires_logs=False,
-        handler=_tool_overview,
+        handler=_sync_tool(EmptyArgs, _overview_sync),
     ),
     ToolDef(
         name="list_containers",
@@ -604,7 +566,7 @@ MCP_TOOLS: tuple[ToolDef, ...] = (
         ),
         input_model=ListContainersArgs,
         requires_logs=False,
-        handler=_tool_list_containers,
+        handler=_sync_tool(ListContainersArgs, _list_containers_sync),
     ),
     ToolDef(
         name="get_container_detail",
@@ -615,7 +577,7 @@ MCP_TOOLS: tuple[ToolDef, ...] = (
         ),
         input_model=ContainerDetailArgs,
         requires_logs=False,
-        handler=_tool_container_detail,
+        handler=_sync_tool(ContainerDetailArgs, _container_detail_sync),
     ),
     ToolDef(
         name="get_metrics_summary",
@@ -626,7 +588,7 @@ MCP_TOOLS: tuple[ToolDef, ...] = (
         ),
         input_model=MetricsSummaryArgs,
         requires_logs=False,
-        handler=_tool_metrics_summary,
+        handler=_sync_tool(MetricsSummaryArgs, _metrics_summary_sync),
     ),
     ToolDef(
         name="list_updates",
@@ -634,7 +596,7 @@ MCP_TOOLS: tuple[ToolDef, ...] = (
         description="List containers with available updates, severity, summary, and release link.",
         input_model=ListUpdatesArgs,
         requires_logs=False,
-        handler=_tool_list_updates,
+        handler=_sync_tool(ListUpdatesArgs, _list_updates_sync),
     ),
     ToolDef(
         name="list_alerts",
@@ -642,7 +604,7 @@ MCP_TOOLS: tuple[ToolDef, ...] = (
         description="List active or resolved VM and container resource anomaly alerts (last 30 days).",
         input_model=ListAlertsArgs,
         requires_logs=False,
-        handler=_tool_list_alerts,
+        handler=_sync_tool(ListAlertsArgs, _list_alerts_sync),
     ),
     ToolDef(
         name="list_notifications",
@@ -650,7 +612,7 @@ MCP_TOOLS: tuple[ToolDef, ...] = (
         description="List recent Watch Tower notifications (alerts, health, updates, custom) and unread count.",
         input_model=ListNotificationsArgs,
         requires_logs=False,
-        handler=_tool_list_notifications,
+        handler=_sync_tool(ListNotificationsArgs, _list_notifications_sync),
     ),
     ToolDef(
         name="get_container_logs",

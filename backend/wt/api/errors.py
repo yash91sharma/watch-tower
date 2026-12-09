@@ -40,13 +40,27 @@ def too_many_attempts(retry_after: int) -> HTTPException:
     )
 
 
+def validation_error(*items: tuple[tuple[str, ...], str]) -> RequestValidationError:
+    """Build a 422 RequestValidationError from `(location, message)` pairs."""
+    return RequestValidationError(
+        [{"loc": loc, "msg": message, "type": "value_error"} for loc, message in items]
+    )
+
+
 def error_response(
     status: int,
     detail: str | list[FieldError],
     headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
-    body = ErrorBody(error=HTTPStatus(status).phrase, detail=detail)
-    return JSONResponse(body.model_dump(), status_code=status, headers=headers)
+    payload: dict[str, Any] = {
+        "error": HTTPStatus(status).phrase,
+        "detail": (
+            detail
+            if isinstance(detail, str)
+            else [{"field": item.field, "message": item.message} for item in detail]
+        ),
+    }
+    return JSONResponse(payload, status_code=status, headers=headers)
 
 
 async def _http_error(request: Request, exc: Exception) -> JSONResponse:

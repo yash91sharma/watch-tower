@@ -2,11 +2,13 @@
 
 import asyncio
 import logging
+from bisect import bisect_left
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, func
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select, update
 
 from wt import clock
@@ -113,17 +115,15 @@ def _running_containers(
 def _last_resolved(session: Session, now: datetime) -> dict[str, datetime]:
     """The newest resolve time of each alert key in the cooldown window."""
     rows = session.exec(
-        select(ResourceAlert)
+        select(ResourceAlert.alert_key, func.max(ResourceAlert.resolved_at))
         .where(
             ResourceAlert.host_id == LOCAL_HOST_ID,
             col(ResourceAlert.resolved_at).is_not(None),
             col(ResourceAlert.resolved_at) >= now - COOLDOWN_ANOMALY,
         )
-        .order_by(col(ResourceAlert.resolved_at))
+        .group_by(col(ResourceAlert.alert_key))
     ).all()
-    return {
-        row.alert_key: row.resolved_at for row in rows if row.resolved_at is not None
-    }
+    return {key: resolved for key, resolved in rows if resolved is not None}
 
 
 def _vm_point(row: VmSample, cores: int) -> VmPoint:
@@ -138,25 +138,31 @@ def _vm_point(row: VmSample, cores: int) -> VmPoint:
     )
 
 
+# (time, cpu_percent, mem_used, mem_limit, disk_read_bps, disk_write_bps)
+_ContainerPoint = tuple[datetime, float | None, int, int, float | None, float | None]
+
+
 def _container_window(
     name: str,
     app: str,
-    rows: Sequence[ContainerSample],
+    rows: Sequence[_ContainerPoint],
     window_start: datetime,
     growth_start: datetime,
 ) -> ContainerMetricsWindow:
     """The recent values of one container, for the alert attribution. `rows` is not empty."""
-    recent = [r for r in rows if r.time >= window_start] or rows[-1:]
-    growth_rows = [r for r in rows if r.time >= growth_start] or rows[-1:]
-    io_values = [disk_io_bps(r.disk_read_bps, r.disk_write_bps) or 0.0 for r in recent]
+    rec_idx = bisect_left(rows, window_start, key=lambda r: r[0])
+    recent = rows[rec_idx:] if rec_idx < len(rows) else rows[-1:]
+    grow_idx = bisect_left(rows, growth_start, key=lambda r: r[0])
+    growth_first = rows[grow_idx][2] if grow_idx < len(rows) else rows[-1][2]
+    io_total = sum(disk_io_bps(r[4], r[5]) or 0.0 for r in recent)
     return ContainerMetricsWindow(
         name=name,
         app_label=app,
-        cpu_percent=mean(r.cpu_percent for r in recent),
+        cpu_percent=mean(r[1] for r in recent),
         cpu_baseline=None,
-        mem_bytes=recent[-1].mem_used,
-        mem_growth_bytes=max(growth_rows[-1].mem_used - growth_rows[0].mem_used, 0),
-        disk_io_bps=sum(io_values) / len(io_values),
+        mem_bytes=recent[-1][2],
+        mem_growth_bytes=max(rows[-1][2] - growth_first, 0),
+        disk_io_bps=io_total / len(recent),
     )
 
 
@@ -169,19 +175,36 @@ def _load_snapshot(
 ) -> _Snapshot:
     start = now - LOOKBACK
     with Session(engine) as session:
-        vm_rows = list(
-            session.exec(
-                select_samples(VmSample, MetricTier.MINUTE, start, now).where(
-                    VmSample.host_id == LOCAL_HOST_ID
-                )
-            ).all()
-        )
-        running = _running_containers(session, inventory)
-        sample_rows = session.exec(
-            select_samples(ContainerSample, MetricTier.MINUTE, start, now).where(
-                col(ContainerSample.container_id).in_(running)
+        vm_rows = session.exec(
+            select_samples(VmSample, MetricTier.MINUTE, start, now).where(
+                VmSample.host_id == LOCAL_HOST_ID
             )
         ).all()
+        running = _running_containers(session, inventory)
+        sample_rows = (
+            session.connection()
+            .execute(
+                sa_select(
+                    col(ContainerSample.container_id),
+                    col(ContainerSample.time),
+                    col(ContainerSample.cpu_percent),
+                    col(ContainerSample.mem_used),
+                    col(ContainerSample.mem_limit),
+                    col(ContainerSample.disk_read_bps),
+                    col(ContainerSample.disk_write_bps),
+                )
+                .where(
+                    col(ContainerSample.tier) == MetricTier.MINUTE,
+                    col(ContainerSample.time) >= start,
+                    col(ContainerSample.time) < now,
+                    col(ContainerSample.container_id).in_(running),
+                )
+                .order_by(col(ContainerSample.time))
+            )
+            .all()
+            if running
+            else ()
+        )
         active = {row.alert_key: row for row in active_alerts(session)}
         last_resolved = _last_resolved(session, now)
 
@@ -189,9 +212,19 @@ def _load_snapshot(
     vm_mem_total = latest_vm.mem_total if latest_vm is not None else 0
     vm_mem_used = latest_vm.mem_used if latest_vm is not None else 0
 
-    per_container: dict[int, list[ContainerSample]] = {cid: [] for cid in running}
-    for srow in sample_rows:
-        per_container[srow.container_id].append(srow)
+    per_container: dict[int, list[_ContainerPoint]] = {cid: [] for cid in running}
+    for (
+        cid,
+        sample_time,
+        cpu_pct,
+        mem_used,
+        mem_limit,
+        disk_read,
+        disk_write,
+    ) in sample_rows:
+        per_container[cid].append(
+            (sample_time, cpu_pct, mem_used, mem_limit, disk_read, disk_write)
+        )
 
     window_start = now - timedelta(minutes=rules.trigger_minutes)
     growth_start = now - MEM_GROWTH_WINDOW
@@ -200,12 +233,9 @@ def _load_snapshot(
     windows: list[ContainerMetricsWindow] = []
     for cid, (name, app) in running.items():
         rows = per_container[cid]
-        cpu_cores[name] = [
-            cores_used(r.cpu_percent, cores) if cores > 0 else None for r in rows
-        ]
+        cpu_cores[name] = [cores_used(r[1], cores) if cores > 0 else None for r in rows]
         mem_pct[name] = [
-            _pct(r.mem_used, r.mem_limit) if 0 < r.mem_limit < vm_mem_total else None
-            for r in rows
+            _pct(r[2], r[3]) if 0 < r[3] < vm_mem_total else None for r in rows
         ]
         if rows:
             windows.append(
@@ -226,36 +256,23 @@ def _load_snapshot(
     )
 
 
-def _resolve_keys(engine: Engine, keys: set[str], now: datetime) -> bool:
-    if not keys:
-        return False
-    with Session(engine) as session:
-        rows = list(
-            session.exec(
-                select(ResourceAlert).where(
-                    ResourceAlert.host_id == LOCAL_HOST_ID,
-                    col(ResourceAlert.resolved_at).is_(None),
-                    col(ResourceAlert.alert_key).in_(keys),
-                )
-            ).all()
+def _resolve_active(
+    engine: Engine, now: datetime, keys: set[str] | None = None
+) -> bool:
+    stmt = (
+        update(ResourceAlert)
+        .where(
+            col(ResourceAlert.host_id) == LOCAL_HOST_ID,
+            col(ResourceAlert.resolved_at).is_(None),
         )
-        for row in rows:
-            row.resolved_at = now
-            session.add(row)
-        session.commit()
-    return bool(rows)
-
-
-def _resolve_all_active(engine: Engine, now: datetime) -> bool:
+        .values(resolved_at=now)
+    )
+    if keys is not None:
+        stmt = stmt.where(col(ResourceAlert.alert_key).in_(keys))
     with Session(engine) as session:
-        rows = active_alerts(session)
-        if not rows:
-            return False
-        for row in rows:
-            row.resolved_at = now
-            session.add(row)
+        result = session.exec(stmt)
         session.commit()
-    return True
+    return result.rowcount > 0
 
 
 def _save_alert(
@@ -284,10 +301,11 @@ def _save_alert(
     )
     with Session(engine) as session:
         session.add(row)
-        session.commit()
-        session.refresh(row)
+        session.flush()
         assert row.id is not None  # noqa: S101
-        return row.id
+        alert_id = row.id
+        session.commit()
+        return alert_id
 
 
 def _mark_alert_notified(engine: Engine, alert_id: int, now: datetime) -> None:
@@ -342,7 +360,7 @@ class AlertMonitor:
         self.settings = settings
         if settings.alert_preset == "off":
             changed = await asyncio.to_thread(
-                _resolve_all_active, self._engine, clock.now()
+                _resolve_active, self._engine, clock.now()
             )
             if changed:
                 self._bus.publish(Topic.NOTIFICATION)
@@ -360,49 +378,18 @@ class AlertMonitor:
             if not snapshot.vm_points:
                 return
 
-            evals: dict[str, SignalEval] = {
-                alert_key(AlertKind.VM_CPU): eval_vm_cpu(snapshot.vm_points, rules),
-                alert_key(AlertKind.VM_MEMORY): eval_vm_memory(
-                    snapshot.vm_points, rules
-                ),
-                alert_key(AlertKind.VM_LOAD): eval_vm_load(snapshot.vm_points, rules),
-                alert_key(AlertKind.VM_DISK): eval_vm_disk(snapshot.vm_points, rules),
-                alert_key(AlertKind.VM_SWAP): eval_vm_swap(snapshot.vm_points, rules),
-            }
-            for name, series in snapshot.container_cpu_cores.items():
-                evals[alert_key(AlertKind.CONTAINER_CPU, name)] = eval_container_cpu(
-                    name, series, rules
-                )
-            for name, series in snapshot.container_mem_pct.items():
-                evals[alert_key(AlertKind.CONTAINER_MEMORY, name)] = (
-                    eval_container_memory(name, series, rules)
-                )
-
-            # Resolve alerts whose signal recovered or whose container stopped.
+            evals = _evaluate_signals(snapshot, rules)
             to_resolve = {
                 key
                 for key in snapshot.active
                 if key not in evals or evals[key].recovered
             }
-            if await asyncio.to_thread(_resolve_keys, self._engine, to_resolve, now):
+            if to_resolve and await asyncio.to_thread(
+                _resolve_active, self._engine, now, to_resolve
+            ):
                 self._bus.publish(Topic.NOTIFICATION)
 
-            # Filter newly triggered findings (not active, outside cooldown).
-            candidates: list[SignalFinding] = []
-            for key, ev in evals.items():
-                finding = ev.triggered
-                if finding is None or key in snapshot.active:
-                    continue
-                cooldown = (
-                    COOLDOWN_THRESHOLD
-                    if finding.trigger is AlertTrigger.THRESHOLD
-                    else COOLDOWN_ANOMALY
-                )
-                prev = snapshot.last_resolved.get(key)
-                if prev is not None and now - prev < cooldown:
-                    continue
-                candidates.append(finding)
-
+            candidates = _select_candidates(evals, snapshot, now)
             if not candidates:
                 return
 
@@ -448,7 +435,7 @@ class AlertMonitor:
                     llm_used,
                     now,
                 )
-                sent = await notify_resource_alert(
+                if await notify_resource_alert(
                     title=attribution.title,
                     body=message,
                     severity=finding.severity,
@@ -456,11 +443,50 @@ class AlertMonitor:
                     engine=self._engine,
                     env=self._env,
                     bus=self._bus,
-                )
-                if sent:
+                ):
                     await asyncio.to_thread(
                         _mark_alert_notified, self._engine, alert_id, now
                     )
+
+
+def _evaluate_signals(snapshot: _Snapshot, rules: PresetRules) -> dict[str, SignalEval]:
+    evals: dict[str, SignalEval] = {
+        alert_key(AlertKind.VM_CPU): eval_vm_cpu(snapshot.vm_points, rules),
+        alert_key(AlertKind.VM_MEMORY): eval_vm_memory(snapshot.vm_points, rules),
+        alert_key(AlertKind.VM_LOAD): eval_vm_load(snapshot.vm_points, rules),
+        alert_key(AlertKind.VM_DISK): eval_vm_disk(snapshot.vm_points, rules),
+        alert_key(AlertKind.VM_SWAP): eval_vm_swap(snapshot.vm_points, rules),
+    }
+    for name, series in snapshot.container_cpu_cores.items():
+        evals[alert_key(AlertKind.CONTAINER_CPU, name)] = eval_container_cpu(
+            name, series, rules
+        )
+    for name, series in snapshot.container_mem_pct.items():
+        evals[alert_key(AlertKind.CONTAINER_MEMORY, name)] = eval_container_memory(
+            name, series, rules
+        )
+    return evals
+
+
+def _select_candidates(
+    evals: dict[str, SignalEval], snapshot: _Snapshot, now: datetime
+) -> list[SignalFinding]:
+    """Filter newly triggered findings (not active, outside cooldown)."""
+    candidates: list[SignalFinding] = []
+    for key, ev in evals.items():
+        finding = ev.triggered
+        if finding is None or key in snapshot.active:
+            continue
+        cooldown = (
+            COOLDOWN_THRESHOLD
+            if finding.trigger is AlertTrigger.THRESHOLD
+            else COOLDOWN_ANOMALY
+        )
+        prev = snapshot.last_resolved.get(key)
+        if prev is not None and now - prev < cooldown:
+            continue
+        candidates.append(finding)
+    return candidates
 
 
 async def run_alerts(monitor: AlertMonitor, engine: Engine, bus: Bus) -> None:

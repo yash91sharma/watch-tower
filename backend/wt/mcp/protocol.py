@@ -4,6 +4,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, cast
 
 from pydantic import BaseModel, ValidationError
@@ -63,8 +64,8 @@ class DispatchResult:
     response: dict[str, Any] | None
     protocol_version: str
     method: str
-    tool_name: str | None
     status: str
+    tool_name: str | None = None
 
 
 def negotiate_version(requested: str | None) -> str:
@@ -106,6 +107,7 @@ def _tool_result(payload: dict[str, Any] | str, *, is_error: bool) -> dict[str, 
     }
 
 
+@lru_cache(maxsize=32)
 def tool_descriptor(tool: ToolDef) -> dict[str, Any]:
     """Build the MCP `tools/list` entry for one tool."""
     schema = tool.input_model.model_json_schema()
@@ -133,51 +135,43 @@ async def dispatch(
     version = negotiate_version(header_version)
     if not isinstance(payload, dict):
         return DispatchResult(
-            response=jsonrpc_error(None, INVALID_REQUEST, "Invalid Request"),
-            protocol_version=version,
-            method="invalid",
-            tool_name=None,
-            status="invalid_request",
+            jsonrpc_error(None, INVALID_REQUEST, "Invalid Request"),
+            version,
+            "invalid",
+            "invalid_request",
         )
     body = cast(dict[str, Any], payload)
 
-    jsonrpc = body.get("jsonrpc")
     method = body.get("method")
     has_id = "id" in body
     raw_id = body.get("id")
     if (
-        jsonrpc != "2.0"
+        body.get("jsonrpc") != "2.0"
         or not isinstance(method, str)
         or not method
         or (has_id and not _is_valid_id(raw_id))
     ):
         return DispatchResult(
-            response=jsonrpc_error(None, INVALID_REQUEST, "Invalid Request"),
-            protocol_version=version,
-            method=method if isinstance(method, str) else "invalid",
-            tool_name=None,
-            status="invalid_request",
+            jsonrpc_error(None, INVALID_REQUEST, "Invalid Request"),
+            version,
+            method if isinstance(method, str) else "invalid",
+            "invalid_request",
         )
     req_id = cast(JsonRpcId, raw_id)
 
     if not has_id:
-        return DispatchResult(
-            response=None,
-            protocol_version=version,
-            method=method,
-            tool_name=None,
-            status="accepted",
-        )
+        return DispatchResult(None, version, method, "accepted")
 
     params = body.get("params")
 
     if method == "initialize":
         init_params = cast(dict[str, Any], params) if isinstance(params, dict) else None
         raw_requested = init_params.get("protocolVersion") if init_params else None
-        requested = raw_requested if isinstance(raw_requested, str) else None
-        negotiated = negotiate_version(requested)
+        negotiated = negotiate_version(
+            raw_requested if isinstance(raw_requested, str) else None
+        )
         return DispatchResult(
-            response=jsonrpc_result(
+            jsonrpc_result(
                 req_id,
                 {
                     "protocolVersion": negotiated,
@@ -186,20 +180,13 @@ async def dispatch(
                     "instructions": SERVER_INSTRUCTIONS,
                 },
             ),
-            protocol_version=negotiated,
-            method=method,
-            tool_name=None,
-            status="ok",
+            negotiated,
+            method,
+            "ok",
         )
 
     if method == "ping":
-        return DispatchResult(
-            response=jsonrpc_result(req_id, {}),
-            protocol_version=version,
-            method=method,
-            tool_name=None,
-            status="ok",
-        )
+        return DispatchResult(jsonrpc_result(req_id, {}), version, method, "ok")
 
     if method == "tools/list":
         visible = [
@@ -208,11 +195,7 @@ async def dispatch(
             if not tool.requires_logs or allow_logs
         ]
         return DispatchResult(
-            response=jsonrpc_result(req_id, {"tools": visible}),
-            protocol_version=version,
-            method=method,
-            tool_name=None,
-            status="ok",
+            jsonrpc_result(req_id, {"tools": visible}), version, method, "ok"
         )
 
     if method == "tools/call":
@@ -226,11 +209,10 @@ async def dispatch(
         )
 
     return DispatchResult(
-        response=jsonrpc_error(req_id, METHOD_NOT_FOUND, f"Method not found: {method}"),
-        protocol_version=version,
-        method=method,
-        tool_name=None,
-        status="method_not_found",
+        jsonrpc_error(req_id, METHOD_NOT_FOUND, f"Method not found: {method}"),
+        version,
+        method,
+        "method_not_found",
     )
 
 
@@ -243,69 +225,51 @@ async def _handle_tool_call(
     tools: Sequence[ToolDef],
     version: str,
 ) -> DispatchResult:
-    if not isinstance(params, dict):
+    def rpc_err(
+        code: int, message: str, status: str, name: str | None = None
+    ) -> DispatchResult:
         return DispatchResult(
-            response=jsonrpc_error(req_id, INVALID_PARAMS, "Invalid params"),
-            protocol_version=version,
-            method="tools/call",
-            tool_name=None,
-            status="invalid_params",
+            jsonrpc_error(req_id, code, message), version, "tools/call", status, name
         )
+
+    def tool_err(message: str, name: str, status: str = "tool_error") -> DispatchResult:
+        return DispatchResult(
+            jsonrpc_result(req_id, _tool_result(message, is_error=True)),
+            version,
+            "tools/call",
+            status,
+            name,
+        )
+
+    if not isinstance(params, dict):
+        return rpc_err(INVALID_PARAMS, "Invalid params", "invalid_params")
     call_params = cast(dict[str, Any], params)
     raw_name = call_params.get("name")
     if not isinstance(raw_name, str):
-        return DispatchResult(
-            response=jsonrpc_error(req_id, INVALID_PARAMS, "Invalid params"),
-            protocol_version=version,
-            method="tools/call",
-            tool_name=None,
-            status="invalid_params",
-        )
+        return rpc_err(INVALID_PARAMS, "Invalid params", "invalid_params")
     tool_name: str = raw_name
     raw_args = call_params.get("arguments")
     if raw_args is None:
         raw_args = {}
     if not isinstance(raw_args, dict):
-        return DispatchResult(
-            response=jsonrpc_error(
-                req_id, INVALID_PARAMS, "Tool arguments must be a JSON object"
-            ),
-            protocol_version=version,
-            method="tools/call",
-            tool_name=tool_name,
-            status="invalid_params",
+        return rpc_err(
+            INVALID_PARAMS,
+            "Tool arguments must be a JSON object",
+            "invalid_params",
+            tool_name,
         )
 
-    by_name = {tool.name: tool for tool in tools}
-    tool = by_name.get(tool_name)
+    tool = next((item for item in tools if item.name == tool_name), None)
     if tool is None:
-        return DispatchResult(
-            response=jsonrpc_result(
-                req_id,
-                _tool_result(
-                    f"Unknown tool '{tool_name}'. Call tools/list to see valid tools.",
-                    is_error=True,
-                ),
-            ),
-            protocol_version=version,
-            method="tools/call",
-            tool_name=tool_name,
-            status="tool_error",
+        return tool_err(
+            f"Unknown tool '{tool_name}'. Call tools/list to see valid tools.",
+            tool_name,
         )
-
     if tool.requires_logs and not allow_logs:
-        return DispatchResult(
-            response=jsonrpc_result(
-                req_id,
-                _tool_result(
-                    "Container log access is disabled for this token. "
-                    "Enable Allow container logs in Watch Tower Settings.",
-                    is_error=True,
-                ),
-            ),
-            protocol_version=version,
-            method="tools/call",
-            tool_name=tool_name,
+        return tool_err(
+            "Container log access is disabled for this token. "
+            "Enable Allow container logs in Watch Tower Settings.",
+            tool_name,
             status="forbidden",
         )
 
@@ -316,43 +280,22 @@ async def _handle_tool_call(
             f"{'.'.join(str(p) for p in item['loc']) or 'arguments'}: {item['msg']}"
             for item in error.errors()
         )
-        return DispatchResult(
-            response=jsonrpc_result(
-                req_id,
-                _tool_result(f"Invalid tool arguments: {details}", is_error=True),
-            ),
-            protocol_version=version,
-            method="tools/call",
-            tool_name=tool_name,
-            status="tool_error",
-        )
+        return tool_err(f"Invalid tool arguments: {details}", tool_name)
 
     try:
         result = await tool.handler(ctx, parsed_args)
     except ToolError as error:
-        return DispatchResult(
-            response=jsonrpc_result(req_id, _tool_result(str(error), is_error=True)),
-            protocol_version=version,
-            method="tools/call",
-            tool_name=tool_name,
-            status="tool_error",
-        )
+        return tool_err(str(error), tool_name)
     except Exception:
         log.exception("MCP tool %s failed", tool_name)
-        return DispatchResult(
-            response=jsonrpc_error(
-                req_id, INTERNAL_ERROR, "Internal error. See the WT log."
-            ),
-            protocol_version=version,
-            method="tools/call",
-            tool_name=tool_name,
-            status="error",
+        return rpc_err(
+            INTERNAL_ERROR, "Internal error. See the WT log.", "error", tool_name
         )
 
     return DispatchResult(
-        response=jsonrpc_result(req_id, _tool_result(result, is_error=False)),
-        protocol_version=version,
-        method="tools/call",
-        tool_name=tool_name,
-        status="ok",
+        jsonrpc_result(req_id, _tool_result(result, is_error=False)),
+        version,
+        "tools/call",
+        "ok",
+        tool_name,
     )

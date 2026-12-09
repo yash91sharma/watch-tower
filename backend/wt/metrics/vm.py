@@ -17,6 +17,7 @@ from wt.metrics.calc import rate, share_percent
 SECTOR_BYTES = 512
 # Block devices that are not disks of the VM.
 NOT_DISKS = ("loop", "ram", "zram", "dm-", "nbd")
+_MEM_KEYS = frozenset({"MemTotal", "MemAvailable", "SwapTotal", "SwapFree"})
 
 
 class VmReadError(Exception):
@@ -141,17 +142,21 @@ def _cpu(stat: str) -> tuple[int, int, int]:
     lines = stat.splitlines()
     # user nice system idle iowait irq softirq steal (guest is in user already).
     ticks = [int(value) for value in lines[0].split()[1:9]]
+    total_ticks = sum(ticks)
     idle = ticks[3] + ticks[4]
-    cores = sum(1 for line in lines if line.startswith("cpu") and line[3].isdigit())
-    return sum(ticks) - idle, sum(ticks), cores
+    cores = sum(1 for line in lines[1:] if line.startswith("cpu") and line[3].isdigit())
+    return total_ticks - idle, total_ticks, cores
 
 
 def _meminfo(text: str) -> dict[str, int]:
-    """/proc/meminfo in bytes (the file gives kB)."""
+    """/proc/meminfo in bytes (the file gives kB). Reads only the four needed keys."""
     values: dict[str, int] = {}
     for line in text.splitlines():
         name, _, rest = line.partition(":")
-        values[name] = int(rest.split()[0]) * 1024
+        if name in _MEM_KEYS:
+            values[name] = int(rest.split()[0]) * 1024
+            if len(values) == len(_MEM_KEYS):
+                break
     return values
 
 

@@ -6,6 +6,7 @@ the configured Docker socket proxy host are blocked.
 """
 
 import asyncio
+import re
 import socket
 from collections.abc import Iterable
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, ip_address
@@ -18,13 +19,14 @@ import httpx
 DEFAULT_PORTS = {"http": 80, "https": 443}
 _DOCKER_TCP_SCHEMES = frozenset({"tcp", "http", "https"})
 _THIS_NETWORK = IPv4Network("0.0.0.0/8")
+_BAD_URL_CHAR = re.compile(r"[\s\x00-\x1f]")
 
 _IpAddress = IPv4Address | IPv6Address
 
 
 def parse_http_url(value: str, *, allow_query: bool = False) -> SplitResult | None:
     """Parse an http or https URL. None if it is invalid or has creds, fragment or disallowed query."""
-    if not value or any(char.isspace() or ord(char) < 32 for char in value):
+    if not value or _BAD_URL_CHAR.search(value) is not None:
         return None
     try:
         parsed = urlsplit(value)
@@ -81,7 +83,7 @@ def check_request_origin(origin: str | None, host: str | None) -> SplitResult:
     host_parsed = parse_http_url(f"{parsed.scheme}://{host or ''}")
     if host_parsed is None or host_parsed.path:
         raise OriginError("host")
-    if format_origin(parsed) != format_origin(host_parsed):
+    if _origin(parsed) != _origin(host_parsed):
         raise OriginError("match")
     return parsed
 
@@ -154,6 +156,18 @@ def safe_async_transport(
     return transport
 
 
+def safe_async_client(
+    timeout: float, docker_host: str | None = None
+) -> httpx.AsyncClient:
+    """Async HTTP client with no redirects, no proxy from env, and the SSRF guard."""
+    return httpx.AsyncClient(
+        timeout=timeout,
+        follow_redirects=False,
+        trust_env=False,
+        transport=safe_async_transport(docker_host),
+    )
+
+
 def _origin(parsed: SplitResult) -> tuple[str, str, int]:
     port = parsed.port or DEFAULT_PORTS[parsed.scheme]
     assert parsed.hostname is not None  # noqa: S101  (parse_http_url checks this)
@@ -190,16 +204,13 @@ def _resolve_ips(host: str) -> list[_IpAddress]:
     )
 
 
-def _docker_host_target(
-    docker_host: str | None,
-) -> tuple[str | None, set[_IpAddress]]:
+def _docker_host_name(docker_host: str | None) -> str | None:
     if not docker_host:
-        return None, set()
+        return None
     parsed = urlsplit(docker_host)
     if parsed.scheme not in _DOCKER_TCP_SCHEMES or not parsed.hostname:
-        return None, set()
-    name = parsed.hostname.rstrip(".").lower()
-    return name, set(_resolve_ips(name))
+        return None
+    return parsed.hostname.rstrip(".").lower()
 
 
 def _check_host(
@@ -208,14 +219,16 @@ def _check_host(
     host = raw_host.rstrip(".").lower()
     if not host or host == "localhost" or host.endswith(".localhost"):
         return False, None
-    docker_name, docker_ips = _docker_host_target(docker_host)
+    docker_name = _docker_host_name(docker_host)
     if docker_name is not None and host == docker_name:
-        return False, None
-    if require_dns and docker_name is not None and not docker_ips:
         return False, None
     ips = _resolve_ips(host)
     if not ips:
         return (not require_dns), None
-    if any(_is_blocked_ip(ip) or ip in docker_ips for ip in ips):
+    if any(_is_blocked_ip(ip) for ip in ips):
         return False, None
+    if docker_name is not None:
+        docker_ips = set(_resolve_ips(docker_name))
+        if (require_dns and not docker_ips) or any(ip in docker_ips for ip in ips):
+            return False, None
     return True, ips[0]

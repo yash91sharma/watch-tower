@@ -21,10 +21,10 @@ from wt.db.models import (
     Update,
 )
 from wt.docker.inventory import LiveContainer
-from wt.versions.cache import cache_key, status_caches
+from wt.versions.cache import cache_key, status_cache, status_caches
 from wt.versions.rules import Status, container_status
 from wt.versions.source import parse_source, release_source
-from wt.versions.updates import current_updates
+from wt.versions.updates import current_update, current_updates
 
 router = APIRouter(prefix="/containers", tags=["containers"])
 
@@ -58,7 +58,6 @@ def put_release_source(name: str, body: ReleaseSourceIn, ctx: Ctx) -> ReleaseSou
         row = get_container(session, name)
         row.release_source = body.source
         row.source_confirmed = body.confirmed or body.source is None
-        session.add(row)
         session.commit()
         return ReleaseSourceOut(
             name=row.name,
@@ -114,6 +113,40 @@ def update_level(containers: list[ContainerOut]) -> UpdateLevel:
     return "none"
 
 
+def _container_fields(
+    row: Container,
+    live: LiveContainer,
+    cache: RepoCache | None,
+    update: Update | None,
+) -> dict[str, object]:
+    status = container_status(row.tag, row.release_source, cache)
+    known = status in (Status.UPDATE, Status.UP_TO_DATE)
+    # Docker keeps the last health of a stopped container, so only a running one has one.
+    running = live.state == "running"
+    health = live.health if running and live.health in _HEALTH_VALUES else "none"
+    latest = cache.latest_tag if cache and known else None
+    severity = update.severity if update else None
+    return {
+        "name": row.name,
+        "state": live.state,
+        "health": cast(Health, health),
+        "health_label": health_label(running, health),
+        "image": row.image,
+        "tag": row.tag,
+        "status": status,
+        "status_label": status_label(status, severity),
+        "latest_version": latest,
+        "latest_url": (
+            parse_source(row.release_source).release_url(latest)
+            if latest and row.release_source
+            else None
+        ),
+        "severity": severity,
+        "release_source": row.release_source,
+        "source_confirmed": row.source_confirmed,
+    }
+
+
 def container_out(
     row: Container,
     live: LiveContainer,
@@ -122,31 +155,7 @@ def container_out(
 ) -> ContainerOut:
     """One container. `caches`: the repo caches by repo. `update`: its current update."""
     cache = caches.get(cache_key(row.release_source, row.tag))
-    status = container_status(row.tag, row.release_source, cache)
-    known = status in (Status.UPDATE, Status.UP_TO_DATE)
-    # Docker keeps the last health of a stopped container, so only a running one has one.
-    running = live.state == "running"
-    health = live.health if running and live.health in _HEALTH_VALUES else "none"
-    latest = cache.latest_tag if cache and known else None
-    return ContainerOut(
-        name=row.name,
-        state=live.state,
-        health=cast(Health, health),
-        health_label=health_label(running, health),
-        image=row.image,
-        tag=row.tag,
-        status=status,
-        status_label=status_label(status, update.severity if update else None),
-        latest_version=latest,
-        latest_url=(
-            parse_source(row.release_source).release_url(latest)
-            if latest and row.release_source
-            else None
-        ),
-        severity=update.severity if update else None,
-        release_source=row.release_source,
-        source_confirmed=row.source_confirmed,
-    )
+    return ContainerOut.model_validate(_container_fields(row, live, cache, update))
 
 
 def status_label(status: Status, severity: Severity | None) -> str:
@@ -233,31 +242,33 @@ def get_container_detail(name: str, ctx: Ctx) -> ContainerDetail:
     """One container with its current update and its events. 404 if it is not in Docker now."""
     with Session(ctx.engine) as session:
         row, live = get_live(session, ctx.inventory, name)
-        caches = status_caches(session)
-        update = current_updates(session, [row], caches).get(row.name)
+        cache = status_cache(session, cache_key(row.release_source, row.tag))
+        update = current_update(session, row, cache)
         since = clock.now() - EVENT_MAX_AGE
         events = session.exec(
             select(Event)
             .where(Event.container_id == row.id, col(Event.time) >= since)
             .order_by(col(Event.time).desc())
         )
-        return ContainerDetail(
-            **container_out(row, live, caches, update).model_dump(),
-            update=UpdateOut(
-                from_version=update.from_version,
-                to_version=update.to_version,
-                severity=update.severity,
-                summary=update.summary,
-                summary_status=update.summary_status,
-                severity_reason=update.severity_reason,
-                release_notes=update.release_notes or NO_NOTES,
-            )
-            if update
-            else None,
-            events=[
-                EventOut(
-                    kind=event.kind, label=EVENT_LABELS[event.kind], time=event.time
+        return ContainerDetail.model_validate(
+            {
+                **_container_fields(row, live, cache, update),
+                "update": UpdateOut(
+                    from_version=update.from_version,
+                    to_version=update.to_version,
+                    severity=update.severity,
+                    summary=update.summary,
+                    summary_status=update.summary_status,
+                    severity_reason=update.severity_reason,
+                    release_notes=update.release_notes or NO_NOTES,
                 )
-                for event in events
-            ],
+                if update
+                else None,
+                "events": [
+                    EventOut(
+                        kind=event.kind, label=EVENT_LABELS[event.kind], time=event.time
+                    )
+                    for event in events
+                ],
+            }
         )

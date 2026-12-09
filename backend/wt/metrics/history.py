@@ -1,12 +1,11 @@
 """Metrics history queries, time-slot alignment, sparklines, and chart assembly."""
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel
-from sqlmodel import Session, col
+from sqlmodel import Session, col, select
 
 from wt import clock
 from wt.db import LOCAL_HOST_ID
@@ -106,32 +105,42 @@ class TimeSlots:
         self.count = int(length / self.step)
 
     def times(self) -> list[int]:
-        return [
-            int((self.start + i * self.step).timestamp()) for i in range(self.count)
-        ]
+        start_ts = int(self.start.timestamp())
+        step_s = int(self.step.total_seconds())
+        return list(range(start_ts, start_ts + self.count * step_s, step_s))
 
     def index(self, time: datetime) -> int:
-        return int((time - self.start) / self.step)
+        return (time - self.start) // self.step
 
 
 def sparklines(session: Session, inventory: Inventory) -> SparklinesOut:
     """CPU and memory of the last 60 full minutes (the `1m` rows) for each container."""
     slots = TimeSlots("1h")
     names = {row.id: row.name for row, _ in inventory.live_rows(session)}
-    rows = session.exec(
-        select_samples(ContainerSample, slots.tier, slots.start, slots.end).where(
-            col(ContainerSample.container_id).in_(names)
-        )
-    ).all()
     lines = {
         name: Sparkline(cpu=[None] * slots.count, mem=[None] * slots.count)
         for name in names.values()
     }
-    for row in rows:
-        slot = slots.index(row.time)
-        line = lines[names[row.container_id]]
-        line.cpu[slot] = row.cpu_percent
-        line.mem[slot] = row.mem_used
+    rows = session.exec(
+        select(
+            ContainerSample.container_id,
+            ContainerSample.time,
+            ContainerSample.cpu_percent,
+            ContainerSample.mem_used,
+        )
+        .where(
+            col(ContainerSample.tier) == slots.tier,
+            col(ContainerSample.time) >= slots.start,
+            col(ContainerSample.time) < slots.end,
+            col(ContainerSample.container_id).in_(names),
+        )
+        .order_by(col(ContainerSample.time))
+    ).all()
+    for cid, sample_time, cpu_percent, mem_used in rows:
+        slot = slots.index(sample_time)
+        line = lines[names[cid]]
+        line.cpu[slot] = cpu_percent
+        line.mem[slot] = mem_used
     return SparklinesOut(containers=lines)
 
 
@@ -143,14 +152,11 @@ def vm_history(session: Session, range_key: RangeKey) -> HistoryOut:
             VmSample.host_id == LOCAL_HOST_ID
         )
     ).all()
-    shared = _shared_charts(slots, rows, rows[-1].mem_total if rows else None)
-    charts = [
-        shared.cpu,
-        shared.memory,
-        shared.disk_io,
-        shared.network,
-        load_chart(slots, rows),
-    ]
+    indices = [slots.index(row.time) for row in rows]
+    cpu, memory, network, disk_io = _shared_charts(
+        slots.count, indices, rows, rows[-1].mem_total if rows else None
+    )
+    charts = [cpu, memory, disk_io, network, load_chart(slots.count, indices, rows)]
     return build_history(range_key, slots, bool(rows), charts)
 
 
@@ -164,81 +170,92 @@ def container_history(
             ContainerSample.container_id == container_id
         )
     ).all()
-    shared = _shared_charts(slots, rows, rows[-1].mem_limit if rows else None)
-    charts = [shared.cpu, shared.memory, shared.network, shared.disk_io]
-    return build_history(range_key, slots, bool(rows), charts)
+    indices = [slots.index(row.time) for row in rows]
+    cpu, memory, network, disk_io = _shared_charts(
+        slots.count, indices, rows, rows[-1].mem_limit if rows else None
+    )
+    return build_history(range_key, slots, bool(rows), [cpu, memory, network, disk_io])
 
 
-def build_series[T: (VmSample, ContainerSample)](
-    slots: TimeSlots,
+def _fill_series[T: (VmSample, ContainerSample)](
+    count: int,
+    indices: Sequence[int],
     rows: Sequence[T],
     key: str,
     label: str,
     value: Callable[[T], float | None],
 ) -> SeriesOut:
-    values: list[float | None] = [None] * slots.count
-    for row in rows:
-        values[slots.index(row.time)] = value(row)
+    values: list[float | None] = [None] * count
+    for idx, row in zip(indices, rows, strict=True):
+        values[idx] = value(row)
     return SeriesOut(key=key, label=label, values=values)
 
 
-@dataclass(frozen=True)
-class _SharedCharts:
-    """The charts that the VM and each container have."""
-
-    cpu: ChartOut
-    memory: ChartOut
-    network: ChartOut
-    disk_io: ChartOut
+def network_chart[T: (VmSample, ContainerSample)](
+    count: int, indices: Sequence[int], rows: Sequence[T]
+) -> ChartOut:
+    """Network in and out chart for VM or container samples."""
+    return ChartOut(
+        key="network",
+        title="Network",
+        unit="bytes_per_second",
+        max=None,
+        series=[
+            _fill_series(count, indices, rows, "rx", "In", lambda r: r.net_rx_bps),
+            _fill_series(count, indices, rows, "tx", "Out", lambda r: r.net_tx_bps),
+        ],
+    )
 
 
 def _shared_charts[T: (VmSample, ContainerSample)](
-    slots: TimeSlots, rows: Sequence[T], memory_max: float | None
-) -> _SharedCharts:
+    count: int,
+    indices: Sequence[int],
+    rows: Sequence[T],
+    memory_max: float | None,
+) -> tuple[ChartOut, ChartOut, ChartOut, ChartOut]:
     """CPU, memory, network and disk I/O. `memory_max`: the memory total or limit."""
-
-    def series(key: str, label: str, value: Callable[[T], float | None]) -> SeriesOut:
-        return build_series(slots, rows, key, label, value)
-
-    return _SharedCharts(
-        cpu=ChartOut(
+    return (
+        ChartOut(
             key="cpu",
             title="CPU",
             unit="percent",
             max=100,
-            series=[series("cpu", "CPU", lambda r: r.cpu_percent)],
+            series=[
+                _fill_series(
+                    count, indices, rows, "cpu", "CPU", lambda r: r.cpu_percent
+                )
+            ],
         ),
-        memory=ChartOut(
+        ChartOut(
             key="memory",
             title="Memory",
             unit="bytes",
             max=memory_max,
-            series=[series("used", "Used", lambda r: r.mem_used)],
-        ),
-        network=ChartOut(
-            key="network",
-            title="Network",
-            unit="bytes_per_second",
-            max=None,
             series=[
-                series("rx", "In", lambda r: r.net_rx_bps),
-                series("tx", "Out", lambda r: r.net_tx_bps),
+                _fill_series(count, indices, rows, "used", "Used", lambda r: r.mem_used)
             ],
         ),
-        disk_io=ChartOut(
+        network_chart(count, indices, rows),
+        ChartOut(
             key="disk_io",
             title="Disk I/O",
             unit="bytes_per_second",
             max=None,
             series=[
-                series("read", "Read", lambda r: r.disk_read_bps),
-                series("write", "Write", lambda r: r.disk_write_bps),
+                _fill_series(
+                    count, indices, rows, "read", "Read", lambda r: r.disk_read_bps
+                ),
+                _fill_series(
+                    count, indices, rows, "write", "Write", lambda r: r.disk_write_bps
+                ),
             ],
         ),
     )
 
 
-def load_chart(slots: TimeSlots, rows: Sequence[VmSample]) -> ChartOut:
+def load_chart(
+    count: int, indices: Sequence[int], rows: Sequence[VmSample]
+) -> ChartOut:
     """The VM load average of 1, 5 and 15 minutes."""
     return ChartOut(
         key="load",
@@ -246,9 +263,11 @@ def load_chart(slots: TimeSlots, rows: Sequence[VmSample]) -> ChartOut:
         unit="load",
         max=None,
         series=[
-            build_series(slots, rows, "load_1", "1 min", lambda r: r.load_1),
-            build_series(slots, rows, "load_5", "5 min", lambda r: r.load_5),
-            build_series(slots, rows, "load_15", "15 min", lambda r: r.load_15),
+            _fill_series(count, indices, rows, "load_1", "1 min", lambda r: r.load_1),
+            _fill_series(count, indices, rows, "load_5", "5 min", lambda r: r.load_5),
+            _fill_series(
+                count, indices, rows, "load_15", "15 min", lambda r: r.load_15
+            ),
         ],
     )
 

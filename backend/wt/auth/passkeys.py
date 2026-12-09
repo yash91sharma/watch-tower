@@ -4,6 +4,7 @@ import json
 import re
 import secrets
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from ipaddress import ip_address
@@ -11,7 +12,7 @@ from typing import Any, Literal
 
 from sqlalchemy import Engine, func
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, col, select, update
+from sqlmodel import Session, col, delete, select, update
 from webauthn import (
     generate_authentication_options,
     generate_registration_options,
@@ -29,9 +30,11 @@ from webauthn.helpers import (
 from webauthn.helpers.exceptions import WebAuthnException
 from webauthn.helpers.structs import (
     AttestationConveyancePreference,
+    AuthenticationCredential,
     AuthenticatorSelectionCriteria,
     AuthenticatorTransport,
     PublicKeyCredentialDescriptor,
+    RegistrationCredential,
     ResidentKeyRequirement,
     UserVerificationRequirement,
 )
@@ -109,6 +112,13 @@ def _is_ip(host: str) -> bool:
     return True
 
 
+def _valid_domain(raw_hostname: str) -> str | None:
+    hostname = raw_hostname.lower()
+    if len(hostname) > 253 or _is_ip(hostname) or not _DOMAIN_RE.fullmatch(hostname):
+        return None
+    return hostname
+
+
 def rp_id_from_host(host: str | None) -> str | None:
     """Return the lowercase domain name from an HTTP `Host` header, or `None` if invalid."""
     if not host:
@@ -116,10 +126,7 @@ def rp_id_from_host(host: str | None) -> str | None:
     parsed = parse_http_url(f"https://{host}")
     if parsed is None or parsed.path or parsed.hostname is None:
         return None
-    hostname = parsed.hostname.lower()
-    if len(hostname) > 253 or _is_ip(hostname) or not _DOMAIN_RE.fullmatch(hostname):
-        return None
-    return hostname
+    return _valid_domain(parsed.hostname)
 
 
 def webauthn_origin(origin: str | None, host: str | None) -> tuple[str, str]:
@@ -128,13 +135,13 @@ def webauthn_origin(origin: str | None, host: str | None) -> tuple[str, str]:
         parsed = check_request_origin(origin, host)
     except OriginError as error:
         raise PasskeyError(_ORIGIN_ERRORS[error.reason]) from None
-    expected_origin = format_origin(parsed)
-    rp_id = rp_id_from_host(parsed.hostname)
+    assert parsed.hostname is not None  # noqa: S101
+    rp_id = _valid_domain(parsed.hostname)
     if rp_id is None:
         raise PasskeyError("Passkeys need a domain name, not an IP address.")
     if parsed.scheme != "https" and rp_id != "localhost":
         raise PasskeyError("Passkeys need HTTPS (or localhost).")
-    return rp_id, expected_origin
+    return rp_id, format_origin(parsed)
 
 
 class PasskeyChallenges:
@@ -217,12 +224,9 @@ def list_passkeys(engine: Engine) -> list[PasskeyItem]:
 def delete_passkey(engine: Engine, passkey_id: int) -> bool:
     """Delete a passkey by ID. False if it does not exist."""
     with Session(engine) as session:
-        row = session.get(Passkey, passkey_id)
-        if row is None:
-            return False
-        session.delete(row)
+        result = session.exec(delete(Passkey).where(col(Passkey.id) == passkey_id))
         session.commit()
-        return True
+        return result.rowcount == 1
 
 
 def begin_registration(
@@ -234,19 +238,17 @@ def begin_registration(
 ) -> dict[str, Any]:
     """Create WebAuthn registration options and save a one-time challenge."""
     with Session(engine) as session:
-        total = session.exec(select(func.count()).select_from(Passkey)).one()
-        if total >= MAX_PASSKEYS:
+        rows = session.exec(select(Passkey)).all()
+        if len(rows) >= MAX_PASSKEYS:
             raise PasskeyLimitError(f"At most {MAX_PASSKEYS} passkeys can be saved.")
-        existing = session.exec(
-            select(Passkey).where(col(Passkey.rp_id) == rp_id)
-        ).all()
 
     exclude = [
         PublicKeyCredentialDescriptor(
             id=base64url_to_bytes(row.credential_id),
             transports=[AuthenticatorTransport(item) for item in row.transports],
         )
-        for row in existing
+        for row in rows
+        if row.rp_id == rp_id
     ]
     challenge = challenges.issue("register", rp_id, origin)
     options = generate_registration_options(
@@ -267,6 +269,27 @@ def begin_registration(
     return json.loads(options_to_json(options))
 
 
+def _parse_credential[Cred: (RegistrationCredential, AuthenticationCredential)](
+    credential: dict[str, Any],
+    parser: Callable[[dict[str, Any]], Cred],
+    challenges: PasskeyChallenges,
+    kind: ChallengeKind,
+    invalid_message: str,
+) -> tuple[Cred, str, PendingChallenge]:
+    try:
+        parsed = parser(credential)
+        client_data = parse_client_data_json(parsed.response.client_data_json)
+    except WebAuthnException as error:
+        raise PasskeyError(invalid_message) from error
+
+    raw_id_b64 = bytes_to_base64url(parsed.raw_id)
+    if parsed.id != raw_id_b64:
+        raise PasskeyError("Credential ID does not match rawId.")
+
+    pending = challenges.consume(kind, bytes_to_base64url(client_data.challenge))
+    return parsed, raw_id_b64, pending
+
+
 def finish_registration(
     engine: Engine,
     challenges: PasskeyChallenges,
@@ -274,17 +297,13 @@ def finish_registration(
     label: str,
 ) -> PasskeyItem:
     """Verify a WebAuthn registration response and save the passkey."""
-    try:
-        parsed = parse_registration_credential_json(credential)
-        client_data = parse_client_data_json(parsed.response.client_data_json)
-    except WebAuthnException as error:
-        raise PasskeyError("Invalid passkey registration payload.") from error
-
-    raw_id_b64 = bytes_to_base64url(parsed.raw_id)
-    if parsed.id != raw_id_b64:
-        raise PasskeyError("Credential ID does not match rawId.")
-
-    pending = challenges.consume("register", bytes_to_base64url(client_data.challenge))
+    parsed, _, pending = _parse_credential(
+        credential,
+        parse_registration_credential_json,
+        challenges,
+        "register",
+        "Invalid passkey registration payload.",
+    )
     try:
         verified = verify_registration_response(
             credential=parsed,
@@ -315,9 +334,10 @@ def finish_registration(
                     f"At most {MAX_PASSKEYS} passkeys can be saved."
                 )
             session.add(row)
+            session.flush()
+            item = _to_item(row)
             session.commit()
-            session.refresh(row)
-            return _to_item(row)
+            return item
     except IntegrityError:
         raise PasskeyExistsError("This passkey is already saved.") from None
 
@@ -375,17 +395,13 @@ def finish_authentication(
     credential: dict[str, Any],
 ) -> None:
     """Verify a WebAuthn assertion and update `sign_count` and `last_used`."""
-    try:
-        parsed = parse_authentication_credential_json(credential)
-        client_data = parse_client_data_json(parsed.response.client_data_json)
-    except WebAuthnException as error:
-        raise PasskeyError("Invalid passkey login payload.") from error
-
-    raw_id_b64 = bytes_to_base64url(parsed.raw_id)
-    if parsed.id != raw_id_b64:
-        raise PasskeyError("Credential ID does not match rawId.")
-
-    pending = challenges.consume("login", bytes_to_base64url(client_data.challenge))
+    parsed, raw_id_b64, pending = _parse_credential(
+        credential,
+        parse_authentication_credential_json,
+        challenges,
+        "login",
+        "Invalid passkey login payload.",
+    )
     with Session(engine) as session:
         row = session.exec(
             select(Passkey).where(

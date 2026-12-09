@@ -27,22 +27,28 @@ def create_db_engine(data_dir: Path) -> Engine:
 
     engine = create_engine(
         f"sqlite:///{db_file}",
-        connect_args={"check_same_thread": False},
+        connect_args={
+            "check_same_thread": False,
+            "timeout": BUSY_TIMEOUT_MS / 1000,
+        },
         poolclass=NullPool,
     )
+    # journal_mode=WAL is stored in the DB header, so run it once per engine.
+    wal_ready = False
+
+    def _set_pragmas(
+        dbapi_connection: SQLiteConnection, _record: ConnectionPoolEntry
+    ) -> None:
+        nonlocal wal_ready
+        cursor = dbapi_connection.cursor()
+        if not wal_ready:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            wal_ready = True
+        # With WAL, NORMAL does no fsync on each commit, and the DB cannot become corrupt.
+        # A power loss or an OS crash can lose the last commits. A WT crash loses nothing.
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
     event.listen(engine, "connect", _set_pragmas)
     return engine
-
-
-def _set_pragmas(
-    dbapi_connection: SQLiteConnection, _record: ConnectionPoolEntry
-) -> None:
-    """Set the pragmas on each new SQLite connection."""
-    cursor = dbapi_connection.cursor()
-    cursor.execute("PRAGMA journal_mode=WAL")
-    # With WAL, NORMAL does no fsync on each commit, and the DB cannot become corrupt.
-    # A power loss or an OS crash can lose the last commits. A WT crash loses nothing.
-    cursor.execute("PRAGMA synchronous=NORMAL")
-    cursor.execute("PRAGMA foreign_keys=ON")
-    cursor.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-    cursor.close()

@@ -5,6 +5,7 @@ notes are in a separate user message as data, so text in the notes cannot change
 instructions.
 """
 
+import re
 from dataclasses import dataclass
 
 from pydantic import SecretStr
@@ -24,6 +25,8 @@ URGENT_WORDS = (
     "data loss",
     "corrupt",
 )
+_CRITICAL_RE = re.compile("|".join(re.escape(w) for w in CRITICAL_WORDS), re.IGNORECASE)
+_URGENT_RE = re.compile("|".join(re.escape(w) for w in URGENT_WORDS), re.IGNORECASE)
 OMITTED_MARKER = "[Older release notes omitted to fit context limit.]"
 TAIL_MARKER = "\n[... truncated ...]\n"
 
@@ -51,19 +54,17 @@ class SummaryResult:
 
 
 def _is_urgent(text: str) -> bool:
-    lower = text.lower()
-    return any(word in lower for word in URGENT_WORDS)
+    return _URGENT_RE.search(text) is not None
 
 
 def _trim_single(text: str, limit: int) -> str:
     """Cut one block to `limit` chars, keeping urgent lines from the overflow tail."""
     if len(text) <= limit:
         return text
-    overflow = text[limit:]
     urgent_lines = [
-        line.strip()
-        for line in overflow.splitlines()
-        if line.strip() and _is_urgent(line)
+        stripped
+        for line in text[limit:].splitlines()
+        if (stripped := line.strip()) and _is_urgent(stripped)
     ]
     if not urgent_lines:
         return text[:limit]
@@ -82,8 +83,10 @@ def fit_notes(notes: str, limit: int = MAX_NOTES) -> str:
         return _trim_single(notes, limit)
     sections = [parts[0], *(f"## {part}" for part in parts[1:])]
     budget = limit - len(OMITTED_MARKER) - 2
-    urgent_idx = [i for i, section in enumerate(sections) if _is_urgent(section)]
-    other_idx = [i for i, section in enumerate(sections) if not _is_urgent(section)]
+    urgent_idx: list[int] = []
+    other_idx: list[int] = []
+    for i, section in enumerate(sections):
+        (urgent_idx if _is_urgent(section) else other_idx).append(i)
 
     if urgent_idx:
         urgent_total = sum(len(sections[i]) for i in urgent_idx) + 2 * (
@@ -132,11 +135,8 @@ def build_messages(
 
 def keyword_severity(notes: str) -> Severity:
     """Critical if the notes contain "CVE-" or "security" (any case). Else normal."""
-    text = notes.lower()
     return (
-        Severity.CRITICAL
-        if any(word in text for word in CRITICAL_WORDS)
-        else Severity.NORMAL
+        Severity.CRITICAL if _CRITICAL_RE.search(notes) is not None else Severity.NORMAL
     )
 
 
@@ -151,7 +151,6 @@ async def summarize(
     to_version: str = "",
 ) -> SummaryResult:
     """Use the LLM when configured and notes exist. Fall back to keywords on failure."""
-    fallback = keyword_severity(notes)
     # No notes (Docker Hub): the LLM has nothing to read.
     if notes and settings.llm_url and settings.llm_model:
         result = await complete(
@@ -171,8 +170,14 @@ async def summarize(
                 status=SummaryStatus.OK,
             )
         return SummaryResult(
-            severity=fallback, summary="", reason="", status=SummaryStatus.FAILED
+            severity=keyword_severity(notes),
+            summary="",
+            reason="",
+            status=SummaryStatus.FAILED,
         )
     return SummaryResult(
-        severity=fallback, summary="", reason="", status=SummaryStatus.NONE
+        severity=keyword_severity(notes),
+        summary="",
+        reason="",
+        status=SummaryStatus.NONE,
     )

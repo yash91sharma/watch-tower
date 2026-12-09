@@ -125,9 +125,11 @@ def _enum(
         values_callable=_enum_values,
     )
     column = Column(column_type, nullable=False, primary_key=primary_key)
-    if default is None:
-        return Field(sa_column=column)
-    return Field(default=default, sa_column=column)
+    return (
+        Field(sa_column=column)
+        if default is None
+        else Field(default=default, sa_column=column)
+    )
 
 
 class Host(SQLModel, table=True):
@@ -289,11 +291,6 @@ ADMIN_ID = 1
 USER_HANDLE_BYTES = 16
 
 
-def _new_user_handle() -> str:
-    """Make a random unpadded Base64URL user ID for WebAuthn."""
-    return secrets.token_urlsafe(USER_HANDLE_BYTES)
-
-
 class Admin(SQLModel, table=True):
     """The one admin. A reset deletes the row."""
 
@@ -302,7 +299,9 @@ class Admin(SQLModel, table=True):
     totp_secret: str
     # The last TOTP step that WT accepted. WT rejects it and older steps (replay).
     last_totp_step: int
-    passkey_user_id: str = Field(default_factory=_new_user_handle)
+    passkey_user_id: str = Field(
+        default_factory=lambda: secrets.token_urlsafe(USER_HANDLE_BYTES)
+    )
 
 
 class AuthSession(SQLModel, table=True):
@@ -335,7 +334,6 @@ class PushSubscription(SQLModel, table=True):
 class Passkey(SQLModel, table=True):
     """A WebAuthn passkey of the admin."""
 
-    __tablename__ = "passkey"  # pyright: ignore[reportAssignmentType]
     __table_args__ = (UniqueConstraint("credential_id"),)
 
     id: int | None = Field(default=None, primary_key=True)
@@ -396,7 +394,6 @@ class ResourceAlert(SQLModel, table=True):
 class Notification(SQLModel, table=True):
     """A saved notification for the header inbox. Kept for NOTIFICATION_MAX_AGE."""
 
-    __tablename__ = "notification"  # pyright: ignore[reportAssignmentType]
     __table_args__ = (Index(None, "created_at"),)
 
     id: int | None = Field(default=None, primary_key=True)

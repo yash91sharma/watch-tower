@@ -2,7 +2,7 @@
 
 from sqlalchemy import Engine
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, col, delete, update
+from sqlmodel import Session, col, delete, select, update
 
 from wt.db.models import (
     ADMIN_ID,
@@ -17,7 +17,10 @@ from wt.db.models import (
 def has_admin(engine: Engine) -> bool:
     """True if the admin is set up."""
     with Session(engine) as session:
-        return session.get(Admin, ADMIN_ID) is not None
+        return (
+            session.exec(select(Admin.id).where(col(Admin.id) == ADMIN_ID)).first()
+            is not None
+        )
 
 
 def load_admin(engine: Engine) -> Admin | None:
@@ -60,9 +63,6 @@ def use_totp_step(engine: Engine, step: int) -> bool:
 def reset_admin(engine: Engine) -> None:
     """Delete the admin, all passkeys, all sessions, all push subscriptions, and all MCP tokens."""
     with Session(engine) as session:
-        session.exec(delete(Admin))
-        session.exec(delete(Passkey))
-        session.exec(delete(AuthSession))
-        session.exec(delete(PushSubscription))
-        session.exec(delete(McpToken))
+        for table in (Admin, Passkey, AuthSession, PushSubscription, McpToken):
+            session.exec(delete(table))
         session.commit()

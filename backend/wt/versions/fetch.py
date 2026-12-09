@@ -4,6 +4,8 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
+from types import TracebackType
+from typing import Self
 
 import httpx
 from pydantic import ValidationError
@@ -70,6 +72,29 @@ def parse_json[T](
         return validate(response.content)
     except ValidationError:
         raise error_cls(f"{service} sent data that WT cannot read") from None
+
+
+class AsyncApiClient:
+    """Shared async HTTP client lifecycle for release source clients."""
+
+    def __init__(self, base_url: str, headers: dict[str, str]) -> None:
+        self._client = httpx.AsyncClient(
+            base_url=base_url, headers=headers, timeout=TIMEOUT_SECONDS
+        )
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        await self.close()
+
+    async def close(self) -> None:
+        await self._client.aclose()
 
 
 async def wait_on_rate_limit[T](call: Callable[[], Awaitable[T]]) -> T:

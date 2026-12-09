@@ -2,15 +2,11 @@
 fake). Docker Hub has no release notes, so WT gets only the tag names.
 """
 
-from types import TracebackType
-from typing import Self
-
-import httpx
 from pydantic import BaseModel
 
 from wt.versions.fetch import (
-    TIMEOUT_SECONDS,
     USER_AGENT,
+    AsyncApiClient,
     FetchError,
     RateLimitedError,
     parse_json,
@@ -34,24 +30,9 @@ class _TagPage(BaseModel):
     results: list[_Tag]
 
 
-class DockerHub:
+class DockerHub(AsyncApiClient):
     def __init__(self, base_url: str) -> None:
-        self._client = httpx.AsyncClient(
-            base_url=base_url,
-            headers={"User-Agent": USER_AGENT},
-            timeout=TIMEOUT_SECONDS,
-        )
-
-    async def __aenter__(self) -> Self:
-        return self
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        tb: TracebackType | None,
-    ) -> None:
-        await self.close()
+        super().__init__(base_url, {"User-Agent": USER_AGENT})
 
     async def tags(self, repo: str) -> list[str]:
         """The newest tags of "namespace/repo", newest first."""
@@ -73,6 +54,3 @@ class DockerHub:
             response, _TagPage.model_validate_json, "Docker Hub", DockerHubError
         )
         return [tag.name for tag in page.results]
-
-    async def close(self) -> None:
-        await self._client.aclose()

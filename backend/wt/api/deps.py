@@ -4,7 +4,8 @@ session auth (`wt_browser` cookie + `Authorization: Bearer <tab_token>`).
 
 from typing import Annotated, Literal, TypedDict
 
-from fastapi import Cookie, Depends, HTTPException, Request, Response
+from fastapi import Cookie, Depends, HTTPException, Path, Request, Response
+from pydantic import BeforeValidator, StringConstraints
 from sqlmodel import Session
 
 from wt.auth import sessions
@@ -12,6 +13,7 @@ from wt.context import AppContext
 from wt.db import find_container
 from wt.db.models import Container
 from wt.docker.inventory import Inventory, LiveContainer
+from wt.notify.messages import strip_text
 
 READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
@@ -32,13 +34,17 @@ _COOKIE_ATTRIBUTES: _CookieAttributes = {
 }
 
 
-def get_ctx(request: Request) -> AppContext:
+async def get_ctx(request: Request) -> AppContext:
     """The app context from the lifespan."""
     return request.app.state.ctx
 
 
 Ctx = Annotated[AppContext, Depends(get_ctx)]
 BrowserCookie = Annotated[str | None, Cookie(alias=sessions.BROWSER_COOKIE)]
+ResourceId = Annotated[int, Path(ge=1, le=1_000_000_000)]
+LabelStr = Annotated[
+    str, BeforeValidator(strip_text), StringConstraints(min_length=1, max_length=64)
+]
 
 
 def bearer_token(header: str | None) -> str | None:
@@ -50,6 +56,14 @@ def bearer_token(header: str | None) -> str | None:
     if scheme.lower() != "bearer" or not token or " " in token:
         return None
     return token
+
+
+def session_tokens(request: Request, wt_browser: str | None) -> tuple[str, str] | None:
+    """Return `(wt_browser, tab_token)` when both split-token proofs are present."""
+    tab_token = bearer_token(request.headers.get("authorization"))
+    if wt_browser is None or tab_token is None:
+        return None
+    return wt_browser, tab_token
 
 
 def get_container(session: Session, name: str) -> Container:
@@ -77,15 +91,14 @@ def require_session(
     request: Request, ctx: Ctx, wt_browser: BrowserCookie = None
 ) -> None:
     """401 with no valid split-token session. Read-only for GET; writes extend expiry."""
-    tab_token = bearer_token(request.headers.get("authorization"))
-    if wt_browser is None or tab_token is None:
+    tokens = session_tokens(request, wt_browser)
+    if tokens is None:
         raise HTTPException(401, "Log in first")
+    browser, tab = tokens
     if request.method in READ_ONLY_METHODS:
-        valid = (
-            sessions.get_valid_session(ctx.engine, wt_browser, tab_token) is not None
-        )
+        valid = sessions.get_valid_session(ctx.engine, browser, tab) is not None
     else:
-        valid = sessions.touch_session(ctx.engine, wt_browser, tab_token) is not None
+        valid = sessions.touch_session(ctx.engine, browser, tab) is not None
     if not valid:
         raise HTTPException(401, "Log in first")
 
@@ -95,9 +108,9 @@ def is_api_path(path: str) -> bool:
     return path == "/api" or path.startswith("/api/")
 
 
-def is_mcp_path(path: str) -> bool:
-    """True when `path` targets the MCP Streamable HTTP endpoint."""
-    return path == "/mcp"
+def is_backend_path(path: str) -> bool:
+    """True when `path` targets the HTTP API or the MCP endpoint."""
+    return is_api_path(path) or path == "/mcp"
 
 
 def set_browser_cookie(response: Response, token: str) -> None:

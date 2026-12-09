@@ -7,6 +7,7 @@ the session is still valid, and sends a keep-alive comment when no message arriv
 
 import asyncio
 from collections.abc import AsyncGenerator
+from functools import lru_cache
 from typing import Literal
 
 from fastapi import APIRouter, Request
@@ -76,9 +77,14 @@ EVENT_MODELS: dict[Topic, type[BaseModel]] = {
 }
 
 
+@lru_cache(maxsize=32)
+def _format_sse(topic: Topic, items: tuple[tuple[str, object], ...]) -> str:
+    data = EVENT_MODELS[topic].model_validate(dict(items))
+    return f"event: {topic.value}\ndata: {data.model_dump_json()}\n\n"
+
+
 def _sse(message: Message) -> str:
-    data = EVENT_MODELS[message.topic].model_validate(dict(message.data))
-    return f"event: {message.topic.value}\ndata: {data.model_dump_json()}\n\n"
+    return _format_sse(message.topic, tuple(message.data.items()))
 
 
 @router.get(

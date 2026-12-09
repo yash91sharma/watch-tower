@@ -99,6 +99,7 @@ def mean_int(values: Iterable[int]) -> int:
 
 def total[N: (int, float)](values: Iterable[N | None]) -> N | None:
     """The sum of the values that are not None. None if there are none."""
-    known = [value for value in values if value is not None]
+    it = (value for value in values if value is not None)
+    first = next(it, None)
     # Start from the first value, so that a sum of ints stays an int for the type check.
-    return sum(known[1:], start=known[0]) if known else None
+    return None if first is None else sum(it, start=first)

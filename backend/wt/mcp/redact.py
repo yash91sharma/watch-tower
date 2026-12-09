@@ -107,46 +107,41 @@ def prepare_logs(
     limit = max(1, min(max_lines, MAX_LOG_LINES))
     needle = text_filter.lower() if text_filter else None
 
-    matched: list[tuple[LogEntry, int, bool]] = []
-    for line in raw_lines:
+    kept: list[LogEntry] = []
+    redacted_total = 0
+    used_bytes = 0
+    truncated = False
+
+    # Scan newest first so redaction stops as soon as the line or byte budget fills.
+    for line in reversed(raw_lines):
         if stream != "all" and line.stream != stream:
             continue
         cleaned, redactions = redact_text(line.text)
         if needle is not None and needle not in cleaned.lower():
             continue
+        if len(kept) == limit:
+            truncated = True
+            break
         clipped, was_clipped = _clip_line(cleaned)
-        matched.append(
-            (
-                {"time": _format_time(line), "stream": line.stream, "text": clipped},
-                redactions,
-                was_clipped,
-            )
-        )
-
-    truncated = len(matched) > limit
-    tail = matched[-limit:]
-
-    kept: list[LogEntry] = []
-    redacted_total = 0
-    used_bytes = 0
-    for item, redactions, was_clipped in reversed(tail):
-        text = item["text"]
-        size = len(text.encode("utf-8")) + 32
+        encoded = clipped.encode("utf-8")
+        size = len(encoded) + 32
         if used_bytes + size > max_bytes:
             if not kept:
                 budget = max(16, max_bytes - 32)
-                encoded = text.encode("utf-8")[:budget].decode("utf-8", errors="ignore")
+                trimmed = encoded[:budget].decode("utf-8", errors="ignore")
                 kept.append(
                     {
-                        "time": item["time"],
-                        "stream": item["stream"],
-                        "text": f"{encoded}...",
+                        "time": _format_time(line),
+                        "stream": line.stream,
+                        "text": f"{trimmed}...",
                     }
                 )
                 redacted_total += redactions
             truncated = True
             break
-        kept.append(item)
+        kept.append(
+            {"time": _format_time(line), "stream": line.stream, "text": clipped}
+        )
         redacted_total += redactions
         used_bytes += size
         if was_clipped:

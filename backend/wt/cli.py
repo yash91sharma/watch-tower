@@ -15,14 +15,8 @@ from sqlalchemy import Engine
 from wt.auth import admin, sessions
 from wt.config import Env, configure_logging
 from wt.db import open_db
-from wt.main import create_app
-from wt.notify.messages import PushSendIn
-from wt.notify.push import send_custom
 
 PORT = 8000
-_RESET_NEXT_STEP = (
-    "Restart WT (docker restart wt). Then get the setup token from the WT log."
-)
 
 
 @contextmanager
@@ -36,6 +30,8 @@ def _db(data_dir: Path) -> Generator[Engine]:
 
 def serve(_args: argparse.Namespace) -> None:
     """Start the API and the workers."""
+    from wt.main import create_app
+
     env = Env()
     configure_logging(env.log_level)
     uvicorn.run(
@@ -56,7 +52,10 @@ def reset_admin(_args: argparse.Namespace) -> None:
     """Delete the admin password, TOTP secret, passkeys, sessions, push subscriptions, and MCP tokens."""
     with _db(Env().data_dir) as engine:
         admin.reset_admin(engine)
-    print(f"The admin is reset. {_RESET_NEXT_STEP}")
+    print(
+        "The admin is reset. Restart WT (docker restart wt). "
+        "Then get the setup token from the WT log."
+    )
 
 
 def revoke_sessions(_args: argparse.Namespace) -> None:
@@ -68,14 +67,15 @@ def revoke_sessions(_args: argparse.Namespace) -> None:
 
 def notify(args: argparse.Namespace) -> None:
     """Send a Web Push notification to all subscribed devices."""
+    from wt.notify.messages import PushSendIn
+    from wt.notify.push import send_custom
+
     try:
-        payload = PushSendIn.model_validate(
-            {
-                "title": args.title,
-                "body": args.body,
-                "priority": args.priority,
-                "path": args.path,
-            }
+        payload = PushSendIn(
+            title=args.title,
+            body=args.body,
+            priority=args.priority,
+            path=args.path,
         )
     except ValidationError as error:
         print(error.errors()[0]["msg"], file=sys.stderr)
@@ -96,6 +96,8 @@ def notify(args: argparse.Namespace) -> None:
 
 def openapi(_args: argparse.Namespace) -> None:
     """Write the OpenAPI schema (JSON) to stdout. `pnpm gen:api` makes the TS types from it."""
+    from wt.main import create_app
+
     schema = create_app(Env()).openapi()
     print(json.dumps(schema, indent=2))
 

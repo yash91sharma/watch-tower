@@ -1,15 +1,13 @@
 """GitHub releases API client. The base URL comes from WT_GITHUB_API_URL (tests use a fake)."""
 
 from dataclasses import dataclass
-from types import TracebackType
-from typing import Self
 
 import httpx
 from pydantic import BaseModel, SecretStr, TypeAdapter
 
 from wt.versions.fetch import (
-    TIMEOUT_SECONDS,
     USER_AGENT,
+    AsyncApiClient,
     FetchError,
     RateLimitedError,
     parse_json,
@@ -55,7 +53,7 @@ class _ReleaseJson(BaseModel):
 _RELEASE_LIST = TypeAdapter(list[_ReleaseJson])
 
 
-class GitHub:
+class GitHub(AsyncApiClient):
     def __init__(self, base_url: str, token: SecretStr | None) -> None:
         headers = {
             "Accept": "application/vnd.github+json",
@@ -64,20 +62,7 @@ class GitHub:
         }
         if token is not None:
             headers["Authorization"] = f"Bearer {token.get_secret_value()}"
-        self._client = httpx.AsyncClient(
-            base_url=base_url, headers=headers, timeout=TIMEOUT_SECONDS
-        )
-
-    async def __aenter__(self) -> Self:
-        return self
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        tb: TracebackType | None,
-    ) -> None:
-        await self.close()
+        super().__init__(base_url, headers)
 
     async def latest(self, repo: str, etag: str | None) -> Latest:
         """GET /repos/{repo}/releases/latest. GitHub skips drafts and pre-releases."""
@@ -109,9 +94,6 @@ class GitHub:
                 response, _RELEASE_LIST.validate_json, "GitHub", GitHubError
             )
         ]
-
-    async def close(self) -> None:
-        await self._client.aclose()
 
     async def _get(
         self,

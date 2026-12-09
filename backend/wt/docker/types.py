@@ -133,6 +133,17 @@ def container_stats(data: Mapping[str, Any]) -> ContainerStats:
     time = docker_time(str(data.get("read", "")))
     if time is None:
         raise ValueError(f"Not a Docker time: {data.get('read')!r}")
+    net_rx = net_tx = 0
+    for item in networks.values():
+        net_rx += int(item.get("rx_bytes", 0))
+        net_tx += int(item.get("tx_bytes", 0))
+    disk_read = disk_write = 0
+    for item in disk:
+        op = str(item.get("op", "")).lower()
+        if op == "read":
+            disk_read += int(item.get("value", 0))
+        elif op == "write":
+            disk_write += int(item.get("value", 0))
     return ContainerStats(
         time=time,
         cpu_total=int(cpu_usage.get("total_usage", 0)),
@@ -141,18 +152,10 @@ def container_stats(data: Mapping[str, Any]) -> ContainerStats:
         mem_usage=int(memory.get("usage", 0)),
         mem_inactive_file=int(inactive or 0),
         mem_limit=int(memory.get("limit", 0)),
-        net_rx=sum(int(item.get("rx_bytes", 0)) for item in networks.values()),
-        net_tx=sum(int(item.get("tx_bytes", 0)) for item in networks.values()),
-        disk_read=_disk_bytes(disk, "read"),
-        disk_write=_disk_bytes(disk, "write"),
-    )
-
-
-def _disk_bytes(items: list[Mapping[str, Any]], op: str) -> int:
-    return sum(
-        int(item.get("value", 0))
-        for item in items
-        if str(item.get("op", "")).lower() == op
+        net_rx=net_rx,
+        net_tx=net_tx,
+        disk_read=disk_read,
+        disk_write=disk_write,
     )
 
 

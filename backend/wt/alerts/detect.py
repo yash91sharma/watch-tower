@@ -91,13 +91,19 @@ def robust_baseline(
     values: Sequence[float],
     min_sigma: float,
     min_samples: int = BASELINE_MIN_SAMPLES,
+    *,
+    need_sigma: bool = True,
 ) -> Baseline | None:
     """Compute median and scaled MAD when at least `min_samples` values exist."""
     if len(values) < min_samples:
         return None
     med = float(median(values))
-    mad = float(median(abs(value - med) for value in values))
-    return Baseline(median=med, sigma=max(MAD_SCALE * mad, min_sigma))
+    sigma = (
+        max(MAD_SCALE * float(median(abs(value - med) for value in values)), min_sigma)
+        if need_sigma
+        else min_sigma
+    )
+    return Baseline(median=med, sigma=sigma)
 
 
 def _tail(values: Sequence[float | None], count: int) -> list[float] | None:
@@ -115,13 +121,17 @@ def _baseline_slice(
     min_sigma: float,
     min_samples: int = BASELINE_MIN_SAMPLES,
     max_window: int | None = None,
+    *,
+    need_sigma: bool = True,
 ) -> Baseline | None:
     """Compute baseline excluding the newest `BASELINE_EXCLUDE_MINUTES` samples."""
     earlier = values[:-BASELINE_EXCLUDE_MINUTES]
     if max_window is not None:
         earlier = earlier[-max_window:]
     known = [value for value in earlier if value is not None]
-    return robust_baseline(known, min_sigma=min_sigma, min_samples=min_samples)
+    return robust_baseline(
+        known, min_sigma=min_sigma, min_samples=min_samples, need_sigma=need_sigma
+    )
 
 
 def _eval_cap_and_anomaly(
@@ -137,51 +147,61 @@ def _eval_cap_and_anomaly(
     max_window: int | None = None,
     rise: float | None = None,
 ) -> SignalEval:
-    """A CRITICAL alert above the cap, or a NORMAL alert above the floor and the
-    baseline. The anomaly margin above the median is `rise`, else z-threshold sigmas.
-    """
-    base = _baseline_slice(
-        values, min_sigma=min_sigma, min_samples=min_samples, max_window=max_window
-    )
-    margin = 0.0
-    if base is not None:
-        margin = rules.z_threshold * base.sigma if rise is None else rise
+    """CRITICAL above cap, or NORMAL above floor and baseline (`rise` or z sigmas)."""
     trig_tail = _tail(values, rules.trigger_minutes)
-    finding: SignalFinding | None = None
-    if trig_tail is not None:
-        latest = trig_tail[-1]
-        if all(value >= cap for value in trig_tail):
-            finding = SignalFinding(
-                kind=kind,
-                severity=Severity.CRITICAL,
-                trigger=AlertTrigger.THRESHOLD,
-                current=latest,
-                baseline=base.median if base is not None else None,
-                cap=cap,
-                duration_minutes=rules.trigger_minutes,
-            )
-        elif base is not None:
-            anom_bound = base.median + margin
-            if all(value >= floor and value >= anom_bound for value in trig_tail):
-                finding = SignalFinding(
-                    kind=kind,
-                    severity=Severity.NORMAL,
-                    trigger=AlertTrigger.ANOMALY,
-                    current=latest,
-                    baseline=base.median,
-                    cap=cap,
-                    duration_minutes=rules.trigger_minutes,
-                )
-
     rec_tail = _tail(values, rules.recovery_minutes)
-    recovered = False
-    if rec_tail is not None and all(value < recover for value in rec_tail):
-        if base is None:
-            recovered = True
-        else:
-            rec_bound = base.median + ANOMALY_RECOVERY_FACTOR * margin
-            recovered = all(value < floor or value < rec_bound for value in rec_tail)
-    return SignalEval(triggered=finding, recovered=recovered)
+    cap_hit = trig_tail is not None and all(v >= cap for v in trig_tail)
+    floor_hit = trig_tail is not None and all(v >= floor for v in trig_tail)
+    rec_below = rec_tail is not None and all(v < recover for v in rec_tail)
+    rec_needs_base = rec_below and any(v >= floor for v in rec_tail or ())
+
+    base = (
+        _baseline_slice(
+            values, min_sigma, min_samples, max_window, need_sigma=rise is None
+        )
+        if cap_hit or floor_hit or rec_needs_base
+        else None
+    )
+    margin = (
+        0.0
+        if base is None
+        else (rules.z_threshold * base.sigma if rise is None else rise)
+    )
+    finding: SignalFinding | None = None
+    if trig_tail is not None and cap_hit:
+        finding = SignalFinding(
+            kind,
+            Severity.CRITICAL,
+            AlertTrigger.THRESHOLD,
+            trig_tail[-1],
+            base.median if base is not None else None,
+            cap,
+            rules.trigger_minutes,
+        )
+    elif (
+        trig_tail is not None
+        and floor_hit
+        and base is not None
+        and all(v >= base.median + margin for v in trig_tail)
+    ):
+        finding = SignalFinding(
+            kind,
+            Severity.NORMAL,
+            AlertTrigger.ANOMALY,
+            trig_tail[-1],
+            base.median,
+            cap,
+            rules.trigger_minutes,
+        )
+    recovered = rec_below and (
+        not rec_needs_base
+        or base is None
+        or all(
+            v < floor or v < base.median + ANOMALY_RECOVERY_FACTOR * margin
+            for v in rec_tail or ()
+        )
+    )
+    return SignalEval(finding, recovered)
 
 
 def eval_vm_cpu(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
@@ -250,48 +270,67 @@ def eval_vm_disk(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
     return SignalEval(triggered=None, recovered=latest < rules.vm_disk_recover)
 
 
-def eval_vm_swap(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
-    """Evaluate VM swap % when swap is configured on the VM."""
-    values = [point.swap_percent for point in points]
+def _eval_threshold(
+    *,
+    kind: AlertKind,
+    values: Sequence[float | None],
+    cap: float,
+    recover: float,
+    trigger_minutes: int,
+    recovery_minutes: int,
+    critical_at: float,
+    container_name: str | None = None,
+) -> SignalEval:
+    """Evaluate a threshold-only signal with hysteresis. None latest value recovers."""
     if not values or values[-1] is None:
         return SignalEval(triggered=None, recovered=True)
-    trig_tail = _tail(values, rules.trigger_minutes)
+    trig_tail = _tail(values, trigger_minutes)
     finding: SignalFinding | None = None
-    if trig_tail is not None and all(value >= rules.vm_swap_cap for value in trig_tail):
+    if trig_tail is not None and all(value >= cap for value in trig_tail):
         latest = trig_tail[-1]
-        severity = (
-            Severity.CRITICAL if latest >= SWAP_CRITICAL_PERCENT else Severity.NORMAL
-        )
         finding = SignalFinding(
-            kind=AlertKind.VM_SWAP,
-            severity=severity,
+            kind=kind,
+            severity=Severity.CRITICAL if latest >= critical_at else Severity.NORMAL,
             trigger=AlertTrigger.THRESHOLD,
             current=latest,
             baseline=None,
-            cap=rules.vm_swap_cap,
-            duration_minutes=rules.trigger_minutes,
+            cap=cap,
+            duration_minutes=trigger_minutes,
+            container_name=container_name,
         )
-    rec_tail = _tail(values, rules.recovery_minutes)
-    recovered = rec_tail is not None and all(
-        value < rules.vm_swap_recover for value in rec_tail
-    )
+    rec_tail = _tail(values, recovery_minutes)
+    recovered = rec_tail is not None and all(value < recover for value in rec_tail)
     return SignalEval(triggered=finding, recovered=recovered)
+
+
+def eval_vm_swap(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
+    """Evaluate VM swap % when swap is configured on the VM."""
+    window = max(rules.trigger_minutes, rules.recovery_minutes)
+    return _eval_threshold(
+        kind=AlertKind.VM_SWAP,
+        values=[point.swap_percent for point in points[-window:]],
+        cap=rules.vm_swap_cap,
+        recover=rules.vm_swap_recover,
+        trigger_minutes=rules.trigger_minutes,
+        recovery_minutes=rules.recovery_minutes,
+        critical_at=SWAP_CRITICAL_PERCENT,
+    )
 
 
 def eval_container_cpu(
     name: str, cores_series: Sequence[float | None], rules: PresetRules
 ) -> SignalEval:
     """Evaluate single-container runaway CPU (cores used) against baseline or 2x cap."""
-    base = _baseline_slice(
-        cores_series,
-        min_sigma=MIN_SIGMA_CORES,
-        min_samples=SHORT_BASELINE_MIN_SAMPLES,
-    )
     trig_tail = _tail(cores_series, rules.container_cpu_minutes)
     finding: SignalFinding | None = None
     if trig_tail is not None and all(
         value >= rules.container_cpu_cores for value in trig_tail
     ):
+        base = _baseline_slice(
+            cores_series,
+            min_sigma=MIN_SIGMA_CORES,
+            min_samples=SHORT_BASELINE_MIN_SAMPLES,
+        )
         latest = trig_tail[-1]
         if base is not None:
             anom_bound = base.median + rules.z_threshold * base.sigma
@@ -331,25 +370,13 @@ def eval_container_memory(
     name: str, mem_pct_series: Sequence[float | None], rules: PresetRules
 ) -> SignalEval:
     """Evaluate container memory % against an explicit container memory limit."""
-    if not mem_pct_series or mem_pct_series[-1] is None:
-        return SignalEval(triggered=None, recovered=True)
-    trig_tail = _tail(mem_pct_series, rules.container_mem_minutes)
-    finding: SignalFinding | None = None
-    if trig_tail is not None and all(
-        value >= rules.container_mem_cap for value in trig_tail
-    ):
-        finding = SignalFinding(
-            kind=AlertKind.CONTAINER_MEMORY,
-            severity=Severity.CRITICAL,
-            trigger=AlertTrigger.THRESHOLD,
-            current=trig_tail[-1],
-            baseline=None,
-            cap=rules.container_mem_cap,
-            duration_minutes=rules.container_mem_minutes,
-            container_name=name,
-        )
-    rec_tail = _tail(mem_pct_series, rules.recovery_minutes)
-    recovered = rec_tail is not None and all(
-        value < rules.container_mem_recover for value in rec_tail
+    return _eval_threshold(
+        kind=AlertKind.CONTAINER_MEMORY,
+        values=mem_pct_series,
+        cap=rules.container_mem_cap,
+        recover=rules.container_mem_recover,
+        trigger_minutes=rules.container_mem_minutes,
+        recovery_minutes=rules.recovery_minutes,
+        critical_at=rules.container_mem_cap,
+        container_name=name,
     )
-    return SignalEval(triggered=finding, recovered=recovered)

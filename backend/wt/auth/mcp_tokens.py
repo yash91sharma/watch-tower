@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy import Engine, func
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, delete, select
 
 from wt import clock
 from wt.auth.sessions import hash_token
@@ -69,9 +69,10 @@ def create_mcp_token(
             last_used=None,
         )
         session.add(row)
+        session.flush()
+        item = _to_item(row)
         session.commit()
-        session.refresh(row)
-        return _to_item(row), secret
+        return item, secret
 
 
 def list_mcp_tokens(engine: Engine) -> list[McpTokenItem]:
@@ -90,21 +91,17 @@ def update_mcp_token(
         if row is None:
             return None
         row.allow_logs = allow_logs
-        session.add(row)
+        item = _to_item(row)
         session.commit()
-        session.refresh(row)
-        return _to_item(row)
+        return item
 
 
 def delete_mcp_token(engine: Engine, token_id: int) -> bool:
     """Delete one MCP token by id. Return False if not found."""
     with Session(engine) as session:
-        row = session.get(McpToken, token_id)
-        if row is None:
-            return False
-        session.delete(row)
+        result = session.exec(delete(McpToken).where(col(McpToken.id) == token_id))
         session.commit()
-        return True
+        return result.rowcount == 1
 
 
 def authenticate_mcp_token(engine: Engine, plaintext: str) -> McpTokenItem | None:
@@ -119,7 +116,6 @@ def authenticate_mcp_token(engine: Engine, plaintext: str) -> McpTokenItem | Non
         if row is None:
             return None
         row.last_used = clock.now()
-        session.add(row)
+        item = _to_item(row)
         session.commit()
-        session.refresh(row)
-        return _to_item(row)
+        return item

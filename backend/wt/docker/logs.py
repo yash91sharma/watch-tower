@@ -44,22 +44,26 @@ class LogDecoder:
 
     def __init__(self, tty: bool) -> None:
         self._tty = tty
-        self._buffer = b""
+        self._buffer = bytearray()
         self._partial: dict[Stream, bytes] = {"stdout": b"", "stderr": b""}
 
     def feed(self, data: bytes) -> list[LogLine]:
         if self._tty:
             return self._lines("stdout", data)
-        self._buffer += data
+        self._buffer.extend(data)
+        buf = self._buffer
+        size = len(buf)
+        pos = 0
         lines: list[LogLine] = []
-        while len(self._buffer) >= _HEADER:
-            length = int.from_bytes(self._buffer[4:_HEADER])
-            if len(self._buffer) < _HEADER + length:
+        while size - pos >= _HEADER:
+            length = int.from_bytes(buf[pos + 4 : pos + _HEADER])
+            end = pos + _HEADER + length
+            if size < end:
                 break
-            stream: Stream = "stderr" if self._buffer[0] == 2 else "stdout"
-            payload = self._buffer[_HEADER : _HEADER + length]
-            self._buffer = self._buffer[_HEADER + length :]
-            lines += self._lines(stream, payload)
+            stream: Stream = "stderr" if buf[pos] == 2 else "stdout"
+            lines.extend(self._lines(stream, bytes(buf[pos + _HEADER : end])))
+            pos = end
+        del buf[:pos]
         return lines
 
     def flush(self) -> list[LogLine]:
@@ -72,7 +76,9 @@ class LogDecoder:
         return lines
 
     def _lines(self, stream: Stream, data: bytes) -> list[LogLine]:
-        *complete, self._partial[stream] = (self._partial[stream] + data).split(b"\n")
+        if self._partial[stream]:
+            data = self._partial[stream] + data
+        *complete, self._partial[stream] = data.split(b"\n")
         return [_line(raw, stream) for raw in complete]
 
 

@@ -1,12 +1,11 @@
 """/api/notifications: unified notification inbox for the top-bar bell."""
 
 from datetime import datetime
-from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Path
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from wt.api.deps import Ctx
+from wt.api.deps import Ctx, ResourceId
 from wt.bus import Topic
 from wt.db.models import Notification, NotificationKind, NotificationPriority
 from wt.notify.history import (
@@ -17,8 +16,6 @@ from wt.notify.history import (
 )
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
-
-NotificationId = Annotated[int, Path(ge=1, le=1_000_000_000)]
 
 _KIND_LABELS: dict[NotificationKind, str] = {
     NotificationKind.ALERT: "Alert",
@@ -78,7 +75,7 @@ def read_all_notifications(ctx: Ctx) -> None:
 
 
 @router.delete("/{notification_id}", status_code=204)
-def remove_notification(notification_id: NotificationId, ctx: Ctx) -> None:
+def remove_notification(notification_id: ResourceId, ctx: Ctx) -> None:
     """Delete one saved notification."""
     if not delete_notification(ctx.engine, notification_id):
         raise HTTPException(404, "Notification not found")

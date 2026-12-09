@@ -6,6 +6,7 @@ the subscriber loses its oldest item. Make the bus in the event loop (the app li
 """
 
 import asyncio
+import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -69,8 +70,12 @@ class Subscription:
 class Bus:
     def __init__(self, max_queue: int = 100) -> None:
         self._loop = asyncio.get_running_loop()
+        self._loop_thread_id = threading.get_ident()
         self._max_queue = max_queue
         self._subscriptions: set[Subscription] = set()
+        self._by_topic: dict[Topic, set[Subscription]] = {
+            topic: set() for topic in Topic
+        }
 
     @property
     def subscriber_count(self) -> int:
@@ -80,27 +85,23 @@ class Bus:
         """Get the messages for `topics` (default: all topics)."""
         subscription = Subscription(self, frozenset(topics), self._max_queue)
         self._subscriptions.add(subscription)
+        for topic in subscription.topics:
+            self._by_topic[topic].add(subscription)
         return subscription
 
     def remove(self, subscription: Subscription) -> None:
         self._subscriptions.discard(subscription)
+        for topic in subscription.topics:
+            self._by_topic[topic].discard(subscription)
 
     def publish(self, topic: Topic, data: Mapping[str, Any] | None = None) -> None:
         """Send a message to all subscribers of `topic`. Never blocks."""
         message = Message(topic, data or {})
-        if _in_loop(self._loop):
+        if threading.get_ident() == self._loop_thread_id:
             self._deliver(message)
         else:
             self._loop.call_soon_threadsafe(self._deliver, message)
 
     def _deliver(self, message: Message) -> None:
-        for subscription in list(self._subscriptions):
-            if message.topic in subscription.topics:
-                subscription.put(message)
-
-
-def _in_loop(loop: asyncio.AbstractEventLoop) -> bool:
-    try:
-        return asyncio.get_running_loop() is loop
-    except RuntimeError:
-        return False
+        for subscription in self._by_topic[message.topic]:
+            subscription.put(message)

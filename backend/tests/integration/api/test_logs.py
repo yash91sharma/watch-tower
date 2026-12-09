@@ -304,3 +304,17 @@ async def test_clients_lost_before_the_stream_starts_free_their_slots(
 
     assert response.status_code == 200
     assert not ctx.active_log_streams
+
+
+async def test_download_logs_handles_empty_and_multi_chunk_output(
+    fake: FakeDocker, user_client: httpx.AsyncClient
+) -> None:
+    fake.log_lines["web"] = []
+    empty = await user_client.get("/api/containers/web/logs.txt")
+    assert empty.status_code == 200
+    assert empty.text == ""
+
+    fake.log_lines["web"] = [LogLine(None, "stdout", "x" * 200) for _ in range(100)]
+    large = await user_client.get("/api/containers/web/logs.txt")
+    assert large.status_code == 200
+    assert large.text.count("\n") == 100

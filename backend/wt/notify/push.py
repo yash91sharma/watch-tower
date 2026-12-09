@@ -10,14 +10,14 @@ from typing import Literal
 
 import httpx
 from pydantic import SecretStr
-from sqlalchemy import Engine
+from sqlalchemy import Engine, func
 from sqlmodel import Session, col, delete, select
 
 from wt import clock
 from wt.config import Env
 from wt.crypto import SecretKeyError, open_secret, seal_secret
 from wt.db.models import NotificationKind, PushSubscription, Setting
-from wt.net import safe_async_transport
+from wt.net import safe_async_client
 from wt.notify.history import record_notification
 from wt.notify.messages import Message
 from wt.notify.webpush import (
@@ -25,6 +25,7 @@ from wt.notify.webpush import (
     VapidKeys,
     WebPushError,
     encrypt_payload,
+    endpoint_origin,
     generate_vapid_keys,
     is_valid_push_endpoint,
     vapid_auth_header,
@@ -102,7 +103,9 @@ def save_subscription(
             )
         ).first()
         if row is None:
-            count = len(session.exec(select(PushSubscription.id)).all())
+            count = session.exec(
+                select(func.count()).select_from(PushSubscription)
+            ).one()
             if count >= MAX_SUBSCRIPTIONS:
                 raise SubscriptionLimitError
             row = PushSubscription(
@@ -113,25 +116,25 @@ def save_subscription(
                 label=label,
                 created=clock.now(),
             )
+            session.add(row)
         else:
             row.endpoint = sealed_endpoint
             row.p256dh = sealed_p256dh
             row.auth = sealed_auth
             row.label = label
-        session.add(row)
+        session.flush()
+        item = _to_item(row)
         session.commit()
-        session.refresh(row)
-        return _to_item(row)
+        return item
 
 
 def delete_subscription(engine: Engine, subscription_id: int) -> bool:
     with Session(engine) as session:
-        row = session.get(PushSubscription, subscription_id)
-        if row is None:
-            return False
-        session.delete(row)
+        result = session.exec(
+            delete(PushSubscription).where(col(PushSubscription.id) == subscription_id)
+        )
         session.commit()
-        return True
+        return result.rowcount == 1
 
 
 async def send_all(message: Message, engine: Engine, env: Env) -> SendStatus:
@@ -153,21 +156,64 @@ async def send_all(message: Message, engine: Engine, env: Env) -> SendStatus:
         {"title": message.title, "body": message.body, "path": message.path}
     ).encode()
     urgency = "high" if message.priority == "high" else "normal"
+    now_epoch = int(clock.now().timestamp())
+    auth_cache: dict[str, str] = {}
     semaphore = asyncio.Semaphore(MAX_CALLS)
 
-    transport = None if env.push_test_url else safe_async_transport(env.docker_host)
-    async with httpx.AsyncClient(
-        timeout=TIMEOUT_SECONDS,
-        follow_redirects=False,
-        trust_env=False,
-        transport=transport,
-    ) as client:
-        outcomes = await asyncio.gather(
-            *(
-                _send_one(client, semaphore, vapid, target, payload, urgency, env)
-                for target in targets
-            )
+    client = (
+        httpx.AsyncClient(
+            timeout=TIMEOUT_SECONDS, follow_redirects=False, trust_env=False
         )
+        if env.push_test_url
+        else safe_async_client(TIMEOUT_SECONDS, env.docker_host)
+    )
+
+    async def send_one(target: _Target) -> _Outcome:
+        if not await asyncio.to_thread(
+            is_valid_push_endpoint, target.endpoint, env.docker_host, env.push_test_url
+        ):
+            log.warning("Blocked Web Push endpoint for subscription %d", target.id)
+            return "failed"
+        try:
+            origin = endpoint_origin(target.endpoint)
+            if origin not in auth_cache:
+                auth_cache[origin] = vapid_auth_header(
+                    vapid, target.endpoint, now_epoch
+                )
+            headers = {
+                "Authorization": auth_cache[origin],
+                "Content-Type": "application/octet-stream",
+                "Content-Encoding": "aes128gcm",
+                "TTL": str(TTL_SECONDS),
+                "Urgency": urgency,
+            }
+            body = encrypt_payload(payload, target.p256dh, target.auth)
+        except WebPushError as error:
+            log.warning(
+                "Cannot encrypt Web Push message for subscription %d: %s",
+                target.id,
+                error,
+            )
+            return "failed"
+        async with semaphore:
+            try:
+                response = await client.post(
+                    target.endpoint, content=body, headers=headers
+                )
+            except httpx.HTTPError as error:
+                log.warning(
+                    "Cannot send the Web Push message: %s", type(error).__name__
+                )
+                return "failed"
+        if 200 <= response.status_code < 300:
+            return "sent"
+        if response.status_code in (404, 410):
+            return "stale"
+        log.warning("Web Push relay returned HTTP %d", response.status_code)
+        return "failed"
+
+    async with client:
+        outcomes = await asyncio.gather(*(send_one(target) for target in targets))
 
     stale_ids = [
         target.id
@@ -250,46 +296,3 @@ def _to_item(row: PushSubscription) -> SubscriptionItem:
         label=row.label,
         created=row.created,
     )
-
-
-async def _send_one(
-    client: httpx.AsyncClient,
-    semaphore: asyncio.Semaphore,
-    vapid: VapidKeys,
-    target: _Target,
-    payload: bytes,
-    urgency: str,
-    env: Env,
-) -> _Outcome:
-    if not await asyncio.to_thread(
-        is_valid_push_endpoint, target.endpoint, env.docker_host, env.push_test_url
-    ):
-        log.warning("Blocked Web Push endpoint for subscription %d", target.id)
-        return "failed"
-    now_epoch = int(clock.now().timestamp())
-    try:
-        headers = {
-            "Authorization": vapid_auth_header(vapid, target.endpoint, now_epoch),
-            "Content-Type": "application/octet-stream",
-            "Content-Encoding": "aes128gcm",
-            "TTL": str(TTL_SECONDS),
-            "Urgency": urgency,
-        }
-        body = encrypt_payload(payload, target.p256dh, target.auth)
-    except WebPushError as error:
-        log.warning(
-            "Cannot encrypt Web Push message for subscription %d: %s", target.id, error
-        )
-        return "failed"
-    async with semaphore:
-        try:
-            response = await client.post(target.endpoint, content=body, headers=headers)
-        except httpx.HTTPError as error:
-            log.warning("Cannot send the Web Push message: %s", type(error).__name__)
-            return "failed"
-    if 200 <= response.status_code < 300:
-        return "sent"
-    if response.status_code in (404, 410):
-        return "stale"
-    log.warning("Web Push relay returned HTTP %d", response.status_code)
-    return "failed"

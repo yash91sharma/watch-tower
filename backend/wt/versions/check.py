@@ -21,13 +21,21 @@ from wt.bus import Bus, Topic
 from wt.config import Env, Settings, load_settings, read_settings
 from wt.db.models import Container, Setting
 from wt.docker.inventory import Inventory
-from wt.llm.summary import summarize
-from wt.versions.cache import cache_key, refresh_repo, refresh_tags, status_caches
+from wt.llm.summary import SummaryResult, summarize
+from wt.versions.cache import (
+    cache_key,
+    load_caches,
+    refresh_one_cache,
+    save_caches,
+    status_caches,
+    update_repo_cache,
+    update_tags_cache,
+)
 from wt.versions.dockerhub import DockerHub
 from wt.versions.github import GitHub
 from wt.versions.rules import container_status, is_version_tag
 from wt.versions.source import Source, SourceKind, parse_source
-from wt.versions.updates import plan_updates, save_update
+from wt.versions.updates import UpdatePlan, plan_updates, save_updates
 
 log = logging.getLogger(__name__)
 
@@ -130,18 +138,34 @@ class CheckRunner:
         targets: dict[str, tuple[Source, str]] = {}
         for row in rows:
             if row.release_source and is_version_tag(row.tag):
+                source = parse_source(row.release_source)
                 key = cache_key(row.release_source, row.tag)
-                targets[key] = (parse_source(row.release_source), row.tag)
-        async with (
-            GitHub(self._env.github_api_url, self._env.github_token) as github,
-            DockerHub(self._env.dockerhub_api_url) as hub,
-        ):
-            for key in sorted(targets):
-                source, tag = targets[key]
-                if source.kind is SourceKind.GITHUB:
-                    await refresh_repo(self._engine, github, key)
-                else:
-                    await refresh_tags(self._engine, hub, key, source.name, tag)
+                targets[key] = (source, row.tag)
+        if targets:
+            ordered_keys = sorted(targets)
+            caches = await asyncio.to_thread(load_caches, self._engine, ordered_keys)
+            limit = asyncio.Semaphore(4)
+            async with (
+                GitHub(self._env.github_api_url, self._env.github_token) as github,
+                DockerHub(self._env.dockerhub_api_url) as hub,
+            ):
+
+                async def _refresh_key(key: str) -> None:
+                    source, tag = targets[key]
+                    cache = caches[key]
+                    async with limit:
+                        if source.kind is SourceKind.GITHUB:
+                            await refresh_one_cache(
+                                cache, lambda c: update_repo_cache(c, github, key)
+                            )
+                        else:
+                            await refresh_one_cache(
+                                cache,
+                                lambda c: update_tags_cache(c, hub, source.name, tag),
+                            )
+
+                await asyncio.gather(*(_refresh_key(key) for key in ordered_keys))
+            await asyncio.to_thread(save_caches, self._engine, caches.values())
         await self._update_rows(rows)
         await asyncio.to_thread(_save_status, self._engine, live, names is None)
         if self._after_run is not None:
@@ -154,6 +178,9 @@ class CheckRunner:
         plans = await asyncio.to_thread(
             plan_updates, self._engine, rows, llm_enabled=llm_enabled
         )
+        if not plans:
+            return
+        results: list[tuple[UpdatePlan, SummaryResult]] = []
         for plan in plans:
             summary = await summarize(
                 plan.notes,
@@ -164,7 +191,8 @@ class CheckRunner:
                 from_version=plan.from_version,
                 to_version=plan.to_version,
             )
-            await asyncio.to_thread(save_update, self._engine, plan, summary)
+            results.append((plan, summary))
+        await asyncio.to_thread(save_updates, self._engine, results)
 
 
 def _schedule_state(engine: Engine) -> tuple[Settings, CheckStatus]:

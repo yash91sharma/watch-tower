@@ -26,6 +26,18 @@ def version_parts(tag: str) -> tuple[int, ...]:
     return tuple(int(part) for part in match.group(2).split("."))
 
 
+def _parse_tag(tag: str) -> tuple[tuple[str, int, str], tuple[int, ...]] | None:
+    """Parse a version tag once into `(flavor, stripped_parts)` or None."""
+    match = _VERSION_TAG.fullmatch(tag)
+    if match is None:
+        return None
+    prefix, numbers, suffix = match.group(1), match.group(2), match.group(3) or ""
+    if _COMMIT.fullmatch(suffix):
+        suffix = "<commit>"
+    parts = tuple(int(part) for part in numbers.split("."))
+    return (prefix, len(parts), suffix), _strip_zeros(parts)
+
+
 def same_flavor(tag: str, running: str) -> bool:
     """True if `tag` and `running` are version tags of the same kind.
 
@@ -39,13 +51,8 @@ def same_flavor(tag: str, running: str) -> bool:
 
 def _flavor(tag: str) -> tuple[str, int, str] | None:
     """("v" or "", number of parts, suffix). None if `tag` is not a version tag."""
-    match = _VERSION_TAG.fullmatch(tag)
-    if match is None:
-        return None
-    prefix, numbers, suffix = match.group(1), match.group(2), match.group(3) or ""
-    if _COMMIT.fullmatch(suffix):
-        suffix = "<commit>"
-    return prefix, numbers.count(".") + 1, suffix
+    parsed = _parse_tag(tag)
+    return None if parsed is None else parsed[0]
 
 
 def flavor_name(tag: str) -> str | None:
@@ -59,23 +66,30 @@ def flavor_name(tag: str) -> str | None:
     return f"{prefix}{parts}-{suffix}" if suffix else f"{prefix}{parts}"
 
 
-def latest_version(tags: list[str], running: str) -> str | None:
-    """The highest tag of the same kind as `running`. None if there is none.
+def filter_flavor(tags: list[str], running: str) -> tuple[str | None, list[str]]:
+    """Return `(best_tag, matching_tags)` of the same kind as `running` in one pass.
 
     For equal versions, the first tag wins (Docker Hub sends the newest first).
     """
     target = _flavor(running)
     if target is None:
-        return None
+        return None, []
     best_tag: str | None = None
     best_key: tuple[int, ...] = ()
+    matched: list[str] = []
     for tag in tags:
-        if _flavor(tag) != target:
+        parsed = _parse_tag(tag)
+        if parsed is None or parsed[0] != target:
             continue
-        key = _key(tag)
-        if best_tag is None or key > best_key:
-            best_tag, best_key = tag, key
-    return best_tag
+        matched.append(tag)
+        if best_tag is None or parsed[1] > best_key:
+            best_tag, best_key = tag, parsed[1]
+    return best_tag, matched
+
+
+def latest_version(tags: list[str], running: str) -> str | None:
+    """The highest tag of the same kind as `running`. None if there is none."""
+    return filter_flavor(tags, running)[0]
 
 
 def is_update(running: str, latest: str) -> bool:
@@ -111,6 +125,14 @@ class Release:
     draft: bool = False
     prerelease: bool = False
 
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "tag": self.tag,
+            "notes": self.notes,
+            "draft": self.draft,
+            "prerelease": self.prerelease,
+        }
+
 
 def release_range(releases: list[Release], running: str, latest: str) -> list[Release]:
     """The releases after the running version, up to the latest. Newest first.
@@ -120,11 +142,11 @@ def release_range(releases: list[Release], running: str, latest: str) -> list[Re
     low, high = _key(running), _key(latest)
     kept: list[tuple[tuple[int, ...], Release]] = []
     for release in releases:
-        if release.draft or release.prerelease or not is_version_tag(release.tag):
+        if release.draft or release.prerelease:
             continue
-        key = _key(release.tag)
-        if low < key <= high:
-            kept.append((key, release))
+        parsed = _parse_tag(release.tag)
+        if parsed is not None and low < parsed[1] <= high:
+            kept.append((parsed[1], release))
     kept.sort(key=lambda item: item[0], reverse=True)
     return [release for _, release in kept]
 

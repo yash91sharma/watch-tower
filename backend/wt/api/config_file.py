@@ -17,7 +17,7 @@ from sqlmodel import Session
 
 from wt import clock
 from wt.api.deps import Ctx
-from wt.api.errors import FieldError, field_errors
+from wt.api.errors import FieldError, field_errors, validation_error
 from wt.api.settings import llm_url_error
 from wt.bus import Topic
 from wt.config import Settings, read_settings, write_settings
@@ -89,6 +89,17 @@ class ImportResult(BaseModel):
     errors: list[FieldError]
 
 
+def _invalid_import(errors: list[FieldError]) -> ImportResult:
+    return ImportResult(
+        dry_run=True,
+        valid=False,
+        settings=0,
+        containers_added=0,
+        containers_updated=0,
+        errors=errors,
+    )
+
+
 @router.post("/import")
 def import_config(
     ctx: Ctx, body: Annotated[JsonValue, Body()], dry_run: bool = True
@@ -103,34 +114,14 @@ def import_config(
     except ValidationError as error:
         if not dry_run:
             raise RequestValidationError(error.errors()) from None
-        return ImportResult(
-            dry_run=True,
-            valid=False,
-            settings=0,
-            containers_added=0,
-            containers_updated=0,
-            errors=field_errors(error.errors()),
-        )
+        return _invalid_import(field_errors(error.errors()))
 
     url_error = llm_url_error(config.settings.llm_url, ctx.env)
     if url_error is not None:
         if not dry_run:
-            raise RequestValidationError(
-                [
-                    {
-                        "loc": ("settings", "llm_url"),
-                        "msg": url_error,
-                        "type": "value_error",
-                    }
-                ]
-            )
-        return ImportResult(
-            dry_run=True,
-            valid=False,
-            settings=0,
-            containers_added=0,
-            containers_updated=0,
-            errors=[FieldError(field="settings.llm_url", message=url_error)],
+            raise validation_error((("settings", "llm_url"), url_error))
+        return _invalid_import(
+            [FieldError(field="settings.llm_url", message=url_error)]
         )
 
     with Session(ctx.engine) as session:

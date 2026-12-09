@@ -12,8 +12,13 @@ from sqlmodel import Session, col, select
 
 from wt.db.models import Container, RepoCache, SummaryStatus, Update
 from wt.llm.summary import SummaryResult
-from wt.versions.cache import cache_key, cached_releases
-from wt.versions.rules import Status, container_status, join_notes, release_range
+from wt.versions.cache import cache_key, cached_releases, status_caches
+from wt.versions.rules import (
+    Status,
+    container_status,
+    join_notes,
+    release_range,
+)
 from wt.versions.source import SourceKind, parse_source
 
 
@@ -44,11 +49,19 @@ def current_updates(
     }
 
 
-def _update_cache(session: Session, container: Container) -> RepoCache | None:
-    """The repo cache of the container, if its status is "update". Else None."""
-    cache = session.get(RepoCache, cache_key(container.release_source, container.tag))
+def current_update(
+    session: Session, container: Container, cache: RepoCache | None
+) -> Update | None:
+    """The current update row for one container, or None if not in update status."""
     status = container_status(container.tag, container.release_source, cache)
-    return cache if status is Status.UPDATE else None
+    if cache is None or container.id is None or status is not Status.UPDATE:
+        return None
+    return session.exec(
+        select(Update).where(
+            Update.container_id == container.id,
+            Update.to_version == (cache.latest_tag or ""),
+        )
+    ).first()
 
 
 @dataclass(frozen=True)
@@ -64,66 +77,109 @@ def plan_updates(
     engine: Engine, rows: list[Container], *, llm_enabled: bool = False
 ) -> list[UpdatePlan]:
     """The updates that need notes or a retried LLM summary."""
-    plans: list[UpdatePlan] = []
     with Session(engine) as session:
-        for row in rows:
-            cache = _update_cache(session, row)
-            if cache is None or row.id is None or row.tag is None:
-                continue
-            latest = cache.latest_tag or ""
-            existing = _update_row(session, row.id, latest)
-            needs_summary = (
+        caches = status_caches(session)
+        candidates = [
+            (
+                row.id,
+                row.name,
+                row.tag,
+                key,
+                cache.latest_tag or "",
+                parse_source(row.release_source or "").kind,
+            )
+            for row in rows
+            if (key := cache_key(row.release_source, row.tag))
+            and (cache := caches.get(key)) is not None
+            and row.id is not None
+            and row.tag is not None
+            and container_status(row.tag, row.release_source, cache) is Status.UPDATE
+        ]
+        if not candidates:
+            return []
+
+        existing_map = {
+            (upd.container_id, upd.to_version): upd
+            for upd in session.exec(
+                select(Update).where(
+                    col(Update.container_id).in_([cid for cid, *_ in candidates])
+                )
+            ).all()
+        }
+        needing = [
+            item
+            for item in candidates
+            if (existing := existing_map.get((item[0], item[4]))) is None
+            or existing.from_version != item[2]
+            or (
                 llm_enabled
-                and existing is not None
                 and existing.summary_status is not SummaryStatus.OK
                 and bool(existing.release_notes)
             )
-            if (
-                existing is not None
-                and existing.from_version == row.tag
-                and not needs_summary
-            ):
-                continue
-            # Docker Hub has no release notes: skip loading cached tags.
-            source = parse_source(row.release_source or "")
-            notes = (
-                join_notes(release_range(cached_releases(cache), row.tag, latest))
-                if source.kind is SourceKind.GITHUB
-                else ""
-            )
-            plans.append(UpdatePlan(row.id, row.name, row.tag, latest, notes))
-    return plans
-
-
-def save_update(engine: Engine, plan: UpdatePlan, summary: SummaryResult) -> None:
-    """Add the row, or change it. A changed row keeps notified_at (no new message)."""
-    with Session(engine) as session:
-        row = _update_row(session, plan.container_id, plan.to_version)
-        if row is None:
-            row = Update(
-                container_id=plan.container_id,
-                from_version=plan.from_version,
-                to_version=plan.to_version,
-                severity=summary.severity,
-                summary=summary.summary,
-                summary_status=summary.status,
-                severity_reason=summary.reason,
-                release_notes=plan.notes,
-            )
-        else:
-            row.from_version = plan.from_version
-            row.release_notes = plan.notes
-            row.severity = summary.severity
-            row.summary = summary.summary
-            row.summary_status = summary.status
-            row.severity_reason = summary.reason
-        session.add(row)
-        session.commit()
-
-
-def _update_row(session: Session, container_id: int, to_version: str) -> Update | None:
-    return session.exec(
-        select(Update).where(
-            Update.container_id == container_id, Update.to_version == to_version
+        ]
+        github_keys = {item[3] for item in needing if item[5] is SourceKind.GITHUB}
+        releases_by_repo = (
+            {
+                full.repo: cached_releases(full)
+                for full in session.exec(
+                    select(RepoCache)
+                    .where(col(RepoCache.repo).in_(github_keys))
+                    .execution_options(populate_existing=True)
+                ).all()
+            }
+            if github_keys
+            else {}
         )
-    ).first()
+        return [
+            UpdatePlan(
+                cid,
+                name,
+                tag,
+                latest,
+                join_notes(release_range(releases_by_repo[key], tag, latest))
+                if kind is SourceKind.GITHUB
+                else "",
+            )
+            for cid, name, tag, key, latest, kind in needing
+        ]
+
+
+def save_updates(
+    engine: Engine, items: Iterable[tuple[UpdatePlan, SummaryResult]]
+) -> None:
+    """Add or update rows in one transaction. Changed rows keep notified_at."""
+    batch = list(items)
+    with Session(engine) as session:
+        existing_map = {
+            (upd.container_id, upd.to_version): upd
+            for upd in session.exec(
+                select(Update).where(
+                    col(Update.container_id).in_(
+                        [plan.container_id for plan, _ in batch]
+                    )
+                )
+            ).all()
+        }
+        for plan, summary in batch:
+            row = existing_map.get((plan.container_id, plan.to_version))
+            if row is None:
+                session.add(
+                    Update(
+                        container_id=plan.container_id,
+                        from_version=plan.from_version,
+                        to_version=plan.to_version,
+                        severity=summary.severity,
+                        summary=summary.summary,
+                        summary_status=summary.status,
+                        severity_reason=summary.reason,
+                        release_notes=plan.notes,
+                    )
+                )
+            else:
+                row.from_version = plan.from_version
+                row.release_notes = plan.notes
+                row.severity = summary.severity
+                row.summary = summary.summary
+                row.summary_status = summary.status
+                row.severity_reason = summary.reason
+        session.commit()

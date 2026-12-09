@@ -10,10 +10,10 @@ from wt.notify.messages import Message
 MAX_LIST_ITEMS = 100
 
 
-def record_notification(
-    engine: Engine, *, kind: NotificationKind, message: Message
+def add_notification(
+    session: Session, *, kind: NotificationKind, message: Message
 ) -> Notification:
-    """Persist one sent notification in SQLite."""
+    """Add one notification row to `session`. The caller commits."""
     row = Notification(
         kind=kind,
         priority=NotificationPriority(message.priority),
@@ -23,21 +23,36 @@ def record_notification(
         created_at=clock.now(),
         read_at=None,
     )
+    session.add(row)
+    return row
+
+
+def record_notification(
+    engine: Engine, *, kind: NotificationKind, message: Message
+) -> Notification:
+    """Persist one sent notification in SQLite."""
     with Session(engine) as session:
-        session.add(row)
+        row = add_notification(session, kind=kind, message=message)
         session.commit()
         session.refresh(row)
     return row
 
 
-def list_notifications(engine: Engine) -> tuple[int, list[Notification]]:
-    """Return `(unread_count, newest MAX_LIST_ITEMS notifications)`."""
-    with Session(engine) as session:
-        unread = session.exec(
+def count_unread_notifications(session: Session) -> int:
+    """Return the count of unread notifications in `session`."""
+    return int(
+        session.exec(
             select(func.count())
             .select_from(Notification)
             .where(col(Notification.read_at).is_(None))
         ).one()
+    )
+
+
+def list_notifications(engine: Engine) -> tuple[int, list[Notification]]:
+    """Return `(unread_count, newest MAX_LIST_ITEMS notifications)`."""
+    with Session(engine) as session:
+        unread = count_unread_notifications(session)
         rows = list(
             session.exec(
                 select(Notification)
@@ -47,7 +62,7 @@ def list_notifications(engine: Engine) -> tuple[int, list[Notification]]:
                 .limit(MAX_LIST_ITEMS)
             ).all()
         )
-    return int(unread), rows
+    return unread, rows
 
 
 def mark_all_read(engine: Engine) -> None:
@@ -65,12 +80,11 @@ def mark_all_read(engine: Engine) -> None:
 def delete_notification(engine: Engine, notification_id: int) -> bool:
     """Delete one notification by id. False if not found."""
     with Session(engine) as session:
-        row = session.get(Notification, notification_id)
-        if row is None:
-            return False
-        session.delete(row)
+        result = session.exec(
+            delete(Notification).where(col(Notification.id) == notification_id)
+        )
         session.commit()
-        return True
+        return result.rowcount == 1
 
 
 def clear_notifications(engine: Engine) -> None:

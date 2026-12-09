@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import secrets
 from datetime import datetime, timedelta
+from typing import TypeIs
 
 from sqlalchemy import Engine
 from sqlmodel import Session, delete
@@ -62,7 +63,9 @@ def create_session(engine: Engine, browser_token: str) -> tuple[str, datetime]:
     return tab_token, expires
 
 
-def _matches(row: AuthSession | None, browser_hash: str, now: datetime) -> bool:
+def _matches(
+    row: AuthSession | None, browser_hash: str, now: datetime
+) -> TypeIs[AuthSession]:
     return (
         row is not None
         and row.expires > now
@@ -97,7 +100,7 @@ def touch_session(
     browser_hash = hash_token(browser_token)
     with Session(engine) as session:
         row = session.get(AuthSession, hash_token(tab_token))
-        if row is None or not _matches(row, browser_hash, now):
+        if not _matches(row, browser_hash, now):
             return None
         row.last_seen = now
         row.expires = min(now + MAX_IDLE, row.created + MAX_LIFETIME)

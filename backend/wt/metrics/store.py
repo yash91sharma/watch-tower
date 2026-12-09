@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from statistics import fmean
 
 from sqlalchemy import Engine
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
@@ -94,21 +95,46 @@ def select_samples[T: (ContainerSample, VmSample)](
     )
 
 
+_VM_PK = ("host_id", "tier", "time")
+_CONTAINER_PK = ("container_id", "tier", "time")
+
+
+def upsert_samples[T: (ContainerSample, VmSample)](
+    session: Session, table: type[T], rows: Sequence[T]
+) -> None:
+    """Batch-upsert metric sample rows without per-row SELECT round-trips."""
+    if not rows:
+        return
+    pk = _CONTAINER_PK if table is ContainerSample else _VM_PK
+    stmt = sqlite_insert(table).values([row.model_dump() for row in rows])
+    update_cols = {
+        name: getattr(stmt.excluded, name)
+        for name in table.model_fields
+        if name not in pk
+    }
+    session.exec(stmt.on_conflict_do_update(index_elements=list(pk), set_=update_cols))
+
+
 def roll_up(engine: Engine, now: datetime) -> None:
     """Save the rollup rows that are due at `now` (the start of the new minute)."""
     if now.minute % 15:
         return
     with Session(engine) as session:
-        _roll_window(
-            session, MetricTier.MINUTE, MetricTier.QUARTER, QUARTER, QUARTERS_BACK, now
-        )
-        if now.minute == 0:
-            # Flush the quarters first so the hour rollup reads the latest quarter.
-            session.flush()
-            _roll_window(
-                session, MetricTier.QUARTER, MetricTier.HOUR, HOUR, HOURS_BACK, now
-            )
+        roll_up_session(session, now)
         session.commit()
+
+
+def roll_up_session(session: Session, now: datetime) -> None:
+    """Save the rollup rows that are due at `now` inside an existing session."""
+    if now.minute % 15:
+        return
+    _roll_window(
+        session, MetricTier.MINUTE, MetricTier.QUARTER, QUARTER, QUARTERS_BACK, now
+    )
+    if now.minute == 0:
+        _roll_window(
+            session, MetricTier.QUARTER, MetricTier.HOUR, HOUR, HOURS_BACK, now
+        )
 
 
 def _roll_window(
@@ -130,12 +156,25 @@ def _roll_window(
         per_container.setdefault((row.container_id, bucket_start(row.time)), []).append(
             row
         )
-    for (container_id, start), rows in per_container.items():
-        session.merge(container_average(container_id, rows, target, start))
+    upsert_samples(
+        session,
+        ContainerSample,
+        [
+            container_average(container_id, rows, target, start)
+            for (container_id, start), rows in per_container.items()
+        ],
+    )
 
     per_vm: dict[datetime, list[VmSample]] = {}
     for row in session.exec(select_samples(VmSample, source, window_start, end)):
         per_vm.setdefault(bucket_start(row.time), []).append(row)
-    for start, rows in per_vm.items():
-        net = [(row.net_rx_bps, row.net_tx_bps) for row in rows]
-        session.merge(vm_average(rows, net, target, start))
+    upsert_samples(
+        session,
+        VmSample,
+        [
+            vm_average(
+                rows, [(row.net_rx_bps, row.net_tx_bps) for row in rows], target, start
+            )
+            for start, rows in per_vm.items()
+        ],
+    )

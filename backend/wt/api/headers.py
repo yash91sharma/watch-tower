@@ -8,7 +8,7 @@ from starlette.datastructures import Headers
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from wt.api.deps import READ_ONLY_METHODS, is_api_path, is_mcp_path
+from wt.api.deps import READ_ONLY_METHODS, is_backend_path
 from wt.api.errors import error_response
 from wt.net import OriginError, check_request_origin
 
@@ -30,14 +30,6 @@ _ALLOWED_FETCH_SITES = frozenset({"same-origin", "none"})
 
 def _csrf_error(scope: Scope) -> Response | None:
     """Reject cross-origin, same-site, and non-JSON mutations on cookie-auth API routes."""
-    method = str(scope.get("method", "GET")).upper()
-    path = str(scope.get("path", ""))
-    if (
-        method in READ_ONLY_METHODS
-        or not (is_api_path(path) or is_mcp_path(path))
-        or path in _CSRF_EXEMPT_PATHS
-    ):
-        return None
     headers = Headers(scope=scope)
     fetch_site = headers.get("sec-fetch-site")
     if fetch_site is not None and fetch_site.lower() not in _ALLOWED_FETCH_SITES:
@@ -66,21 +58,27 @@ class SecurityHeadersMiddleware:
             return
 
         path = str(scope.get("path", ""))
-        is_api = is_api_path(path) or is_mcp_path(path)
+        is_backend = is_backend_path(path)
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
-                headers = [*message.get("headers", []), *SECURITY_HEADERS]
-                if is_api and not any(
-                    name.lower() == b"cache-control" for name, _ in headers
+                orig = message.get("headers", ())
+                headers = [*orig, *SECURITY_HEADERS]
+                if is_backend and not any(
+                    name.lower() == b"cache-control" for name, _ in orig
                 ):
                     headers.append(API_NO_STORE)
                 message["headers"] = headers
             await send(message)
 
-        blocked = _csrf_error(scope)
-        if blocked is not None:
-            await blocked(scope, receive, send_with_headers)
-            return
+        if (
+            is_backend
+            and path not in _CSRF_EXEMPT_PATHS
+            and str(scope.get("method", "GET")).upper() not in READ_ONLY_METHODS
+        ):
+            blocked = _csrf_error(scope)
+            if blocked is not None:
+                await blocked(scope, receive, send_with_headers)
+                return
 
         await self.app(scope, receive, send_with_headers)

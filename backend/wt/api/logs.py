@@ -34,6 +34,7 @@ router = APIRouter(prefix="/containers", tags=["containers"])
 
 MAX_TAIL = 10_000
 MAX_LOG_STREAMS = 10
+_DOWNLOAD_CHUNK_BYTES = 16_384
 
 
 # Docker log line -> JSON.
@@ -83,7 +84,7 @@ async def container_logs(
         raise HTTPException(429, "Too many log streams")
     browser_hash, token_hash = session_hashes(request, wt_browser)
 
-    async def events() -> AsyncGenerator[str]:
+    async def events() -> AsyncGenerator[bytes]:
         # The generator takes the slot. If the client goes before the generator starts,
         # there is no slot to free.
         slot = object()
@@ -110,9 +111,11 @@ async def container_logs(
                                 except StopAsyncIteration:
                                     return
                                 except DockerUnavailableError as error:
-                                    yield f"event: error\ndata: {json.dumps(str(error))}\n\n"
+                                    yield (
+                                        f"event: error\ndata: {json.dumps(str(error))}\n\n"
+                                    ).encode()
                                     return
-                                yield f"data: {_LOG_LINE.dump_json(line).decode()}\n\n"
+                                yield b"data: " + _LOG_LINE.dump_json(line) + b"\n\n"
                                 next_line = asyncio.create_task(_next_line(lines))
                             if next_auth in done:
                                 message = next_auth.result()
@@ -141,12 +144,22 @@ async def download_logs(name: str, ctx: Ctx) -> StreamingResponse:
     live = await asyncio.to_thread(_live, ctx, name)
 
     async def text() -> AsyncGenerator[str]:
+        buf: list[str] = []
+        size = 0
         async with aclosing(_log_lines(ctx, live, None, None, False)) as lines:
             async for line in lines:
                 time = (
                     line.time.isoformat().replace("+00:00", "Z") if line.time else "-"
                 )
-                yield f"{time} {line.stream} {line.text}\n"
+                entry = f"{time} {line.stream} {line.text}\n"
+                buf.append(entry)
+                size += len(entry)
+                if size >= _DOWNLOAD_CHUNK_BYTES:
+                    yield "".join(buf)
+                    buf.clear()
+                    size = 0
+        if buf:
+            yield "".join(buf)
 
     filename = f"{name}-{clock.now().date().isoformat()}.log"
     return StreamingResponse(

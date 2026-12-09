@@ -18,7 +18,7 @@ from wt.api.deps import Ctx, get_live
 from wt.db.models import AlertKind, AlertTrigger, ResourceAlert, Severity
 from wt.docker.inventory import LiveGroup
 from wt.metrics.breakdown import BreakdownOut, build_breakdown, vm_history_by_app
-from wt.metrics.calc import ContainerValues, cores_used, total
+from wt.metrics.calc import ContainerValues, cores_used
 from wt.metrics.history import (
     RANGES,
     HistoryOut,
@@ -130,12 +130,19 @@ def _percent(part: int, whole: int) -> float | None:
     return part / whole * 100 if whole > 0 else None
 
 
-def _vm_out(sampler: Sampler) -> VmOut | None:
+def vm_out(sampler: Sampler) -> VmOut | None:
     vm = sampler.vm
     if vm is None:
         return None
-    rx, tx = sampler.vm_network()
-    containers_mem = sum(item.mem_used for item in sampler.containers.values())
+    rx: float | None = None
+    tx: float | None = None
+    containers_mem = 0
+    for item in sampler.containers.values():
+        containers_mem += item.mem_used
+        if item.net_rx_bps is not None:
+            rx = item.net_rx_bps if rx is None else rx + item.net_rx_bps
+        if item.net_tx_bps is not None:
+            tx = item.net_tx_bps if tx is None else tx + item.net_tx_bps
     return VmOut(
         cpu_percent=vm.cpu_percent,
         cpu_label=cpu_label(vm.cpu_percent, cores_used(vm.cpu_percent, vm.cores)),
@@ -160,11 +167,11 @@ def _container_usage(
         return ContainerUsage(
             name=name,
             state=state,
-            cpu_label=cpu_label(None, None),
-            mem_label=used_of_label(None, 0),
-            mem_used_label=bytes_label(None),
-            network_label=network_label(None, None),
-            disk_io_label=disk_io_label(None, None),
+            cpu_label="-",
+            mem_label="-",
+            mem_used_label="-",
+            network_label="-",
+            disk_io_label="-",
         )
     cpu = values.cpu_percent
     return ContainerUsage(
@@ -214,9 +221,14 @@ def _group_usage(
     pairs = [(live, sampler.containers.get(live.name)) for _, live in group.members]
     if sort != "name":
         pairs.sort(key=lambda pair: (-_sort_value(pair[1], sort), pair[0].name))
-    values = [item for _, item in pairs]
-    cpu = total(item.cpu_percent for item in values if item)
-    mem = total(item.mem_used for item in values if item)
+    cpu: float | None = None
+    mem: int | None = None
+    for _, item in pairs:
+        if item is None:
+            continue
+        if item.cpu_percent is not None:
+            cpu = item.cpu_percent if cpu is None else cpu + item.cpu_percent
+        mem = item.mem_used if mem is None else mem + item.mem_used
     group_key = -1.0
     if sort == "cpu":
         group_key = -1.0 if cpu is None else cpu
@@ -252,7 +264,7 @@ def get_overview(ctx: Ctx, sort: OverviewSort = "name") -> OverviewOut:
     if sort != "name":
         built.sort(key=lambda pair: (-pair[0], pair[1].label))
     return OverviewOut(
-        vm=_vm_out(sampler),
+        vm=vm_out(sampler),
         counts=CountsOut(
             apps_label=f"{apps} app" if apps == 1 else f"{apps} apps",
             containers_label=f"{running} running of {count} containers",

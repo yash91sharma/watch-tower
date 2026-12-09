@@ -47,7 +47,9 @@ def sse_doc(*models: type) -> dict[int | str, dict[str, Any]]:
     }
 
 
-def sse_response(events: AsyncGenerator[str]) -> StreamingResponse:
+def sse_response(
+    events: AsyncGenerator[str] | AsyncGenerator[bytes],
+) -> StreamingResponse:
     """An SSE response. No cache, and no buffer in a reverse proxy."""
     return StreamingResponse(
         events,

@@ -10,9 +10,6 @@ from pydantic import SecretStr
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
-from wt.db.models import ADMIN_ID, Admin, PushSubscription, Setting
-from wt.notify.webpush import VAPID_SETTING_KEY, VapidKeys
-
 log = logging.getLogger(__name__)
 
 LEGACY_ENCRYPTED_PREFIX = "enc:v1:"
@@ -82,6 +79,9 @@ def reseal_secrets(engine: Engine, key: SecretStr | None) -> int:
         )
         return 0
 
+    from wt.db.models import ADMIN_ID, Admin, PushSubscription, Setting
+    from wt.notify.webpush import VAPID_SETTING_KEY, VapidKeys
+
     updated = 0
     try:
         with Session(engine) as session:
@@ -90,7 +90,6 @@ def reseal_secrets(engine: Engine, key: SecretStr | None) -> int:
                 sealed = _reseal_value(admin.totp_secret, key)
                 if sealed is not None:
                     admin.totp_secret = sealed
-                    session.add(admin)
                     updated += 1
 
             vapid = session.get(Setting, VAPID_SETTING_KEY)
@@ -101,7 +100,6 @@ def reseal_secrets(engine: Engine, key: SecretStr | None) -> int:
                     vapid.value = stored.model_copy(
                         update={"private_key": sealed}
                     ).model_dump()
-                    session.add(vapid)
                     updated += 1
 
             for sub in session.exec(select(PushSubscription)).all():
@@ -112,7 +110,6 @@ def reseal_secrets(engine: Engine, key: SecretStr | None) -> int:
                         setattr(sub, field, sealed)
                         changed = True
                 if changed:
-                    session.add(sub)
                     updated += 1
 
             if updated:

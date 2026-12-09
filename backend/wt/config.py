@@ -31,6 +31,7 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 from sqlalchemy import Engine
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, col, select
 
 from wt.alerts.presets import AlertPreset
@@ -227,9 +228,15 @@ def save_settings(engine: Engine, settings: Settings) -> None:
 
 
 def write_settings(session: Session, settings: Settings) -> None:
-    """Add the settings rows to `session`. The caller commits."""
-    for key, value in settings.model_dump().items():
-        session.merge(Setting(key=key, value=value))
+    """Upsert all settings rows in `session`. The caller commits."""
+    rows = [
+        {"key": key, "value": value} for key, value in settings.model_dump().items()
+    ]
+    stmt = sqlite_insert(Setting).values(rows)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["key"], set_={"value": stmt.excluded.value}
+    )
+    session.exec(stmt)
 
 
 async def watch_settings(

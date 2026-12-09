@@ -12,9 +12,9 @@ from pydantic import BaseModel, Field
 from wt.api.deps import (
     BrowserCookie,
     Ctx,
-    bearer_token,
     clear_browser_cookie,
     clear_legacy_cookie,
+    session_tokens,
     set_browser_cookie,
 )
 from wt.api.errors import too_many_attempts
@@ -133,11 +133,9 @@ def state(
     ctx: Ctx,
     wt_browser: BrowserCookie = None,
 ) -> AuthState:
-    tab_token = bearer_token(request.headers.get("authorization"))
+    tokens = session_tokens(request, wt_browser)
     row = (
-        sessions.get_valid_session(ctx.engine, wt_browser, tab_token)
-        if wt_browser is not None and tab_token is not None
-        else None
+        sessions.get_valid_session(ctx.engine, *tokens) if tokens is not None else None
     )
     return AuthState(
         setup_required=not has_admin(ctx.engine),
@@ -297,10 +295,10 @@ def keepalive(
     wt_browser: BrowserCookie = None,
 ) -> KeepaliveOut:
     """Extend the active tab session on real user input. Returns 401 when expired."""
-    tab_token = bearer_token(request.headers.get("authorization"))
-    if wt_browser is None or tab_token is None:
+    tokens = session_tokens(request, wt_browser)
+    if tokens is None:
         raise HTTPException(401, "Log in first")
-    expires = sessions.touch_session(ctx.engine, wt_browser, tab_token)
+    expires = sessions.touch_session(ctx.engine, *tokens)
     if expires is None:
         raise HTTPException(401, "Log in first")
     return KeepaliveOut(expires_at=expires)
@@ -315,18 +313,15 @@ def logout(
     wt_browser: BrowserCookie = None,
 ) -> None:
     """Delete the current tab session (or all sessions with ?all=true)."""
-    tab_token = bearer_token(request.headers.get("authorization"))
-    if wt_browser is not None and tab_token is not None:
+    tokens = session_tokens(request, wt_browser)
+    if tokens is not None:
         if all_sessions:
-            if (
-                sessions.get_valid_session(ctx.engine, wt_browser, tab_token)
-                is not None
-            ):
+            if sessions.get_valid_session(ctx.engine, *tokens) is not None:
                 sessions.delete_all_sessions(ctx.engine)
                 ctx.bus.publish(Topic.AUTH, {"token_hash": None})
                 clear_browser_cookie(response)
         else:
-            token_hash = sessions.delete_session(ctx.engine, wt_browser, tab_token)
+            token_hash = sessions.delete_session(ctx.engine, *tokens)
             if token_hash is not None:
                 ctx.bus.publish(Topic.AUTH, {"token_hash": token_hash})
     clear_legacy_cookie(response)

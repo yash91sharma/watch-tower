@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from sqlalchemy import Engine
 from sqlmodel import Session
 
-from wt.db import LOCAL_HOST_ID, local_containers
+from wt.db import LOCAL_HOST_ID, find_container, local_containers
 from wt.db.models import Container
 from wt.docker.parse import (
     SOURCE_LABEL,
@@ -97,21 +97,26 @@ class Inventory:
         """The live, not excluded container names in the group `label`."""
         return [
             row.name
-            for group in self.live_groups(session)
-            if group.label == label
-            for row, _ in group.members
+            for row, _ in self.live_rows(session)
+            if group_label(row.compose_project) == label
         ]
 
     async def sync_all(self, docker: DockerApi) -> list[ContainerInfo]:
         """List and inspect all containers. Save them in one transaction, then replace
         the live state at once, so that a reader never sees a part of it. Give the infos.
         """
-        infos: list[ContainerInfo] = []
-        for container_id in await docker.container_ids():
-            try:
-                infos.append(await docker.inspect(container_id))
-            except ContainerNotFoundError:
-                continue  # Removed after the list.
+        ids = await docker.container_ids()
+        limit = asyncio.Semaphore(10)
+
+        async def _inspect_one(container_id: str) -> ContainerInfo | None:
+            async with limit:
+                try:
+                    return await docker.inspect(container_id)
+                except ContainerNotFoundError:
+                    return None  # Removed after the list.
+
+        results = await asyncio.gather(*(_inspect_one(cid) for cid in ids))
+        infos = [info for info in results if info is not None]
         await asyncio.to_thread(_save, self._engine, infos)
         self._live = {
             info.name: _live(info) for info in infos if not is_excluded(info.labels)
@@ -148,9 +153,13 @@ def _live(info: ContainerInfo) -> LiveContainer:
 def _save(engine: Engine, infos: list[ContainerInfo]) -> None:
     """Add or change the rows of the containers, in one transaction."""
     with Session(engine) as session:
-        known = {row.name: row for row in local_containers(session)}
-        for info in infos:
-            _upsert(session, info, known.get(info.name))
+        if len(infos) == 1:
+            info = infos[0]
+            _upsert(session, info, find_container(session, info.name))
+        else:
+            known = {row.name: row for row in local_containers(session)}
+            for info in infos:
+                _upsert(session, info, known.get(info.name))
         session.commit()
 
 

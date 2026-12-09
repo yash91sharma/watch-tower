@@ -16,6 +16,7 @@ from wt import clock
 
 ISSUER = "Watch Tower"
 STEP = timedelta(seconds=30)
+_STEP_SECONDS = int(STEP.total_seconds())
 DIGITS = 6
 
 
@@ -39,11 +40,11 @@ def verify(secret: str, code: str, last_step: int | None) -> int | None:
     if len(code) != DIGITS or not (code.isascii() and code.isdigit()):
         return None
     totp = TOTP(secret)
-    now_step = int(clock.now().timestamp()) // int(STEP.total_seconds())
+    now_step = int(clock.now().timestamp()) // _STEP_SECONDS
     for step in (now_step - 1, now_step, now_step + 1):
         if last_step is not None and step <= last_step:
             continue
-        expected = totp.at(step * int(STEP.total_seconds()))
+        expected = totp.at(step * _STEP_SECONDS)
         if hmac.compare_digest(expected, code):
             return step
     return None

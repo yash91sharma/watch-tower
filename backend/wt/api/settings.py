@@ -1,13 +1,14 @@
 """/api/settings: the UI settings and the secret state."""
 
+import asyncio
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException
-from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict
 
 from wt.alerts.presets import ALERT_PRESETS, AlertPresetOut
 from wt.api.deps import Ctx
+from wt.api.errors import validation_error
 from wt.bus import Topic
 from wt.config import (
     METRICS_INTERVALS,
@@ -95,9 +96,7 @@ def put_settings(values: Settings, ctx: Ctx) -> SettingsOut:
     """Save all settings. Workers reload them on the `settings` bus topic."""
     error = llm_url_error(values.llm_url, ctx.env)
     if error is not None:
-        raise RequestValidationError(
-            [{"loc": ("body", "llm_url"), "msg": error, "type": "value_error"}]
-        )
+        raise validation_error((("body", "llm_url"), error))
     save_settings(ctx.engine, values)
     ctx.bus.publish(Topic.SETTINGS)
     return settings_out(ctx.env, values)
@@ -108,29 +107,15 @@ async def test_llm_settings(body: LlmTestIn, ctx: Ctx) -> LlmTestOut:
     """Run a short probe request against the given LLM URL and model."""
     url, model = body.llm_url, body.llm_model
     if url is None or model is None:
-        errors: list[dict[str, object]] = []
+        errors: list[tuple[tuple[str, ...], str]] = []
         if url is None:
-            errors.append(
-                {
-                    "loc": ("body", "llm_url"),
-                    "msg": "Give an LLM URL.",
-                    "type": "value_error",
-                }
-            )
+            errors.append((("body", "llm_url"), "Give an LLM URL."))
         if model is None:
-            errors.append(
-                {
-                    "loc": ("body", "llm_model"),
-                    "msg": "Give an LLM model.",
-                    "type": "value_error",
-                }
-            )
-        raise RequestValidationError(errors)
-    url_error = llm_url_error(url, ctx.env)
+            errors.append((("body", "llm_model"), "Give an LLM model."))
+        raise validation_error(*errors)
+    url_error = await asyncio.to_thread(llm_url_error, url, ctx.env)
     if url_error is not None:
-        raise RequestValidationError(
-            [{"loc": ("body", "llm_url"), "msg": url_error, "type": "value_error"}]
-        )
+        raise validation_error((("body", "llm_url"), url_error))
     try:
         latency_ms = await check_connection(
             url, model, ctx.env.llm_api_key, ctx.env.docker_host

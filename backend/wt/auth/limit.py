@@ -77,9 +77,9 @@ class WindowLimit:
 
     def take(self) -> int | None:
         """Record one call and return None, or return Retry-After seconds if capped."""
-        now = clock.now()
-        cutoff = now - self._window
         with self._lock:
+            now = clock.now()
+            cutoff = now - self._window
             while self._calls and self._calls[0] <= cutoff:
                 self._calls.popleft()
             if len(self._calls) >= self._max_calls:

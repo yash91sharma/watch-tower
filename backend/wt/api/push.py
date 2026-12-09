@@ -5,24 +5,16 @@ import logging
 from datetime import datetime
 from typing import Annotated, Self
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Path
-from pydantic import (
-    BaseModel,
-    BeforeValidator,
-    ConfigDict,
-    Field,
-    StringConstraints,
-    model_validator,
-)
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from wt.api.deps import Ctx, bearer_token
+from wt.api.deps import Ctx, LabelStr, ResourceId, bearer_token
 from wt.api.errors import too_many_attempts
 from wt.bus import Topic
 from wt.crypto import SecretKeyError
-from wt.notify.messages import PushSendIn, push_test_message, strip_text
+from wt.notify.messages import PushSendIn, push_test_message
 from wt.notify.push import (
     MAX_SUBSCRIPTIONS,
-    SubscriptionItem,
     SubscriptionLimitError,
     delete_subscription,
     get_or_create_vapid,
@@ -42,10 +34,6 @@ log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/push", tags=["push"])
 public_router = APIRouter(prefix="/push", tags=["push"])
-
-DeviceLabel = Annotated[
-    str, BeforeValidator(strip_text), StringConstraints(min_length=1, max_length=64)
-]
 
 
 class SubscriptionKeysIn(BaseModel):
@@ -68,10 +56,12 @@ class SubscriptionIn(BaseModel):
 
     endpoint: str = Field(min_length=1, max_length=MAX_ENDPOINT_LENGTH)
     keys: SubscriptionKeysIn
-    label: DeviceLabel
+    label: LabelStr
 
 
 class PushSubscriptionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     endpoint_hash: str
     label: str
@@ -83,16 +73,7 @@ class PushStateOut(BaseModel):
     subscriptions: list[PushSubscriptionOut]
 
 
-def _sub_out(item: SubscriptionItem) -> PushSubscriptionOut:
-    return PushSubscriptionOut(
-        id=item.id,
-        endpoint_hash=item.endpoint_hash,
-        label=item.label,
-        created=item.created,
-    )
-
-
-def _require_push_token(
+async def _require_push_token(
     ctx: Ctx,
     authorization: Annotated[str | None, Header()] = None,
 ) -> None:
@@ -123,7 +104,7 @@ def get_push_state(ctx: Ctx) -> PushStateOut:
     items = list_subscriptions(ctx.engine)
     return PushStateOut(
         vapid_public_key=vapid.public_key,
-        subscriptions=[_sub_out(item) for item in items],
+        subscriptions=[PushSubscriptionOut.model_validate(item) for item in items],
     )
 
 
@@ -146,14 +127,11 @@ def add_subscription(body: SubscriptionIn, ctx: Ctx) -> PushSubscriptionOut:
         raise HTTPException(
             409, f"At most {MAX_SUBSCRIPTIONS} devices can subscribe."
         ) from None
-    return _sub_out(item)
-
-
-SubscriptionId = Annotated[int, Path(ge=1, le=1_000_000_000)]
+    return PushSubscriptionOut.model_validate(item)
 
 
 @router.delete("/subscriptions/{subscription_id}", status_code=204)
-def remove_subscription(subscription_id: SubscriptionId, ctx: Ctx) -> None:
+def remove_subscription(subscription_id: ResourceId, ctx: Ctx) -> None:
     if not delete_subscription(ctx.engine, subscription_id):
         raise HTTPException(404, "Subscription not found")
 

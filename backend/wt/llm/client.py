@@ -22,7 +22,7 @@ from pydantic import (
 
 from wt import clock
 from wt.db.models import Severity
-from wt.net import is_safe_outbound_url, safe_async_transport
+from wt.net import is_safe_outbound_url, safe_async_client
 from wt.notify.messages import strip_text
 
 log = logging.getLogger(__name__)
@@ -39,59 +39,41 @@ RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 _THINK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 _FENCE_RE = re.compile(r"^```(?:json)?\s*\n(.*?)\n```$", re.IGNORECASE | re.DOTALL)
 
-RESPONSE_FORMAT = {
-    "type": "json_schema",
-    "json_schema": {
-        "name": "update_summary",
-        "strict": True,
-        "schema": {
-            "type": "object",
-            "properties": {
-                "summary": {"type": "string"},
-                "reason": {"type": "string"},
-                "severity": {
-                    "type": "string",
-                    "enum": [item.value for item in Severity],
-                },
-            },
-            "required": ["summary", "reason", "severity"],
-            "additionalProperties": False,
-        },
-    },
-}
 
-TEST_RESPONSE_FORMAT = {
-    "type": "json_schema",
-    "json_schema": {
-        "name": "connection_test",
-        "strict": True,
-        "schema": {
-            "type": "object",
-            "properties": {
-                "status": {"type": "string", "enum": ["ok"]},
+def _json_schema_format(name: str, properties: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": name,
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": properties,
+                "required": list(properties),
+                "additionalProperties": False,
             },
-            "required": ["status"],
-            "additionalProperties": False,
         },
-    },
-}
+    }
 
-TRIAGE_RESPONSE_FORMAT = {
-    "type": "json_schema",
-    "json_schema": {
-        "name": "alert_triage",
-        "strict": True,
-        "schema": {
-            "type": "object",
-            "properties": {
-                "cause": {"type": "string"},
-                "message": {"type": "string"},
-            },
-            "required": ["cause", "message"],
-            "additionalProperties": False,
-        },
+
+RESPONSE_FORMAT = _json_schema_format(
+    "update_summary",
+    {
+        "summary": {"type": "string"},
+        "reason": {"type": "string"},
+        "severity": {"type": "string", "enum": [item.value for item in Severity]},
     },
-}
+)
+
+TEST_RESPONSE_FORMAT = _json_schema_format(
+    "connection_test",
+    {"status": {"type": "string", "enum": ["ok"]}},
+)
+
+TRIAGE_RESPONSE_FORMAT = _json_schema_format(
+    "alert_triage",
+    {"cause": {"type": "string"}, "message": {"type": "string"}},
+)
 
 TEST_MESSAGES = [
     {"role": "system", "content": 'Reply with JSON: {"status": "ok"}.'},
@@ -149,16 +131,26 @@ async def _url_error(
 
 def _http_client(timeout: int, docker_host: str | None) -> httpx.AsyncClient:
     """An HTTP client with no redirects, no proxy from the env, and the SSRF guard."""
-    return httpx.AsyncClient(
-        timeout=timeout,
-        follow_redirects=False,
-        trust_env=False,
-        transport=safe_async_transport(docker_host),
-    )
+    return safe_async_client(timeout, docker_host)
 
 
 def _headers(api_key: SecretStr | None) -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key.get_secret_value()}"} if api_key else {}
+
+
+def _chat_body(
+    model: str,
+    messages: list[dict[str, str]],
+    max_tokens: int,
+    response_format: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "model": model,
+        "messages": messages,
+        "temperature": 0,
+        "max_tokens": max_tokens,
+        "response_format": response_format,
+    }
 
 
 def _clean_content(text: str) -> str:
@@ -196,51 +188,47 @@ async def _complete_json[T: BaseModel](
         log.warning("Blocked the LLM URL: %s", error_message)
         return None
     headers = _headers(api_key)
-    body: dict[str, Any] = {
-        "model": model,
-        "messages": messages,
-        "temperature": 0,
-        "max_tokens": max_tokens,
-        "response_format": response_format,
-    }
-    for attempt in range(max_retries + 1):
-        try:
-            async with _http_client(timeout, docker_host) as client:
+    body = _chat_body(model, messages, max_tokens, response_format)
+    async with _http_client(timeout, docker_host) as client:
+        for attempt in range(max_retries + 1):
+            try:
                 response = await client.post(
                     f"{url}/v1/chat/completions", json=body, headers=headers
                 )
-            if response.status_code in RETRYABLE_STATUS_CODES:
+                if response.status_code in RETRYABLE_STATUS_CODES:
+                    if attempt < max_retries:
+                        await clock.sleep(RETRY_DELAY_SECONDS)
+                        continue
+                    log.warning("LLM request failed: HTTP %s", response.status_code)
+                    return None
+                response.raise_for_status()
+                content, finish_reason = _extract_choice(response)
+                try:
+                    return reply_model.model_validate_json(content)
+                except ValidationError:
+                    if finish_reason == "length":
+                        log.warning(
+                            "LLM reply was cut off at max_tokens (%s)", max_tokens
+                        )
+                    else:
+                        log.warning(
+                            "LLM reply is not usable: the reply does not match the schema"
+                        )
+                    return None
+            except httpx.TransportError as error:
                 if attempt < max_retries:
                     await clock.sleep(RETRY_DELAY_SECONDS)
                     continue
-                log.warning("LLM request failed: HTTP %s", response.status_code)
+                log.warning("LLM request failed: %s", type(error).__name__)
+            except httpx.HTTPError as error:
+                # HTTPStatusError, and errors that are not transport errors, for example
+                # DecodingError (a bad gzip body).
+                log.warning("LLM request failed: %s", type(error).__name__)
                 return None
-            response.raise_for_status()
-            content, finish_reason = _extract_choice(response)
-            try:
-                return reply_model.model_validate_json(content)
-            except ValidationError:
-                if finish_reason == "length":
-                    log.warning("LLM reply was cut off at max_tokens (%s)", max_tokens)
-                else:
-                    log.warning(
-                        "LLM reply is not usable: the reply does not match the schema"
-                    )
+            except ValueError, KeyError, IndexError, TypeError:
+                # JSON errors are ValueErrors.
+                log.warning("LLM reply is not usable: the reply is not valid")
                 return None
-        except httpx.TransportError as error:
-            if attempt < max_retries:
-                await clock.sleep(RETRY_DELAY_SECONDS)
-                continue
-            log.warning("LLM request failed: %s", type(error).__name__)
-        except httpx.HTTPError as error:
-            # HTTPStatusError, and errors that are not transport errors, for example
-            # DecodingError (a bad gzip body).
-            log.warning("LLM request failed: %s", type(error).__name__)
-            return None
-        except ValueError, KeyError, IndexError, TypeError:
-            # JSON errors are ValueErrors.
-            log.warning("LLM reply is not usable: the reply is not valid")
-            return None
     return None
 
 
@@ -301,13 +289,7 @@ async def check_connection(
     error_message = await _url_error(url, api_key, docker_host)
     if error_message is not None:
         raise LlmConnectionError(error_message)
-    body: dict[str, Any] = {
-        "model": model,
-        "messages": TEST_MESSAGES,
-        "temperature": 0,
-        "max_tokens": TEST_MAX_TOKENS,
-        "response_format": TEST_RESPONSE_FORMAT,
-    }
+    body = _chat_body(model, TEST_MESSAGES, TEST_MAX_TOKENS, TEST_RESPONSE_FORMAT)
     started = time.monotonic()
     try:
         async with _http_client(TEST_TIMEOUT_SECONDS, docker_host) as client:
@@ -326,13 +308,17 @@ async def check_connection(
         raise LlmConnectionError(
             "The LLM server returned a redirect. Redirects are not allowed."
         )
-    if response.status_code in (401, 403):
-        raise LlmConnectionError("The LLM server rejected the API key.")
-    if response.status_code == 404:
-        raise LlmConnectionError("The LLM endpoint or model was not found.")
+    status_errors = {
+        401: "The LLM server rejected the API key.",
+        403: "The LLM server rejected the API key.",
+        404: "The LLM endpoint or model was not found.",
+    }
     if response.status_code >= 400:
         raise LlmConnectionError(
-            f"The LLM server returned HTTP {response.status_code}."
+            status_errors.get(
+                response.status_code,
+                f"The LLM server returned HTTP {response.status_code}.",
+            )
         )
     try:
         content, finish_reason = _extract_choice(response)

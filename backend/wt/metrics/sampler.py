@@ -15,12 +15,12 @@ from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy import Engine
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from wt import clock
 from wt.bus import Bus, Topic
-from wt.db import local_containers
-from wt.db.models import MetricTier
+from wt.db import LOCAL_HOST_ID
+from wt.db.models import Container, ContainerSample, MetricTier, VmSample
 from wt.docker.inventory import Inventory
 from wt.docker.types import (
     ContainerNotFoundError,
@@ -29,7 +29,13 @@ from wt.docker.types import (
     DockerUnavailableError,
 )
 from wt.metrics.calc import ContainerValues, container_values, total
-from wt.metrics.store import Network, container_average, roll_up, vm_average
+from wt.metrics.store import (
+    Network,
+    container_average,
+    roll_up_session,
+    upsert_samples,
+    vm_average,
+)
 from wt.metrics.vm import VmCounters, VmReadError, VmValues, read_vm, vm_values
 
 log = logging.getLogger(__name__)
@@ -110,8 +116,10 @@ class Sampler:
                     )
         minute = self._minute = self._minute or _Minute(start)
 
-        docker_ok = await self._poll_containers(docker)
-        self._poll_vm(now)
+        docker_ok, _ = await asyncio.gather(
+            self._poll_containers(docker),
+            self._poll_vm(now),
+        )
 
         if self.vm is not None:
             minute.vm.append(self.vm)
@@ -154,9 +162,9 @@ class Sampler:
         self._last_stats = stats
         return True
 
-    def _poll_vm(self, now: datetime) -> None:
+    async def _poll_vm(self, now: datetime) -> None:
         try:
-            counters = read_vm(self._root, self._data_dir, now)
+            counters = await asyncio.to_thread(read_vm, self._root, self._data_dir, now)
         except VmReadError as error:
             if str(error) != self._vm_error:
                 log.warning("Cannot read the VM values: %s", error)
@@ -169,22 +177,34 @@ class Sampler:
 
 
 def _save(engine: Engine, minute: _Minute, now: datetime) -> None:
-    """Save the averages of the minute as `1m` rows, in one transaction. Then save the
-    rollup rows that are due at `now` (the start of the new minute).
-    """
+    """Save the averages of the minute as `1m` rows and any due rollup rows in one transaction."""
     with Session(engine) as session:
         if minute.vm:
-            session.merge(
-                vm_average(minute.vm, minute.net, MetricTier.MINUTE, minute.start)
+            upsert_samples(
+                session,
+                VmSample,
+                [vm_average(minute.vm, minute.net, MetricTier.MINUTE, minute.start)],
             )
         if minute.containers:
-            rows = {row.name: row for row in local_containers(session)}
-            for name, polls in minute.containers.items():
-                row = rows.get(name)
-                if row is None or row.id is None:
-                    continue  # The row is gone (for example a config import).
-                session.merge(
-                    container_average(row.id, polls, MetricTier.MINUTE, minute.start)
-                )
+            id_by_name = {
+                name: cid
+                for name, cid in session.exec(
+                    select(Container.name, Container.id).where(
+                        Container.host_id == LOCAL_HOST_ID
+                    )
+                ).all()
+                if cid is not None
+            }
+            upsert_samples(
+                session,
+                ContainerSample,
+                [
+                    container_average(
+                        id_by_name[name], polls, MetricTier.MINUTE, minute.start
+                    )
+                    for name, polls in minute.containers.items()
+                    if name in id_by_name
+                ],
+            )
+        roll_up_session(session, now)
         session.commit()
-    roll_up(engine, now)

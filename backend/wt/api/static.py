@@ -5,15 +5,18 @@ the file from the static dir, or index.html (the React app reads the path). All 
 404s get the JSON error.
 """
 
+import asyncio
 import logging
 import mimetypes
+import os
+import stat
 from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, Response
 from starlette.exceptions import HTTPException
 
-from wt.api.deps import is_api_path, is_mcp_path
+from wt.api.deps import is_backend_path
 from wt.api.errors import error_response
 
 log = logging.getLogger(__name__)
@@ -34,14 +37,13 @@ def install(app: FastAPI, static_dir: Path) -> None:
 
     async def not_found(request: Request, exc: Exception) -> Response:
         path = request.url.path
-        if (
-            request.method in ("GET", "HEAD")
-            and not is_api_path(path)
-            and not is_mcp_path(path)
-            and index.is_file()
-        ):
+        if request.method in ("GET", "HEAD") and not is_backend_path(path):
             gzip_ok = _accepts_gzip(request.headers.get("accept-encoding", ""))
-            return _file_response(root, path.lstrip("/"), index, gzip_ok)
+            response = await asyncio.to_thread(
+                _file_response, root, path.lstrip("/"), index, gzip_ok
+            )
+            if response is not None:
+                return response
         if isinstance(exc, HTTPException):
             return error_response(404, str(exc.detail), exc.headers)
         return error_response(404, "Not Found")
@@ -49,30 +51,46 @@ def install(app: FastAPI, static_dir: Path) -> None:
     app.add_exception_handler(404, not_found)
 
 
+def _stat_file(path: Path) -> os.stat_result | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st if stat.S_ISREG(st.st_mode) else None
+
+
 def _file_response(
     root: Path, relative: str, index: Path, gzip_ok: bool
-) -> FileResponse:
-    """The file at `relative` if it is in `root`, else index.html.
-
-    If the build made a gzip copy (`<file>.gz`) and the client accepts gzip, send the copy.
-    """
+) -> FileResponse | None:
+    """Resolve the file (or SPA index.html) and its stat_result off the event loop."""
+    file_stat = _stat_file(index)
+    if file_stat is None:
+        return None
+    file = index
     try:
-        file = (root / relative).resolve()
+        candidate = (root / relative).resolve()
     except ValueError:  # For example a null byte in the path: it is not a file.
-        file = index
-    if not (file.is_relative_to(root) and file.is_file()):
-        file = index
+        candidate = None
+    if (
+        candidate is not None
+        and candidate.is_relative_to(root)
+        and (cand_stat := _stat_file(candidate)) is not None
+    ):
+        file, file_stat = candidate, cand_stat
     immutable = file.is_relative_to(root / "assets")
     headers = {"Cache-Control": IMMUTABLE if immutable else "no-cache"}
     compressed = file.with_name(f"{file.name}.gz")
-    if not compressed.is_file():
-        return FileResponse(file, headers=headers)
+    compressed_stat = _stat_file(compressed)
+    if compressed_stat is None:
+        return FileResponse(file, headers=headers, stat_result=file_stat)
     headers["Vary"] = "Accept-Encoding"
     if not gzip_ok:
-        return FileResponse(file, headers=headers)
+        return FileResponse(file, headers=headers, stat_result=file_stat)
     headers["Content-Encoding"] = "gzip"
     media_type, _ = mimetypes.guess_type(file.name)
-    return FileResponse(compressed, media_type=media_type, headers=headers)
+    return FileResponse(
+        compressed, media_type=media_type, headers=headers, stat_result=compressed_stat
+    )
 
 
 def _accepts_gzip(accept_encoding: str) -> bool:
