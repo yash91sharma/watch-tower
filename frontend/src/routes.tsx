@@ -1,36 +1,32 @@
 // All routes. The app shell (Layout) wraps the pages that need a login.
-// The auth guard opens the page that matches the auth state.
+// Each page loads on demand so heavy modules (charts, virtual logs, settings) stay out of the core bundle.
+import { lazy, Suspense, type ComponentType } from "react";
 import type { RouteObject } from "react-router";
 
-import { AuthGuard } from "@/components/AuthGuard";
-import { Layout } from "@/components/Layout";
-import { ContainerPage } from "@/pages/ContainerPage";
-import { AppsPage } from "@/pages/AppsPage";
+import { AuthGuard } from "@/components/shell/AuthGuard";
+import { Layout } from "@/components/shell/Layout";
 import { ErrorPage } from "@/pages/ErrorPage";
-import { LoginPage } from "@/pages/LoginPage";
-import { LogsPage } from "@/pages/LogsPage";
-import { NotFoundPage } from "@/pages/NotFoundPage";
-import { OverviewPage } from "@/pages/OverviewPage";
-import { SettingsPage } from "@/pages/SettingsPage";
-import { SetupPage } from "@/pages/SetupPage";
+
+const fallback = <p className="px-4 py-8 text-center text-muted-foreground">Loading…</p>;
+
+function lazyPage<M>(load: () => Promise<M>, pick: (module: M) => ComponentType) {
+  const Page = lazy(async () => ({ default: pick(await load()) }));
+  return (
+    <Suspense fallback={fallback}>
+      <Page />
+    </Suspense>
+  );
+}
 
 export const routes: RouteObject[] = [
   {
     path: "/setup",
-    element: (
-      <AuthGuard area="setup">
-        <SetupPage />
-      </AuthGuard>
-    ),
+    element: <AuthGuard area="setup">{lazyPage(() => import("@/pages/SetupPage"), (m) => m.SetupPage)}</AuthGuard>,
     errorElement: <ErrorPage />,
   },
   {
     path: "/login",
-    element: (
-      <AuthGuard area="login">
-        <LoginPage />
-      </AuthGuard>
-    ),
+    element: <AuthGuard area="login">{lazyPage(() => import("@/pages/LoginPage"), (m) => m.LoginPage)}</AuthGuard>,
     errorElement: <ErrorPage />,
   },
   {
@@ -41,12 +37,12 @@ export const routes: RouteObject[] = [
     ),
     errorElement: <ErrorPage />,
     children: [
-      { path: "/", element: <OverviewPage /> },
-      { path: "/apps", element: <AppsPage /> },
-      { path: "/containers/:name", element: <ContainerPage /> },
-      { path: "/containers/:name/logs", element: <LogsPage /> },
-      { path: "/settings", element: <SettingsPage /> },
-      { path: "*", element: <NotFoundPage /> },
+      { path: "/", element: lazyPage(() => import("@/pages/OverviewPage"), (m) => m.OverviewPage) },
+      { path: "/apps", element: lazyPage(() => import("@/pages/AppsPage"), (m) => m.AppsPage) },
+      { path: "/containers/:name", element: lazyPage(() => import("@/pages/ContainerPage"), (m) => m.ContainerPage) },
+      { path: "/containers/:name/logs", element: lazyPage(() => import("@/pages/LogsPage"), (m) => m.LogsPage) },
+      { path: "/settings", element: lazyPage(() => import("@/pages/SettingsPage"), (m) => m.SettingsPage) },
+      { path: "*", element: lazyPage(() => import("@/pages/NotFoundPage"), (m) => m.NotFoundPage) },
     ],
   },
 ];

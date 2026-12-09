@@ -1,6 +1,7 @@
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
-import { readStored, writeStored } from "@/lib/storage";
+import { readStored, useStoredState, writeStored } from "@/lib/storage";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -28,4 +29,16 @@ test("a blocked storage gives no value, and a write does nothing", () => {
     writeStored("wt.test", "a");
     writeStored("wt.test", null);
   }).not.toThrow();
+});
+
+test("useStoredState reads the kept value and writes updates", () => {
+  localStorage.setItem("wt.mode", "cpu");
+  const { result } = renderHook(() => useStoredState("wt.mode", (raw) => (raw === "cpu" ? "cpu" : "name")));
+
+  expect(result.current[0]).toBe("cpu");
+  act(() => {
+    result.current[1]("name");
+  });
+  expect(result.current[0]).toBe("name");
+  expect(localStorage.getItem("wt.mode")).toBe("name");
 });

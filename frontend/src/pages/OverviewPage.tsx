@@ -3,56 +3,36 @@
 // The backend gives all values, labels, rankings and sorting.
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
-import { useState } from "react";
 import { Link } from "react-router";
 
 import { sortedOverviewQuery, sparklinesQuery, vmHistoryQuery } from "@/api/queries";
 import type { GroupUsage, HistoryView, Overview, OverviewSort, Sparkline as SparklineData, VmOut } from "@/api/types";
-import { ActiveAlertsBanner } from "@/components/ActiveAlertsBanner";
-import { AppGroup } from "@/components/AppGroup";
-import { StateLabel } from "@/components/badges";
-import { ExpandCollapseAll } from "@/components/ExpandCollapseAll";
-import { HistoryCharts } from "@/components/MetricChart";
-import { MetricsHelp } from "@/components/MetricsHelp";
-import { NoContainers } from "@/components/NoContainers";
-import { QueryPending } from "@/components/QueryPending";
-import { ResourceBreakdown } from "@/components/ResourceBreakdown";
-import { Section } from "@/components/Section";
-import { Button } from "@/components/ui/button";
+import { ActiveAlertsBanner } from "@/components/metrics/ActiveAlertsBanner";
+import { AppGroup } from "@/components/containers/AppGroup";
+import { StateLabel } from "@/components/containers/badges";
+import { ExpandCollapseAll } from "@/components/ui/ExpandCollapseAll";
+import { HistoryCharts } from "@/components/metrics/MetricChart";
+import { MetricsHelp } from "@/components/metrics/MetricsHelp";
+import { NoContainers } from "@/components/containers/NoContainers";
+import { QueryPending } from "@/components/ui/QueryPending";
+import { ResourceBreakdown } from "@/components/metrics/ResourceBreakdown";
+import { Section } from "@/components/ui/Section";
+import { buttonClass } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { UsageCell } from "@/components/Usage";
+import { UsageCell } from "@/components/metrics/Usage";
 import { useCollapsed } from "@/lib/collapsed";
 import { usePageTitle } from "@/lib/pageTitle";
 import { containerPath } from "@/lib/paths";
-import { readStored, writeStored } from "@/lib/storage";
+import { useStoredState } from "@/lib/storage";
 
-const SORT_KEY = "wt.overviewSort";
-const VIEW_KEY = "wt.vmChartView";
-
-function readSort(): OverviewSort {
-  const kept = readStored(SORT_KEY);
-  return kept === "cpu" || kept === "memory" ? kept : "name";
-}
-
-function readView(): HistoryView {
-  return readStored(VIEW_KEY) === "by_app" ? "by_app" : "total";
-}
+const parseSort = (raw: string | null): OverviewSort => (raw === "cpu" || raw === "memory" ? raw : "name");
+const parseView = (raw: string | null): HistoryView => (raw === "by_app" ? "by_app" : "total");
 
 export function OverviewPage() {
   usePageTitle("Overview");
-  const [sort, setSort] = useState<OverviewSort>(readSort);
-  const [view, setView] = useState<HistoryView>(readView);
+  const [sort, setSort] = useStoredState("wt.overviewSort", parseSort);
+  const [view, setView] = useStoredState("wt.vmChartView", parseView);
   const { data, error } = useQuery(sortedOverviewQuery(sort));
-
-  function updateSort(next: OverviewSort) {
-    writeStored(SORT_KEY, next);
-    setSort(next);
-  }
-
-  function updateView(next: HistoryView) {
-    writeStored(VIEW_KEY, next);
-    setView(next);
-  }
 
   return (
     <div className="space-y-6">
@@ -63,7 +43,7 @@ export function OverviewPage() {
       {data === undefined ? (
         <QueryPending error={error} />
       ) : (
-        <OverviewBody overview={data} sort={sort} onSortChange={updateSort} view={view} onViewChange={updateView} />
+        <OverviewBody overview={data} sort={sort} onSortChange={setSort} view={view} onViewChange={setView} />
       )}
     </div>
   );
@@ -238,11 +218,14 @@ function GroupCard({
       sums={group}
       headingLevel={3}
       actions={
-        <Button asChild variant="ghost" size="icon-xs">
-          <Link to={`/apps?group=${encodeURIComponent(group.label)}`} aria-label={`Open ${group.label} on the Apps page`} title="Apps page">
-            <ArrowUpRight aria-hidden />
-          </Link>
-        </Button>
+        <Link
+          to={`/apps?group=${encodeURIComponent(group.label)}`}
+          aria-label={`Open ${group.label} on the Apps page`}
+          title="Apps page"
+          className={buttonClass({ variant: "ghost", size: "icon-xs" })}
+        >
+          <ArrowUpRight aria-hidden />
+        </Link>
       }
     >
       {/* Fixed column widths: the columns of all group cards line up. The minimum width keeps

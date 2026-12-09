@@ -4,16 +4,16 @@ import { Link, useParams } from "react-router";
 
 import { containerHistoryQuery, containerQuery, overviewQuery } from "@/api/queries";
 import type { ContainerDetail } from "@/api/types";
-import { Breadcrumb } from "@/components/Breadcrumb";
-import { DetailList } from "@/components/DetailList";
-import { HealthBadge, StateLabel } from "@/components/badges";
-import { HistoryCharts } from "@/components/MetricChart";
-import { QueryPending } from "@/components/QueryPending";
-import { RelativeTime } from "@/components/RelativeTime";
-import { ReleaseSource } from "@/components/ReleaseSource";
-import { Section } from "@/components/Section";
-import { UpdateBlock } from "@/components/UpdateBlock";
-import { Button } from "@/components/ui/button";
+import { Breadcrumb } from "@/components/ui/Breadcrumb";
+import { DetailList } from "@/components/ui/DetailList";
+import { HealthBadge, StateLabel } from "@/components/containers/badges";
+import { HistoryCharts } from "@/components/metrics/MetricChart";
+import { QueryPending } from "@/components/ui/QueryPending";
+import { RelativeTime } from "@/components/ui/RelativeTime";
+import { ReleaseSource } from "@/components/containers/ReleaseSource";
+import { Section } from "@/components/ui/Section";
+import { UpdateBlock } from "@/components/containers/UpdateBlock";
+import { buttonClass } from "@/components/ui/button";
 import { usePageTitle } from "@/lib/pageTitle";
 import { containerLogsPath } from "@/lib/paths";
 
@@ -27,9 +27,9 @@ export function ContainerPage() {
       <Breadcrumb crumbs={[{ label: "Apps", to: "/apps" }, { label: name }]} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-semibold break-all">{name}</h1>
-        <Button asChild variant="outline" size="sm">
-          <Link to={containerLogsPath(name)}>Logs</Link>
-        </Button>
+        <Link to={containerLogsPath(name)} className={buttonClass({ variant: "outline", size: "sm" })}>
+          Logs
+        </Link>
       </div>
       {data === undefined ? <QueryPending error={error} /> : <Details container={data} />}
     </div>

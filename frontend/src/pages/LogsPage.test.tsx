@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -183,6 +183,15 @@ test("in the search, Enter goes to the next match, Shift+Enter to the previous m
   const search = screen.getByLabelText("Search");
   await user.type(search, "get");
 
+  // IME composition confirmation must not jump to the next match.
+  fireEvent.keyDown(search, { key: "Enter", isComposing: true });
+  expect(screen.getByText("1 of 2")).toBeInTheDocument();
+  fireEvent.compositionEnd(search);
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(screen.getByText("1 of 2")).toBeInTheDocument();
+
+  // Wait past the Safari compositionend window before testing normal Enter navigation.
+  await new Promise((resolve) => setTimeout(resolve, 60));
   await user.keyboard("{Enter}");
   expect(screen.getByText("2 of 2")).toBeInTheDocument();
   await user.keyboard("{Shift>}{Enter}{/Shift}");

@@ -66,3 +66,12 @@ export function axisSize(labels: string[] | undefined): number {
   const longest = Math.max(0, ...(labels ?? []).map((label) => label.length));
   return Math.max(48, longest * 7 + 16);
 }
+
+const SERIES_SLOTS = 5;
+
+/** The CSS color variable name for a chart series or breakdown slice. */
+export function seriesColorVar(keyOrKind: string, index: number): string {
+  if (keyOrKind === "other") return "--series-6";
+  if (keyOrKind === "overhead") return "--series-7";
+  return `--series-${String((index % SERIES_SLOTS) + 1)}`;
+}

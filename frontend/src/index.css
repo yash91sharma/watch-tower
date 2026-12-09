@@ -67,6 +67,7 @@
 /* Theme "Mist": cool blue-grey surfaces, one powder-blue accent, matte pastel status tints.
    Each status pair (color on its -muted tint) has a contrast of 4.5:1 or more (axe). */
 :root {
+    color-scheme: light dark;
     --background: #f3f5f9;
     --foreground: #262b38;
     --card: #ffffff;

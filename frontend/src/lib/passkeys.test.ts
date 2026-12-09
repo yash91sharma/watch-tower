@@ -52,6 +52,12 @@ test("isPasskeySupported detects support, missing APIs and capability errors", a
     value: { create: vi.fn(), get: vi.fn() },
   });
   expect(await isPasskeySupported()).toBe(true);
+
+  // Loads webauthn-polyfills on demand when native JSON parsers are missing.
+  vi.stubGlobal("PublicKeyCredential", function FakePublicKeyCredential() {
+    return undefined;
+  });
+  expect(await isPasskeySupported()).toBe(true);
 });
 
 test("createBrowserPasskey and getBrowserPasskey serialize credentials and map errors", async () => {

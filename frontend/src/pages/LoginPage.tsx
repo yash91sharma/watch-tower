@@ -1,22 +1,22 @@
 // Login with a passkey (automatic on opted-in devices or one tap) or with the password and a TOTP code.
 // After the login, the auth guard opens the app.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { useLocation } from "react-router";
 
 import { authStateQuery } from "@/api/queries";
 import { api, ApiError, unwrap } from "@/api/client";
-import { AuthCard } from "@/components/AuthCard";
-import { Field, isTotpCode, TOTP_CODE_ERROR, TotpCodeField } from "@/components/Field";
-import { FormError } from "@/components/FormError";
+import { AuthCard } from "@/components/shell/AuthCard";
+import { CheckboxField, Field, isTotpCode, TOTP_CODE_ERROR, TotpCodeField } from "@/components/ui/Field";
+import { FormError } from "@/components/ui/FormError";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
 import {
   getBrowserPasskey,
   isAutoPasskeyEnabled,
   PasskeyCancelledError,
   setAutoPasskeyEnabled,
   signalUnknownPasskey,
+  useAutoPasskey,
   usePasskeySupported,
 } from "@/lib/passkeys";
 import { usePageTitle } from "@/lib/pageTitle";
@@ -37,14 +37,13 @@ export function LoginPage() {
   usePageTitle("Log in");
   const queryClient = useQueryClient();
   const location = useLocation();
-  const autoPasskeyId = useId();
   const authState = useQuery(authStateQuery);
   const passkeySupported = usePasskeySupported();
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [badCode, setBadCode] = useState(false);
-  const [autoPasskey, setAutoPasskey] = useState(() => isAutoPasskeyEnabled());
-  const [autoOnLoad] = useState(() => isAutoPasskeyEnabled());
+  const [autoPasskey, setAutoPasskey] = useAutoPasskey();
+  const [autoOnLoad] = useState(isAutoPasskeyEnabled);
   const [manualPasskey, setManualPasskey] = useState(false);
   const passkeyAbortRef = useRef<AbortController | null>(null);
   const autoAttemptedRef = useRef(false);
@@ -160,22 +159,12 @@ export function LoginPage() {
             >
               Use a passkey
             </Button>
-            <div className="flex items-center gap-2">
-              <input
-                id={autoPasskeyId}
-                type="checkbox"
-                className="size-4 accent-primary"
-                checked={autoPasskey}
-                onChange={(event) => {
-                  const next = event.target.checked;
-                  setAutoPasskeyEnabled(next);
-                  setAutoPasskey(next);
-                }}
-              />
-              <Label htmlFor={autoPasskeyId} className="text-xs font-normal text-muted-foreground">
-                Use a passkey automatically on this device
-              </Label>
-            </div>
+            <CheckboxField
+              label="Use a passkey automatically on this device"
+              checked={autoPasskey}
+              onChange={setAutoPasskey}
+              labelClassName="text-xs text-muted-foreground"
+            />
           </div>
           <div className="flex items-center gap-3 text-xs text-muted-foreground">
             <span className="h-px flex-1 bg-border" />

@@ -1,15 +1,15 @@
 // The live log of a container, with search and JSON pretty-print (in the browser) and a tail size.
 // All controls are in one toolbar above the log.
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Download } from "lucide-react";
 import { useParams } from "react-router";
 
 import { containerQuery } from "@/api/queries";
 import { useLogStream } from "@/api/useLogStream";
-import { Breadcrumb } from "@/components/Breadcrumb";
-import { FormError } from "@/components/FormError";
-import { LogView } from "@/components/LogView";
+import { Breadcrumb } from "@/components/ui/Breadcrumb";
+import { FormError } from "@/components/ui/FormError";
+import { LogView } from "@/components/containers/LogView";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useDownload } from "@/lib/download";
@@ -110,6 +110,7 @@ function LogSearch({
   current: number;
   onMove: (step: number) => void;
 }) {
+  const lastCompositionEndAt = useRef<number | null>(null);
   return (
     <>
       <Input
@@ -121,9 +122,15 @@ function LogSearch({
         onChange={(event) => {
           onQueryChange(event.target.value);
         }}
+        onCompositionEnd={(event) => {
+          lastCompositionEndAt.current = event.timeStamp;
+        }}
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault();
+            const justEnded =
+              lastCompositionEndAt.current !== null && Math.abs(event.timeStamp - lastCompositionEndAt.current) < 50;
+            if (event.nativeEvent.isComposing || justEnded) return;
             onMove(event.shiftKey ? -1 : 1);
           } else if (event.key === "Escape") {
             event.preventDefault();

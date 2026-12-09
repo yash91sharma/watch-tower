@@ -1,7 +1,5 @@
 // Browser WebAuthn passkey helpers: feature check, native create/get ceremonies
 // and WebAuthn Signal API synchronization.
-import "webauthn-polyfills";
-
 import { useEffect, useState } from "react";
 
 import type {
@@ -34,6 +32,7 @@ export class PasskeyCancelledError extends Error {
 
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 const AUTO_PASSKEY_KEY = "wt.autoPasskey";
+const SECURITY_ERROR = "Passkeys need HTTPS (or localhost) and a valid domain name.";
 
 /** True when this device starts the passkey prompt automatically on the Login page. */
 export function isAutoPasskeyEnabled(): boolean {
@@ -45,13 +44,36 @@ export function setAutoPasskeyEnabled(enabled: boolean): void {
   writeStored(AUTO_PASSKEY_KEY, enabled ? "1" : null);
 }
 
+/** React state synced with the local auto-passkey device preference. */
+export function useAutoPasskey(): [boolean, (enabled: boolean) => void] {
+  const [enabled, setEnabled] = useState(isAutoPasskeyEnabled);
+  function update(next: boolean) {
+    setAutoPasskeyEnabled(next);
+    setEnabled(next);
+  }
+  return [enabled, update];
+}
+
 /** True when `value` is a non-empty unpadded Base64URL text (required by Signal API). */
 export function isValidBase64Url(value: string): boolean {
   return value.length > 0 && value.length % 4 !== 1 && BASE64URL_RE.test(value);
 }
 
+/** Load webauthn-polyfills only when the browser has WebAuthn without native JSON helpers. */
+async function ensurePasskeyPolyfills(): Promise<void> {
+  if (
+    typeof window !== "undefined" &&
+    "PublicKeyCredential" in window &&
+    (typeof PublicKeyCredential.parseCreationOptionsFromJSON !== "function" ||
+      typeof PublicKeyCredential.parseRequestOptionsFromJSON !== "function")
+  ) {
+    await import("webauthn-polyfills");
+  }
+}
+
 /** True when this browser context supports WebAuthn passkeys. */
 export async function isPasskeySupported(): Promise<boolean> {
+  await ensurePasskeyPolyfills();
   if (
     typeof window === "undefined" ||
     !("PublicKeyCredential" in window) ||
@@ -89,37 +111,41 @@ export function usePasskeySupported(): boolean | undefined {
 }
 
 function errorName(error: unknown): string {
-  if (typeof error === "object" && error !== null && "name" in error && typeof error.name === "string") {
-    return error.name;
+  return typeof error === "object" && error !== null && "name" in error && typeof error.name === "string"
+    ? error.name
+    : "";
+}
+
+async function runCeremony<T>(
+  run: () => Promise<Credential | null>,
+  fallbackMessage: string,
+  extraErrors?: Record<string, string>,
+): Promise<T> {
+  let credential: Credential | null;
+  try {
+    credential = await run();
+  } catch (error) {
+    const name = errorName(error);
+    if (name === "NotAllowedError" || name === "AbortError") throw new PasskeyCancelledError(error);
+    if (name === "SecurityError") throw new Error(SECURITY_ERROR, { cause: error });
+    const extra = extraErrors?.[name];
+    throw new Error(extra ?? fallbackMessage, { cause: error });
   }
-  return "";
+  if (!credential) throw new Error(fallbackMessage);
+  return (credential as PublicKeyCredential).toJSON() as T;
 }
 
 /** Open the browser prompt to create a new passkey and serialize it as JSON. */
 export async function createBrowserPasskey(
   options: PasskeyRegisterOptions,
 ): Promise<RegistrationCredentialIn> {
+  await ensurePasskeyPolyfills();
   const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(options);
-  let credential: Credential | null;
-  try {
-    credential = await navigator.credentials.create({ publicKey });
-  } catch (error) {
-    const name = errorName(error);
-    if (name === "NotAllowedError" || name === "AbortError") {
-      throw new PasskeyCancelledError(error);
-    }
-    if (name === "InvalidStateError") {
-      throw new Error("This device already has a passkey for WT.", { cause: error });
-    }
-    if (name === "SecurityError") {
-      throw new Error("Passkeys need HTTPS (or localhost) and a valid domain name.", { cause: error });
-    }
-    throw new Error("Could not create the passkey.", { cause: error });
-  }
-  if (!credential) {
-    throw new Error("Could not create the passkey.");
-  }
-  return (credential as PublicKeyCredential).toJSON() as RegistrationCredentialIn;
+  return runCeremony(
+    () => navigator.credentials.create({ publicKey }),
+    "Could not create the passkey.",
+    { InvalidStateError: "This device already has a passkey for WT." },
+  );
 }
 
 /** Open the browser prompt to sign in with an existing passkey and serialize it as JSON. */
@@ -127,30 +153,16 @@ export async function getBrowserPasskey(
   options: PasskeyLoginOptions,
   signal?: AbortSignal,
 ): Promise<AuthenticationCredentialIn> {
+  await ensurePasskeyPolyfills();
   const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options);
-  let credential: Credential | null;
-  try {
-    credential = await navigator.credentials.get(signal ? { publicKey, signal } : { publicKey });
-  } catch (error) {
-    const name = errorName(error);
-    if (name === "NotAllowedError" || name === "AbortError") {
-      throw new PasskeyCancelledError(error);
-    }
-    if (name === "SecurityError") {
-      throw new Error("Passkeys need HTTPS (or localhost) and a valid domain name.", { cause: error });
-    }
-    throw new Error("Could not read the passkey.", { cause: error });
-  }
-  if (!credential) {
-    throw new Error("Could not read the passkey.");
-  }
-  return (credential as PublicKeyCredential).toJSON() as AuthenticationCredentialIn;
+  return runCeremony(
+    () => navigator.credentials.get(signal ? { publicKey, signal } : { publicKey }),
+    "Could not read the passkey.",
+  );
 }
 
 function signalApi(): SignalPublicKeyCredential | null {
-  if (typeof window === "undefined" || !("PublicKeyCredential" in window)) {
-    return null;
-  }
+  if (typeof window === "undefined" || !("PublicKeyCredential" in window)) return null;
   return PublicKeyCredential as unknown as SignalPublicKeyCredential;
 }
 
@@ -167,21 +179,14 @@ export async function syncAcceptedPasskeys(
     return;
   }
   try {
-    await api.signalAllAcceptedCredentials({
-      rpId,
-      userId,
-      allAcceptedCredentialIds: credentialIds,
-    });
+    await api.signalAllAcceptedCredentials({ rpId, userId, allAcceptedCredentialIds: credentialIds });
   } catch (error) {
     console.warn("SignalAllAcceptedCredentials warning:", error);
   }
 }
 
 /** Tell the browser password manager that a credential ID is not on the server. */
-export async function signalUnknownPasskey(
-  rpId: string,
-  credentialId: string,
-): Promise<void> {
+export async function signalUnknownPasskey(rpId: string, credentialId: string): Promise<void> {
   const api = signalApi();
   if (!api?.signalUnknownCredential) return;
   if (!rpId || !isValidBase64Url(credentialId)) {

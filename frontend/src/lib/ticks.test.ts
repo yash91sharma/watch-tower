@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { axisSize, formatTick, formatTicks } from "@/lib/ticks";
+import { axisSize, formatTick, formatTicks, seriesColorVar } from "@/lib/ticks";
 
 // A single value (the legend on hover): 3 significant digits below 10, so a small CPU % is not 0.
 test.each([
@@ -44,4 +44,11 @@ test("the axis is wide enough for the longest tick label", () => {
   expect(axisSize(["0.000%", "0.0035%"])).toBeGreaterThan(axisSize(["0%", "50%"]));
   expect(axisSize(["0%"])).toBe(48);
   expect(axisSize(undefined)).toBe(48);
+});
+
+test("seriesColorVar maps other, overhead and indexed series slots", () => {
+  expect(seriesColorVar("other", 0)).toBe("--series-6");
+  expect(seriesColorVar("overhead", 1)).toBe("--series-7");
+  expect(seriesColorVar("app", 0)).toBe("--series-1");
+  expect(seriesColorVar("app", 5)).toBe("--series-1");
 });

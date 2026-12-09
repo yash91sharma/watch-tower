@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonClass } from "@/components/ui/button";
 
 test("Button renders a button with its variant", () => {
   render(<Button variant="outline">Save</Button>);
@@ -10,12 +10,12 @@ test("Button renders a button with its variant", () => {
   expect(button).toHaveAttribute("data-variant", "outline");
 });
 
-test("Button with asChild renders its child element", () => {
+test("buttonClass styles a link with the button variant and size", () => {
   render(
-    <Button asChild>
-      <a href="/settings">Settings</a>
-    </Button>,
+    <a href="/settings" className={buttonClass({ variant: "ghost", size: "sm" })}>
+      Settings
+    </a>,
   );
 
-  expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("data-slot", "button");
+  expect(screen.getByRole("link", { name: "Settings" })).toHaveClass("h-7");
 });

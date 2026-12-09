@@ -1,23 +1,22 @@
 // Settings: the UI settings form, Web Push device subscriptions, the secret state (env vars set the secrets), export and import.
 // Save is on only when the form has changes. The page asks before the admin leaves with unsaved changes.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useState, type SubmitEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 
 import { api, unwrap } from "@/api/client";
 import { settingsQuery } from "@/api/queries";
 import type { AlertPresetOut, SecretState, Settings } from "@/api/types";
-import { ConfigFile } from "@/components/ConfigFile";
-import { Field } from "@/components/Field";
-import { FormError } from "@/components/FormError";
-import { LeaveGuard } from "@/components/LeaveGuard";
-import { McpTokens } from "@/components/McpTokens";
-import { Notifications } from "@/components/Notifications";
-import { Passkeys } from "@/components/Passkeys";
-import { QueryPending } from "@/components/QueryPending";
-import { Section } from "@/components/Section";
+import { ConfigFile } from "@/components/settings/ConfigFile";
+import { Field, SelectField } from "@/components/ui/Field";
+import { FormError } from "@/components/ui/FormError";
+import { LeaveGuard } from "@/components/ui/LeaveGuard";
+import { McpTokens } from "@/components/settings/McpTokens";
+import { Notifications } from "@/components/settings/Notifications";
+import { Passkeys } from "@/components/settings/Passkeys";
+import { QueryPending } from "@/components/ui/QueryPending";
+import { Section } from "@/components/ui/Section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
 import { usePageTitle } from "@/lib/pageTitle";
 
 // A `select` field shows the values that the API gives for it (metrics_intervals).
@@ -109,6 +108,9 @@ function SettingsForm({
       ),
   });
   const canTestLlm = Boolean(form.llm_url?.trim() && form.llm_model?.trim());
+  const presetOptions = presets.map((item) => ({ value: item.key, label: item.label }));
+  const intervalOptions = intervals.map((item) => ({ value: String(item), label: String(item) }));
+  const selectedPreset = presets.find((item) => item.key === form.alert_preset);
 
   function onSubmit(event: SubmitEvent) {
     event.preventDefault();
@@ -118,14 +120,11 @@ function SettingsForm({
   return (
     <form className="space-y-4" onSubmit={onSubmit}>
       {FIELDS.map(({ key, label, numeric, select }) => {
-        const onChange = (event: { target: { value: string } }) => {
-          setDraft({ ...form, [key]: event.target.value });
+        const update = (next: string) => {
+          setDraft({ ...form, [key]: next });
           save.reset();
           if (key === "llm_url" || key === "llm_model") testLlm.reset();
         };
-        const presetOptions = presets.map((item) => ({ value: item.key, label: item.label }));
-        const intervalOptions = intervals.map((item) => ({ value: String(item), label: String(item) }));
-        const selectedPreset = presets.find((item) => item.key === form.alert_preset);
         return (
           <div key={key} className="space-y-2">
             {select ? (
@@ -134,10 +133,17 @@ function SettingsForm({
                 value={form[key]}
                 options={select === "presets" ? presetOptions : intervalOptions}
                 description={select === "presets" ? selectedPreset?.description : undefined}
-                onChange={onChange}
+                onChange={update}
               />
             ) : (
-              <Field label={label} inputMode={numeric ? "numeric" : undefined} value={form[key]} onChange={onChange} />
+              <Field
+                label={label}
+                inputMode={numeric ? "numeric" : undefined}
+                value={form[key]}
+                onChange={(event) => {
+                  update(event.target.value);
+                }}
+              />
             )}
             {key === "llm_model" && (
               <div className="space-y-2">
@@ -193,35 +199,6 @@ function SettingsForm({
         )}
       </div>
     </form>
-  );
-}
-
-function SelectField({
-  label,
-  value,
-  options,
-  description,
-  onChange,
-}: {
-  label: string;
-  value: string | undefined;
-  options: { value: string; label: string }[];
-  description?: string;
-  onChange: (event: { target: { value: string } }) => void;
-}) {
-  const id = useId();
-  return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <select id={id} value={value} onChange={onChange} className="h-8 rounded-lg border bg-background px-2 text-sm">
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-      {description && <p className="text-xs text-muted-foreground">{description}</p>}
-    </div>
   );
 }
 

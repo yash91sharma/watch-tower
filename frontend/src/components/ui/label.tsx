@@ -1,21 +1,13 @@
-import * as React from "react"
-import { cn } from "@/lib/utils"
-import { Label as LabelPrimitive } from "radix-ui"
+import type { ComponentProps } from "react";
 
-function Label({
-  className,
-  ...props
-}: React.ComponentProps<typeof LabelPrimitive.Root>) {
+import { cn } from "@/lib/utils";
+
+export function Label({ className, ...props }: ComponentProps<"label">) {
   return (
-    <LabelPrimitive.Root
+    <label
       data-slot="label"
-      className={cn(
-        "flex items-center gap-2 text-sm leading-none font-medium select-none",
-        className
-      )}
+      className={cn("flex items-center gap-2 text-sm leading-none font-medium select-none", className)}
       {...props}
     />
-  )
+  );
 }
-
-export { Label }

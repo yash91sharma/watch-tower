@@ -7,9 +7,9 @@ import { useState, type SubmitEvent } from "react";
 
 import { api, unwrap } from "@/api/client";
 import type { SetupBegin } from "@/api/types";
-import { AuthCard } from "@/components/AuthCard";
-import { Field, isTotpCode, TOTP_CODE_ERROR, TotpCodeField } from "@/components/Field";
-import { FormError } from "@/components/FormError";
+import { AuthCard } from "@/components/shell/AuthCard";
+import { Field, isTotpCode, TOTP_CODE_ERROR, TotpCodeField } from "@/components/ui/Field";
+import { FormError } from "@/components/ui/FormError";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { usePageTitle } from "@/lib/pageTitle";

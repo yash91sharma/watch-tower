@@ -9,14 +9,14 @@ import { Link, useSearchParams } from "react-router";
 
 import { containersQuery } from "@/api/queries";
 import type { ContainerOut, Group } from "@/api/types";
-import { AppGroup } from "@/components/AppGroup";
-import { HealthBadge, StateLabel, StatusBadge } from "@/components/badges";
-import { CheckNow } from "@/components/CheckNow";
-import { ExpandCollapseAll } from "@/components/ExpandCollapseAll";
-import { NoContainers } from "@/components/NoContainers";
-import { QueryPending } from "@/components/QueryPending";
-import { Button } from "@/components/ui/button";
-import { type Usage, UsageCell, useUsage } from "@/components/Usage";
+import { AppGroup } from "@/components/containers/AppGroup";
+import { HealthBadge, StateLabel, StatusBadge } from "@/components/containers/badges";
+import { CheckNow } from "@/components/containers/CheckNow";
+import { ExpandCollapseAll } from "@/components/ui/ExpandCollapseAll";
+import { NoContainers } from "@/components/containers/NoContainers";
+import { QueryPending } from "@/components/ui/QueryPending";
+import { buttonClass } from "@/components/ui/button";
+import { type Usage, UsageCell, useUsage } from "@/components/metrics/Usage";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCollapsed } from "@/lib/collapsed";
 import { usePageTitle } from "@/lib/pageTitle";
@@ -120,11 +120,14 @@ function GroupTable({
                   <Link className="font-medium underline underline-offset-4 max-sm:break-all" to={containerPath(item.name)}>
                     {item.name}
                   </Link>
-                  <Button asChild variant="ghost" size="icon-xs">
-                    <Link to={containerLogsPath(item.name)} aria-label={`Logs of ${item.name}`} title="Logs">
-                      <ScrollText aria-hidden />
-                    </Link>
-                  </Button>
+                  <Link
+                    to={containerLogsPath(item.name)}
+                    aria-label={`Logs of ${item.name}`}
+                    title="Logs"
+                    className={buttonClass({ variant: "ghost", size: "icon-xs" })}
+                  >
+                    <ScrollText aria-hidden />
+                  </Link>
                 </div>
               </TableCell>
               <TableCell>
