@@ -2,7 +2,7 @@
 // The range select uses the shared range, so a change here changes all charts.
 // Supports normal multi-line charts and stacked area charts (chart.stacked === true).
 // HistoryCharts gets a history response for the shared range and shows all its charts.
-import { type QueryKey, useQuery, type UseQueryOptions } from "@tanstack/react-query";
+import { keepPreviousData, type QueryKey, useQuery, type UseQueryOptions } from "@tanstack/react-query";
 import { useEffect, useId, useRef } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
@@ -11,6 +11,7 @@ import type { Chart, History, HistoryView, Range, RangeKey } from "@/api/types";
 import { QueryPending } from "@/components/ui/QueryPending";
 import { useMetricsRange } from "@/lib/metricsRange";
 import { axisSize, BYTE_STEPS, formatTick, formatTicks, seriesColorVar } from "@/lib/ticks";
+import { busyFade, cn } from "@/lib/utils";
 
 const HEIGHT = 160;
 
@@ -155,6 +156,8 @@ export function MetricChart({
 /**
  * The charts of the history of the shared range, two per row on a large screen.
  * Optional `view` and `onViewChange` show a "Total" / "By app" toggle above the charts.
+ * A range or view change keeps the old charts (faded) until the new history comes, so the
+ * page does not get shorter and the scroll position stays.
  */
 export function HistoryCharts<Key extends QueryKey>({
   ranges,
@@ -168,7 +171,7 @@ export function HistoryCharts<Key extends QueryKey>({
   onViewChange?: (view: HistoryView) => void;
 }) {
   const [range] = useMetricsRange(ranges);
-  const { data, error } = useQuery(query(range));
+  const { data, error, isPlaceholderData } = useQuery({ ...query(range), placeholderData: keepPreviousData });
   if (data === undefined) return <QueryPending error={error} text="Loading charts…" />;
   return (
     <div className="space-y-3">
@@ -194,7 +197,7 @@ export function HistoryCharts<Key extends QueryKey>({
           ))}
         </div>
       )}
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div aria-busy={isPlaceholderData} className={cn("grid gap-3 lg:grid-cols-2", busyFade(isPlaceholderData))}>
         {data.charts.map((chart) => (
           <MetricChart key={`${chart.key}-${view ?? "total"}`} chart={chart} times={data.times} ranges={ranges} emptyLabel={data.empty_label} />
         ))}

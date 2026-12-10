@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider, queryOptions } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type uPlot from "uplot";
 import { expect, test } from "vitest";
 
-import type { RangeKey } from "@/api/types";
+import type { HistoryView, RangeKey } from "@/api/types";
 import { HistoryCharts, MetricChart } from "@/components/metrics/MetricChart";
 import { history, overview } from "@/test/fixtures";
+import { gate } from "@/test/gate";
 import { plots, resizeCallbacks } from "@/test/uplot";
 
 const ranges = overview().ranges;
@@ -214,4 +215,72 @@ test("history charts view toggle switches between Total and By app", async () =>
   await screen.findByRole("heading", { name: "CPU" });
   await user.click(screen.getByRole("button", { name: "By app" }));
   expect(changes).toEqual(["by_app"]);
+});
+
+/** The aria-busy value of the chart grid that has the CPU chart. */
+function chartsBusy() {
+  return screen.getByRole("heading", { name: "CPU" }).closest("[aria-busy]")?.getAttribute("aria-busy");
+}
+
+test("a range change keeps the old charts on the screen, shown as busy, until the new history comes", async () => {
+  if (!cpu) throw new Error("no chart");
+  const user = userEvent.setup();
+  const slow = gate();
+  const query = (range: RangeKey) =>
+    queryOptions({
+      queryKey: ["history-range-busy", range],
+      queryFn: async () => {
+        if (range === "24h") await slow.promise;
+        return history({ range, charts: [cpu] });
+      },
+    });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <HistoryCharts ranges={ranges} query={query} />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("heading", { name: "CPU" });
+  expect(chartsBusy()).toBe("false");
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "Range" }), "24 hours");
+
+  expect(screen.queryByText("Loading charts…")).not.toBeInTheDocument();
+  expect(chartsBusy()).toBe("true");
+  slow.release();
+  await waitFor(() => {
+    expect(chartsBusy()).toBe("false");
+  });
+});
+
+test("a view change keeps the old charts on the screen, shown as busy, until the new history comes", async () => {
+  if (!cpu) throw new Error("no chart");
+  const slow = gate();
+  const query = (view: HistoryView) => (range: RangeKey) =>
+    queryOptions({
+      queryKey: ["history-view-busy", range, view],
+      queryFn: async () => {
+        if (view === "by_app") await slow.promise;
+        return history({ range, charts: [cpu] });
+      },
+    });
+  const client = new QueryClient();
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <HistoryCharts ranges={ranges} query={query("total")} view="total" onViewChange={() => undefined} />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("heading", { name: "CPU" });
+
+  rerender(
+    <QueryClientProvider client={client}>
+      <HistoryCharts ranges={ranges} query={query("by_app")} view="by_app" onViewChange={() => undefined} />
+    </QueryClientProvider>,
+  );
+
+  expect(screen.queryByText("Loading charts…")).not.toBeInTheDocument();
+  expect(chartsBusy()).toBe("true");
+  slow.release();
+  await waitFor(() => {
+    expect(chartsBusy()).toBe("false");
+  });
 });

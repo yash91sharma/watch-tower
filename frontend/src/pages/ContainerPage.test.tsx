@@ -1,10 +1,12 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { expect, test } from "vitest";
 
-import type { ContainerDetail } from "@/api/types";
+import type { ContainerDetail, History } from "@/api/types";
 import { formatTime } from "@/lib/time";
 import { containerDetail, history } from "@/test/fixtures";
+import { gate } from "@/test/gate";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -124,4 +126,32 @@ test("the container page does not fetch sparklines", async () => {
   const resources = await screen.findByRole("region", { name: "Resources" });
   expect(await within(resources).findByRole("heading", { name: "CPU" })).toBeInTheDocument();
   expect(sparklineFetches).toBe(0);
+});
+
+test("a switch to an other container never shows the charts of the old container", async () => {
+  const user = userEvent.setup();
+  const slow = gate();
+  server.use(
+    http.get("*/api/metrics/containers/:name/history", async ({ params, request }) => {
+      const name = String(params.name);
+      const range = new URL(request.url).searchParams.get("range") as History["range"];
+      if (name === "db" && range === "24h") await slow.promise;
+      const [cpu] = history().charts;
+      if (!cpu) throw new Error("no chart");
+      return HttpResponse.json(history({ range, charts: [{ ...cpu, title: `CPU of ${name}` }] }));
+    }),
+  );
+  // db is in the cache with the 1h range. web then gets the 24h range.
+  const { router } = renderRoute("/containers/db");
+  expect(await screen.findByRole("heading", { name: "CPU of db" })).toBeInTheDocument();
+  await act(() => router.navigate("/containers/web"));
+  expect(await screen.findByRole("heading", { name: "CPU of web" })).toBeInTheDocument();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Range" }), "24 hours");
+
+  await act(() => router.navigate("/containers/db"));
+
+  expect(await screen.findByRole("heading", { level: 1, name: "db" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "CPU of web" })).not.toBeInTheDocument();
+  slow.release();
+  expect(await screen.findByRole("heading", { name: "CPU of db" })).toBeInTheDocument();
 });

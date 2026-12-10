@@ -1,9 +1,10 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { expect, test } from "vitest";
 
 import { containerUsage, groupUsage, history, overview } from "@/test/fixtures";
+import { gate } from "@/test/gate";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -267,4 +268,37 @@ test("sort by and chart view toggle call the API and persist in localStorage", a
   renderRoute("/");
   expect(await screen.findByLabelText("Sort apps by")).toHaveValue("cpu");
   expect(await screen.findByRole("button", { name: "By app" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a sort change keeps the app list on the screen, shown as busy, until the new order comes", async () => {
+  const user = userEvent.setup();
+  const site = groupUsage();
+  const other = groupUsage({ label: "Other", containers: [containerUsage({ name: "tool" })] });
+  const slow = gate();
+  server.use(
+    http.get("*/api/metrics/overview", async ({ request }) => {
+      if (new URL(request.url).searchParams.get("sort") !== "cpu") {
+        return HttpResponse.json(overview({ groups: [site, other] }));
+      }
+      await slow.promise;
+      return HttpResponse.json(overview({ groups: [other, site] }));
+    }),
+  );
+  renderRoute("/");
+
+  const apps = await screen.findByRole("region", { name: "Apps" });
+  const groupNames = () => within(apps).getAllByRole("button", { name: /^(site|Other)$/ }).map((item) => item.textContent);
+  await user.selectOptions(within(apps).getByLabelText("Sort apps by"), "cpu");
+
+  // The old order stays: the page does not get shorter, so the scroll position stays.
+  expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+  expect(groupNames()).toEqual(["site", "Other"]);
+  const list = within(apps).getByRole("button", { name: "site" }).closest("[aria-busy]");
+  expect(list).toHaveAttribute("aria-busy", "true");
+
+  slow.release();
+  await waitFor(() => {
+    expect(list).toHaveAttribute("aria-busy", "false");
+  });
+  expect(groupNames()).toEqual(["Other", "site"]);
 });

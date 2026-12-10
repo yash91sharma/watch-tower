@@ -47,7 +47,8 @@ function Details({ container }: { container: ContainerDetail }) {
           { term: "Running", value: container.tag ?? "-" },
         ]}
       />
-      <Resources name={container.name} />
+      {/* The key gives each container new charts: the charts never keep the history of an other container. */}
+      <Resources key={container.name} name={container.name} />
       <ReleaseSource name={container.name} source={container.release_source} confirmed={container.source_confirmed} />
       <UpdateBlock update={container.update} status={container.status} />
       <Section title="Events (last 7 days)">

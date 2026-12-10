@@ -1,7 +1,7 @@
 // Overview (the home page): active alerts, Docker VM tiles, Top-5 app breakdown,
 // VM history charts (Total or By app) and the sortable app list.
 // The backend gives all values, labels, rankings and sorting.
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
 import { Link } from "react-router";
 
@@ -24,6 +24,7 @@ import { useCollapsed } from "@/lib/collapsed";
 import { usePageTitle } from "@/lib/pageTitle";
 import { containerPath } from "@/lib/paths";
 import { useStoredState } from "@/lib/storage";
+import { busyFade, cn } from "@/lib/utils";
 
 const parseSort = (raw: string | null): OverviewSort => (raw === "cpu" || raw === "memory" ? raw : "name");
 const parseView = (raw: string | null): HistoryView => (raw === "by_app" ? "by_app" : "total");
@@ -32,7 +33,9 @@ export function OverviewPage() {
   usePageTitle("Overview");
   const [sort, setSort] = useStoredState("wt.overviewSort", parseSort);
   const [view, setView] = useStoredState("wt.vmChartView", parseView);
-  const { data, error } = useQuery(sortedOverviewQuery(sort));
+  // A sort change keeps the old data on the screen until the new order comes. The page
+  // does not get shorter, so the scroll position stays.
+  const { data, error, isPlaceholderData } = useQuery({ ...sortedOverviewQuery(sort), placeholderData: keepPreviousData });
 
   return (
     <div className="space-y-6">
@@ -43,7 +46,14 @@ export function OverviewPage() {
       {data === undefined ? (
         <QueryPending error={error} />
       ) : (
-        <OverviewBody overview={data} sort={sort} onSortChange={setSort} view={view} onViewChange={setView} />
+        <OverviewBody
+          overview={data}
+          sort={sort}
+          sorting={isPlaceholderData}
+          onSortChange={setSort}
+          view={view}
+          onViewChange={setView}
+        />
       )}
     </div>
   );
@@ -52,12 +62,15 @@ export function OverviewPage() {
 function OverviewBody({
   overview,
   sort,
+  sorting,
   onSortChange,
   view,
   onViewChange,
 }: {
   overview: Overview;
   sort: OverviewSort;
+  /** True while the list shows the old order and the new order loads. */
+  sorting: boolean;
   onSortChange: (sort: OverviewSort) => void;
   view: HistoryView;
   onViewChange: (view: HistoryView) => void;
@@ -83,7 +96,7 @@ function OverviewBody({
           onViewChange={onViewChange}
         />
       </Section>
-      <AppList overview={overview} sort={sort} onSortChange={onSortChange} />
+      <AppList overview={overview} sort={sort} sorting={sorting} onSortChange={onSortChange} />
     </>
   );
 }
@@ -137,10 +150,12 @@ function Tile({ title, value, percent, detail }: { title: string; value: string;
 function AppList({
   overview,
   sort,
+  sorting,
   onSortChange,
 }: {
   overview: Overview;
   sort: OverviewSort;
+  sorting: boolean;
   onSortChange: (sort: OverviewSort) => void;
 }) {
   const groups = useCollapsed("wt.overviewCollapsedGroups");
@@ -179,7 +194,7 @@ function AppList({
       {overview.groups.length === 0 ? (
         <NoContainers className="text-sm" />
       ) : (
-        <div className="space-y-3">
+        <div aria-busy={sorting} className={cn("space-y-3", busyFade(sorting))}>
           {overview.groups.map((group) => (
             <GroupCard
               key={group.label}
