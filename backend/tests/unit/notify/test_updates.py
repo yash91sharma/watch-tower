@@ -90,7 +90,7 @@ async def test_one_update_sends_one_message(
 
     request = route.calls.last.request
     assert route.call_count == 1
-    assert request.headers["Urgency"] == "normal"
+    assert request.headers["Urgency"] == "high"
     payload = json.loads(decrypt_aes128gcm(request.content, priv, auth))
     assert payload == {
         "title": "Update: web 1.0 -> 1.2",

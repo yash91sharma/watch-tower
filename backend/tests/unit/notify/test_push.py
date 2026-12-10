@@ -154,7 +154,8 @@ async def test_send_all_encrypts_sets_headers_and_prunes_stale_rows(
     assert [item.id for item in list_subscriptions(db_engine)] == [ok_sub.id]
 
 
-async def test_default_priority_uses_normal_urgency(db_engine: Engine) -> None:
+async def test_default_priority_also_uses_high_urgency(db_engine: Engine) -> None:
+    """All WT pushes show a notification, so Android must not hold them in Doze."""
     _, pub, auth = make_subscriber()
     save_subscription(db_engine, f"{TEST_URL}/sub/1", pub, auth, "Pixel", None)
     normal = Message(title="Update", body="Body", path="/apps", priority="default")
@@ -164,7 +165,7 @@ async def test_default_priority_uses_normal_urgency(db_engine: Engine) -> None:
 
         assert await send_all(normal, db_engine, make_env()) == "sent"
 
-    assert route.calls.last.request.headers["Urgency"] == "normal"
+    assert route.calls.last.request.headers["Urgency"] == "high"
 
 
 @pytest.mark.parametrize("failure", ["500", "410", "timeout", "redirect"])

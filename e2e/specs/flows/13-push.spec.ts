@@ -89,7 +89,7 @@ test("enable and remove device in UI, send test, run script push paths and prune
   expect((await pushMessages(CHANNEL))[0]).toMatchObject({
     title: "WT test notification",
     path: "/settings",
-    urgency: "normal",
+    urgency: "high",
   });
 
   // Script path 1: HTTP POST /api/push/send with Bearer WT_PUSH_TOKEN (no session cookie).
@@ -132,7 +132,7 @@ test("enable and remove device in UI, send test, run script push paths and prune
 
   const received = await pushMessages(CHANNEL);
   expect(received.map((item) => [item.title, item.urgency, item.path])).toEqual([
-    ["WT test notification", "normal", "/settings"],
+    ["WT test notification", "high", "/settings"],
     ["Backup failed", "high", "/apps"],
     ["Nightly scrub", "high", "/"],
   ]);

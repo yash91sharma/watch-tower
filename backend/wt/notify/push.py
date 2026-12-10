@@ -37,6 +37,9 @@ MAX_SUBSCRIPTIONS = 20
 MAX_CALLS = 10
 TIMEOUT_SECONDS = 10
 TTL_SECONDS = 86_400
+# Every WT push shows a notification. "high" tells the push service (FCM on Android) to
+# deliver it at once, also when the phone is in Doze. `Message.priority` is for the inbox.
+URGENCY = "high"
 
 _Outcome = Literal["sent", "stale", "failed"]
 SendStatus = Literal["sent", "no_subscriptions", "failed"]
@@ -155,7 +158,6 @@ async def send_all(message: Message, engine: Engine, env: Env) -> SendStatus:
     payload = json.dumps(
         {"title": message.title, "body": message.body, "path": message.path}
     ).encode()
-    urgency = "high" if message.priority == "high" else "normal"
     now_epoch = int(clock.now().timestamp())
     auth_cache: dict[str, str] = {}
     semaphore = asyncio.Semaphore(MAX_CALLS)
@@ -185,7 +187,7 @@ async def send_all(message: Message, engine: Engine, env: Env) -> SendStatus:
                 "Content-Type": "application/octet-stream",
                 "Content-Encoding": "aes128gcm",
                 "TTL": str(TTL_SECONDS),
-                "Urgency": urgency,
+                "Urgency": URGENCY,
             }
             body = encrypt_payload(payload, target.p256dh, target.auth)
         except WebPushError as error:

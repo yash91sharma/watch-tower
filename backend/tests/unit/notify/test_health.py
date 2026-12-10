@@ -22,16 +22,16 @@ ENV = Env(data_dir=Path("."), push_test_url=PUSH_URL)
 
 
 @pytest.mark.parametrize(
-    ("kind", "title", "urgency"),
+    ("kind", "title"),
     [
-        (EventKind.BECAME_UNHEALTHY, "web is unhealthy", "high"),
-        (EventKind.RESTART_LOOP, "web restarts in a loop", "high"),
-        (EventKind.RECOVERED_HEALTH, "web is healthy again", "normal"),
-        (EventKind.RECOVERED_LOOP, "web does not restart now", "normal"),
+        (EventKind.BECAME_UNHEALTHY, "web is unhealthy"),
+        (EventKind.RESTART_LOOP, "web restarts in a loop"),
+        (EventKind.RECOVERED_HEALTH, "web is healthy again"),
+        (EventKind.RECOVERED_LOOP, "web does not restart now"),
     ],
 )
 async def test_each_change_sends_one_message(
-    db_engine: Engine, kind: EventKind, title: str, urgency: str
+    db_engine: Engine, kind: EventKind, title: str
 ) -> None:
     priv, pub, auth = make_subscriber()
     save_subscription(db_engine, ENDPOINT, pub, auth, "Pixel", None)
@@ -42,7 +42,7 @@ async def test_each_change_sends_one_message(
 
     assert route.call_count == 1
     request = route.calls.last.request
-    assert request.headers["Urgency"] == urgency
+    assert request.headers["Urgency"] == "high"
     payload = json.loads(decrypt_aes128gcm(request.content, priv, auth))
     assert payload == {"title": title, "body": title, "path": "/containers/web"}
 

@@ -35,7 +35,7 @@ test("Check now shows the update and sends one Web Push message", async ({ page 
   await expect.poll(() => pushMessages(CHANNEL), { timeout: 30_000 }).toHaveLength(1);
   const [message] = await pushMessages(CHANNEL);
   expect(message?.path).toBe("/containers/wt_test_e2e_old_a");
-  expect(message?.urgency).toBe("normal");
+  expect(message?.urgency).toBe("high");
 
   await page.goto("/containers/wt_test_e2e_old_a");
   const update = page.getByRole("region", { name: "Update" });

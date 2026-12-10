@@ -25,7 +25,7 @@ WT sends end-to-end encrypted Web Push notifications to browsers and to the Andr
 | D3 | Endpoint allowlist | Accept only `https://` endpoints on `fcm.googleapis.com`, `*.push.apple.com`, `updates.push.services.mozilla.com` and `*.notify.windows.com` whose host resolves to safe public IPs (`wt.net`). `WT_PUSH_TEST_URL` allows a fake HTTP(S) origin in tests only. |
 | D4 | Encryption at rest | Extract Fernet `seal_secret` / `open_secret` into `wt/crypto.py`. Seal the VAPID private key and each subscription's `endpoint`, `p256dh` and `auth` when `WT_SECRET_KEY` is set. |
 | D5 | Delivery and stale rows | Send to all subscriptions concurrently (max 10 at once). `2xx` = delivered. `404` or `410` = expired subscription; WT deletes that row. `send_all` returns `True` when at least one device accepts the push, else `False`. |
-| D6 | Android wake and TTL | `priority="high"` sends HTTP header `Urgency: high` (wakes Android from Doze at once). `priority="default"` sends `Urgency: normal`. All pushes set `TTL: 86400` (24 h). |
+| D6 | Android wake and TTL | All pushes send HTTP header `Urgency: high`, because each push shows a notification. With `Urgency: normal`, Android can keep the push in Doze until the phone wakes. `priority` sets only the inbox priority. All pushes set `TTL: 86400` (24 h). |
 | D7 | Links in the PWA | Payloads carry a relative `path` (`/containers/<name>`, `/apps`, `/settings`, `/`). The Service Worker resolves `path` against `self.registration.scope`, focuses an open WT window or opens a new one. `Settings.public_url` is removed. |
 | D8 | Script push paths | Host scripts run `docker exec wt wt notify ...` (no token needed). Remote or container scripts call `POST /api/push/send` with `Authorization: Bearer <WT_PUSH_TOKEN>`. |
 | D9 | Admin reset | `wt reset-admin` deletes `push_subscription` rows along with `admin` and `session` rows, so no old device receives notifications after a reset. `wt revoke-sessions` deletes `session` rows only. |
@@ -41,7 +41,7 @@ health change / update check / Settings test / `wt notify` / POST /api/push/send
             |- 0 rows -> return False (updates stay un-notified for later)
             '- for each row (up to 10 at once):
                  |- webpush.py: ECDH + HKDF + AES-128-GCM (aes128gcm) + ES256 VAPID JWT
-                 |- httpx POST endpoint (TTL: 86400, Urgency: high|normal)
+                 |- httpx POST endpoint (TTL: 86400, Urgency: high)
                  |- 2xx -> delivered
                  '- 404 / 410 -> delete stale push_subscription row
 Browser / Android WebAPK Service Worker (push-sw.js)
@@ -64,7 +64,7 @@ Browser / Android WebAPK Service Worker (push-sw.js)
    - `nonce = HKDF(SHA256, 12, salt=salt, info=b"Content-Encoding: nonce\x00").derive(ikm)`.
    - `ciphertext = AESGCM(cek).encrypt(nonce, plaintext_utf8 + b"\x02", None)`.
    - Body: `salt (16B) || rs=4096 (4B big-endian) || idlen=65 (1B) || as_public (65B) || ciphertext`.
-   - Headers: `Content-Type: application/octet-stream`, `Content-Encoding: aes128gcm`, `TTL: 86400`, `Urgency: high` or `normal`.
+   - Headers: `Content-Type: application/octet-stream`, `Content-Encoding: aes128gcm`, `TTL: 86400`, `Urgency: high`.
 
 ### Endpoint validation
 
