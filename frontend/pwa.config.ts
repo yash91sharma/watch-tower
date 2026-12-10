@@ -7,7 +7,10 @@ import type { VitePWAOptions } from "vite-plugin-pwa";
 const THEME_COLOR = "#151923";
 
 export const pwaOptions: Partial<VitePWAOptions> = {
+  // A new service worker takes control at once. src/lib/swUpdate.ts registers it and
+  // reloads the page after an update.
   registerType: "autoUpdate",
+  injectRegister: false,
   manifest: {
     name: "WT",
     short_name: "WT",
@@ -23,6 +26,10 @@ export const pwaOptions: Partial<VitePWAOptions> = {
     ],
   },
   workbox: {
+    // A new service worker takes control of open pages at once (see src/lib/swUpdate.ts).
+    // With injectRegister: false the plugin does not set these for autoUpdate.
+    skipWaiting: true,
+    clientsClaim: true,
     globPatterns: ["**/*.{html,js,css,svg,png,woff2}"],
     importScripts: ["/push-sw.js"],
     // App routes (for example /containers/web) open index.html. /api requests go to WT.

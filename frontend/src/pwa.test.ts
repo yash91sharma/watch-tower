@@ -47,6 +47,13 @@ test("index.html has the favicon, the apple-touch-icon and the iOS meta tags", (
   expect(pngSize("apple-touch-icon.png")).toBe("180x180");
 });
 
+test("the new service worker takes control at once and the app registers it (lib/swUpdate.ts)", () => {
+  expect(pwaOptions.registerType).toBe("autoUpdate");
+  expect(pwaOptions.injectRegister).toBe(false);
+  // With injectRegister: false the plugin does not set these.
+  expect(pwaOptions.workbox).toMatchObject({ skipWaiting: true, clientsClaim: true });
+});
+
 test("the service worker caches the app shell only and never /api", () => {
   const workbox = pwaOptions.workbox ?? {};
   const denied = (path: string) => (workbox.navigateFallbackDenylist ?? []).some((rule) => rule.test(path));
