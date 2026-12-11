@@ -59,6 +59,12 @@ def test_container_defaults(db_engine: Engine) -> None:
         assert container.tag is None
         assert container.enabled is True
         assert container.source_confirmed is False
+        # No health overrides: the Settings defaults apply.
+        assert container.uptime_url is None
+        assert container.uptime_interval_minutes is None
+        assert container.uptime_failures is None
+        assert container.crash_alert is None
+        assert container.crash_wait_minutes is None
 
 
 def test_container_name_is_unique_per_host(db_engine: Engine) -> None:
@@ -304,3 +310,20 @@ def test_passkey_credential_id_is_unique_and_round_trips(db_engine: Engine) -> N
     assert saved.backed_up is True
     assert saved.created == T0
     assert saved.last_used is None
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [EventKind.DOWN, EventKind.UP, EventKind.CRASHED, EventKind.CRASH_RECOVERED],
+)
+def test_health_check_event_kinds_save_and_load(
+    db_engine: Engine, kind: EventKind
+) -> None:
+    with Session(db_engine) as session:
+        container_id = add_container(session).id
+        assert container_id is not None
+        session.add(Event(container_id=container_id, kind=kind, time=T0))
+        session.commit()
+
+    with Session(db_engine) as session:
+        assert session.exec(select(Event)).one().kind is kind

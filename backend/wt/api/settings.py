@@ -12,12 +12,14 @@ from wt.api.errors import validation_error
 from wt.bus import Topic
 from wt.config import (
     METRICS_INTERVALS,
+    UPTIME_INTERVALS,
     EmptyIsNone,
     Env,
     HttpUrl,
     ModelName,
     Settings,
     load_settings,
+    minutes_label,
     save_settings,
 )
 from wt.llm.client import LlmConnectionError, check_connection, https_error
@@ -37,6 +39,11 @@ class SecretState(BaseModel):
     secret_key: SecretValue
 
 
+class UptimeIntervalOut(BaseModel):
+    minutes: int
+    label: str
+
+
 class SettingsOut(BaseModel):
     values: Settings
     secrets: SecretState
@@ -44,6 +51,8 @@ class SettingsOut(BaseModel):
     metrics_intervals: list[int]
     # The presets that the admin can select for `alert_preset`.
     alert_presets: list[AlertPresetOut]
+    # The values that the admin can select for `uptime_interval_minutes`, with labels.
+    uptime_intervals: list[UptimeIntervalOut]
 
 
 def _secret_state(value: object) -> SecretValue:
@@ -61,6 +70,10 @@ def settings_out(env: Env, values: Settings) -> SettingsOut:
         ),
         metrics_intervals=list(METRICS_INTERVALS),
         alert_presets=list(ALERT_PRESETS),
+        uptime_intervals=[
+            UptimeIntervalOut(minutes=minutes, label=minutes_label(minutes))
+            for minutes in UPTIME_INTERVALS
+        ],
     )
 
 

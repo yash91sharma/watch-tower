@@ -1,0 +1,163 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { beforeEach, expect, test } from "vitest";
+
+import type { HealthConfig, Uptime } from "@/api/types";
+import { containerDetail, healthConfig } from "@/test/fixtures";
+import { renderRoute } from "@/test/render";
+import { server } from "@/test/server";
+
+const URL = "http://web:8080/health";
+const DOWN: Uptime = { state: "down", label: "Down", detail: "HTTP 502", last_checked: "2026-01-01T00:00:00Z" };
+
+let saved: unknown[] = [];
+let checks = 0;
+
+// A fake backend that keeps the health config. "Check now" gives `checkResult`.
+function start(config: Partial<HealthConfig> = {}, uptime: Uptime | null = null, checkResult: Uptime = DOWN) {
+  let current = healthConfig(config);
+  let currentUptime = uptime;
+  server.use(
+    http.get("*/api/containers/:name", () =>
+      HttpResponse.json(containerDetail({ health_config: current, uptime: currentUptime })),
+    ),
+    http.put("*/api/containers/:name/health-config", async ({ request }) => {
+      const body = (await request.json()) as Record<string, string>;
+      saved.push(body);
+      current = healthConfig({ uptime_url: body.uptime_url === "" ? null : body.uptime_url });
+      return HttpResponse.json(current);
+    }),
+    http.post("*/api/containers/:name/uptime-check", () => {
+      checks += 1;
+      currentUptime = checkResult;
+      return HttpResponse.json(checkResult);
+    }),
+  );
+  const user = userEvent.setup();
+  renderRoute("/containers/web");
+  return user;
+}
+
+async function card() {
+  return within(await screen.findByRole("region", { name: "Health checks" }));
+}
+
+beforeEach(() => {
+  saved = [];
+  checks = 0;
+});
+
+test("with no overrides the card shows the defaults and no uptime check", async () => {
+  start();
+  const form = await card();
+
+  expect(form.getByLabelText("Uptime check: URL")).toHaveValue("");
+  const interval = form.getByLabelText("Uptime check: interval");
+  expect(within(interval).getAllByRole("option").map((option) => option.textContent)).toEqual([
+    "Default (6 h)",
+    "30 min",
+    "1 h",
+    "6 h",
+    "12 h",
+    "24 h",
+  ]);
+  expect(form.getByLabelText("Uptime check: failures before alert")).toHaveAttribute("placeholder", "Default (3)");
+  expect(form.getByLabelText("Crash alert")).toHaveDisplayValue("Default (on)");
+  expect(form.getByLabelText("Crash alert: wait (minutes)")).toHaveAttribute("placeholder", "Default (5 min)");
+  expect(form.getByText("No uptime check. Enter a URL to check the app.")).toBeInTheDocument();
+  expect(form.queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
+  expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+});
+
+test("save sends the text of each input", async () => {
+  const user = start();
+  const form = await card();
+
+  await user.type(form.getByLabelText("Uptime check: URL"), URL);
+  await user.selectOptions(form.getByLabelText("Uptime check: interval"), "30 min");
+  await user.type(form.getByLabelText("Uptime check: failures before alert"), "2");
+  await user.selectOptions(form.getByLabelText("Crash alert"), "Off");
+  await user.type(form.getByLabelText("Crash alert: wait (minutes)"), "10");
+  await user.click(form.getByRole("button", { name: "Save" }));
+
+  expect(await form.findByText("Saved.")).toBeInTheDocument();
+  expect(saved).toEqual([
+    {
+      uptime_url: URL,
+      uptime_interval_minutes: "30",
+      uptime_failures: "2",
+      crash_alert: "false",
+      crash_wait_minutes: "10",
+    },
+  ]);
+  expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+});
+
+test("the saved overrides show in the inputs", async () => {
+  start({ uptime_url: URL, uptime_interval_minutes: 720, uptime_failures: 1, crash_alert: true, crash_wait_minutes: 9 });
+  const form = await card();
+
+  expect(form.getByLabelText("Uptime check: URL")).toHaveValue(URL);
+  expect(form.getByLabelText("Uptime check: interval")).toHaveDisplayValue("12 h");
+  expect(form.getByLabelText("Uptime check: failures before alert")).toHaveValue("1");
+  expect(form.getByLabelText("Crash alert")).toHaveDisplayValue("On");
+  expect(form.getByLabelText("Crash alert: wait (minutes)")).toHaveValue("9");
+  // A new URL: no result before the first check.
+  expect(form.getByText("WT checks the URL in about 2 minutes.")).toBeInTheDocument();
+});
+
+test("save shows the backend field errors", async () => {
+  const user = start();
+  server.use(
+    http.put("*/api/containers/:name/health-config", () =>
+      HttpResponse.json(
+        {
+          error: "Unprocessable Entity",
+          detail: [{ field: "uptime_url", message: "This host is not allowed" }],
+        },
+        { status: 422 },
+      ),
+    ),
+  );
+  const form = await card();
+
+  await user.type(form.getByLabelText("Uptime check: URL"), "http://localhost/");
+  await user.click(form.getByRole("button", { name: "Save" }));
+
+  expect(await form.findByText(/Uptime check: URL: This host is not allowed/)).toBeInTheDocument();
+});
+
+test("the last result shows, and check now runs the check", async () => {
+  const pending: Uptime = { state: "pending", label: "Uptime pending", detail: null, last_checked: null };
+  const user = start({ uptime_url: URL }, pending);
+  const form = await card();
+  expect(form.getByText("Uptime pending")).toBeInTheDocument();
+
+  await user.click(form.getByRole("button", { name: "Check now" }));
+
+  expect(checks).toBe(1);
+  await waitFor(() => {
+    expect(form.getByText(/Down · HTTP 502/)).toBeInTheDocument();
+  });
+});
+
+test("discard puts back the saved values", async () => {
+  const user = start();
+  const form = await card();
+
+  await user.type(form.getByLabelText("Uptime check: URL"), URL);
+  expect(form.getByText("Unsaved changes")).toBeInTheDocument();
+  await user.click(form.getByRole("button", { name: "Discard" }));
+
+  expect(form.getByLabelText("Uptime check: URL")).toHaveValue("");
+  expect(form.queryByText("Unsaved changes")).not.toBeInTheDocument();
+});
+
+test("each name shows one time: the labels are the same as on the Settings page", async () => {
+  start();
+  const form = await card();
+
+  expect(form.getAllByText("Crash alert")).toHaveLength(1);
+  expect(form.queryByRole("heading", { level: 3 })).not.toBeInTheDocument();
+});

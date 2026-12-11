@@ -12,7 +12,9 @@ from pydantic import (
     StringConstraints,
 )
 
+from wt.config import minutes_label
 from wt.db.models import EventKind, Severity, SummaryStatus
+from wt.health.state import Crash
 
 MAX_BODY = 500
 
@@ -23,8 +25,17 @@ _HEALTH_TITLES = {
     EventKind.RESTART_LOOP: "{name} restarts in a loop",
     EventKind.RECOVERED_HEALTH: "{name} is healthy again",
     EventKind.RECOVERED_LOOP: "{name} does not restart now",
+    EventKind.DOWN: "{name} is down",
+    EventKind.UP: "{name} is up again",
+    EventKind.CRASHED: "{name} crashed",
+    EventKind.CRASH_RECOVERED: "{name} runs again",
 }
-_PROBLEMS = {EventKind.BECAME_UNHEALTHY, EventKind.RESTART_LOOP}
+_PROBLEMS = {
+    EventKind.BECAME_UNHEALTHY,
+    EventKind.RESTART_LOOP,
+    EventKind.DOWN,
+    EventKind.CRASHED,
+}
 
 
 def strip_text(value: object) -> object:
@@ -123,14 +134,22 @@ def digest_message(updates: list[UpdateInfo]) -> Message:
     )
 
 
-def health_message(name: str, kind: EventKind) -> Message:
+def health_message(name: str, kind: EventKind, detail: str | None = None) -> Message:
+    """A health change. The body is the detail (for example the HTTP error), else the title."""
     text = _HEALTH_TITLES[kind].format(name=name)
     return Message(
         title=text,
-        body=text,
+        body=_short(detail or text),
         path=f"/containers/{quote(name, safe='')}",
         priority="high" if kind in _PROBLEMS else "default",
     )
+
+
+def crash_detail(crash: Crash) -> str:
+    """The body of a `CRASHED` message."""
+    wait = minutes_label(int(crash.wait.total_seconds() // 60))
+    text = f"Exit code {crash.exit_code}. It did not start in {wait}."
+    return text + " Out of memory." if crash.oom else text
 
 
 def resource_alert_message(

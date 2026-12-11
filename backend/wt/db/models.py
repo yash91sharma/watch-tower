@@ -72,6 +72,12 @@ class EventKind(StrEnum):
     RECOVERED_HEALTH = "recovered_health"
     RESTART_LOOP = "restart_loop"
     RECOVERED_LOOP = "recovered_loop"
+    # Uptime check: N failures in a row, then the first success.
+    DOWN = "down"
+    UP = "up"
+    # Crash alert: a crash with no restart in X minutes, then the next start.
+    CRASHED = "crashed"
+    CRASH_RECOVERED = "crash_recovered"
 
 
 class AlertKind(StrEnum):
@@ -156,6 +162,12 @@ class Container(SQLModel, table=True):
     release_source: str | None = None
     # True after the admin confirms, edits or clears the source. Then the label does not change it.
     source_confirmed: bool = False
+    # Health checks. None: no uptime check (URL), or the Settings default (the others).
+    uptime_url: str | None = None
+    uptime_interval_minutes: int | None = None
+    uptime_failures: int | None = None
+    crash_alert: bool | None = None
+    crash_wait_minutes: int | None = None
 
 
 class RepoCache(SQLModel, table=True):

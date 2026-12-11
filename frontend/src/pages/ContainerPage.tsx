@@ -1,4 +1,5 @@
-// One container: state, health, resources, release source, update, events of the last 7 days, link to the logs.
+// One container: state, health, resources, health checks, release source, update, events of the last 7 days,
+// link to the logs.
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 
@@ -7,6 +8,7 @@ import type { ContainerDetail } from "@/api/types";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
 import { DetailList } from "@/components/ui/DetailList";
 import { HealthBadge, StateLabel } from "@/components/containers/badges";
+import { HealthChecks } from "@/components/containers/HealthChecks";
 import { HistoryCharts } from "@/components/metrics/MetricChart";
 import { QueryPending } from "@/components/ui/QueryPending";
 import { RelativeTime } from "@/components/ui/RelativeTime";
@@ -49,6 +51,12 @@ function Details({ container }: { container: ContainerDetail }) {
       />
       {/* The key gives each container new charts: the charts never keep the history of an other container. */}
       <Resources key={container.name} name={container.name} />
+      <HealthChecks
+        key={`health-${container.name}`}
+        name={container.name}
+        config={container.health_config}
+        uptime={container.uptime}
+      />
       <ReleaseSource name={container.name} source={container.release_source} confirmed={container.source_confirmed} />
       <UpdateBlock update={container.update} status={container.status} />
       <Section title="Events (last 7 days)">

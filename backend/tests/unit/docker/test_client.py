@@ -174,6 +174,9 @@ def test_container_with_no_healthcheck_and_no_labels() -> None:
         ("start", "start", None),
         ("die", "die", None),
         ("destroy", "destroy", None),
+        ("kill", "kill", None),
+        ("stop", "stop", None),
+        ("oom", "oom", None),
         ("health_status: unhealthy", "health_status", "unhealthy"),
         ("health_status: healthy", "health_status", "healthy"),
     ],
@@ -211,6 +214,35 @@ def test_docker_event(
 )
 def test_other_events_are_skipped(data: dict[str, object]) -> None:
     assert docker_event(data) is None
+
+
+@pytest.mark.parametrize(
+    ("action", "attributes", "exit_code"),
+    [
+        ("die", {"name": "web", "exitCode": "3"}, 3),
+        ("die", {"name": "web", "exitCode": "137"}, 137),
+        ("die", {"name": "web", "exitCode": "0"}, 0),
+        # No or bad exit code: none.
+        ("die", {"name": "web"}, None),
+        ("die", {"name": "web", "exitCode": "x"}, None),
+        # Only a die event has an exit code.
+        ("kill", {"name": "web", "exitCode": "3", "signal": "15"}, None),
+    ],
+)
+def test_the_exit_code_of_a_die_event(
+    action: str, attributes: dict[str, str], exit_code: int | None
+) -> None:
+    data = {
+        "Type": "container",
+        "Action": action,
+        "Actor": {"ID": "abc", "Attributes": attributes},
+        "timeNano": 1767225600_000000000,
+    }
+
+    event = docker_event(data)
+
+    assert event is not None
+    assert event.exit_code == exit_code
 
 
 @pytest.mark.anyio

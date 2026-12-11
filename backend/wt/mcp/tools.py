@@ -78,7 +78,8 @@ class ListContainersArgs(_ToolArgs):
         default="all", description="Filter by container run state."
     )
     health: Literal["all", "healthy", "unhealthy", "starting", "none"] = Field(
-        default="all", description="Filter by Docker health status."
+        default="all",
+        description="Filter by health: the uptime check if the container has one, else the Docker health.",
     )
     has_update: bool | None = Field(
         default=None, description="True to show only containers with updates."
@@ -212,7 +213,13 @@ def _overview_sync(ctx: AppContext, _args: EmptyArgs) -> dict[str, Any]:
             apps += 1 if group.project is not None else len(group.members)
             for row, live in group.members:
                 total_containers += 1
-                item = container_out(row, live, caches, updates.get(row.name))
+                item = container_out(
+                    row,
+                    live,
+                    caches,
+                    updates.get(row.name),
+                    ctx.health.uptime_status(row.name),
+                )
                 if live.state == "running":
                     running += 1
                     if item.health == "unhealthy":
@@ -279,7 +286,13 @@ def _list_containers_sync(ctx: AppContext, args: ListContainersArgs) -> dict[str
             if project_filter is not None and group.label.lower() != project_filter:
                 continue
             for row, live in group.members:
-                out = container_out(row, live, caches, updates.get(row.name))
+                out = container_out(
+                    row,
+                    live,
+                    caches,
+                    updates.get(row.name),
+                    ctx.health.uptime_status(row.name),
+                )
                 if args.state == "running" and out.state != "running":
                     continue
                 if args.state == "stopped" and out.state == "running":
@@ -325,7 +338,9 @@ def _container_detail_sync(
         cache = status_cache(session, key)
         caches = {key: cache} if cache is not None else {}
         update = current_update(session, row, cache)
-        out = container_out(row, live, caches, update)
+        out = container_out(
+            row, live, caches, update, ctx.health.uptime_status(row.name)
+        )
         since = clock.now() - EVENT_MAX_AGE
         events = session.exec(
             select(Event)
@@ -403,7 +418,9 @@ def _list_updates_sync(ctx: AppContext, args: ListUpdatesArgs) -> dict[str, Any]
                     continue
                 if args.severity != "all" and upd.severity.value != args.severity:
                     continue
-                out = container_out(row, live, caches, upd)
+                out = container_out(
+                    row, live, caches, upd, ctx.health.uptime_status(row.name)
+                )
                 items.append(
                     {
                         "container": row.name,

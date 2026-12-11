@@ -233,6 +233,48 @@ def test_migration_0008_creates_and_drops_mcp_token(empty_engine: Engine) -> Non
     assert "mcp_token" not in inspect(empty_engine).get_table_names()
 
 
+HEALTH_COLUMNS = {
+    "uptime_url",
+    "uptime_interval_minutes",
+    "uptime_failures",
+    "crash_alert",
+    "crash_wait_minutes",
+}
+
+
+def test_migration_0009_adds_and_drops_the_health_columns(
+    empty_engine: Engine,
+) -> None:
+    with empty_engine.begin() as conn:
+        command.upgrade(alembic_config(conn), "0008")
+        conn.execute(text("INSERT INTO host (id, name) VALUES (1, 'local')"))
+        conn.execute(
+            text(
+                "INSERT INTO container (host_id, name, enabled, source_confirmed) "
+                "VALUES (1, 'app', 1, 0)"
+            )
+        )
+
+    upgrade(empty_engine)
+
+    with empty_engine.connect() as conn:
+        command.check(alembic_config(conn))
+        row = conn.execute(
+            text(
+                "SELECT uptime_url, uptime_interval_minutes, uptime_failures, "
+                "crash_alert, crash_wait_minutes FROM container WHERE name = 'app'"
+            )
+        ).one()
+    # An old container uses the Settings defaults.
+    assert tuple(row) == (None, None, None, None, None)
+
+    with empty_engine.begin() as conn:
+        command.downgrade(alembic_config(conn), "0008")
+    columns = {col["name"] for col in inspect(empty_engine).get_columns("container")}
+    assert not columns & HEALTH_COLUMNS
+    assert "release_source" in columns
+
+
 @pytest.mark.parametrize(
     ("obj", "expected"),
     [

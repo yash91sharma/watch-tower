@@ -10,6 +10,14 @@ from sqlmodel import Session, col, select
 
 from wt import clock
 from wt.api.deps import Ctx, get_container, get_live
+from wt.api.health_config import (
+    UPTIME_LABELS,
+    HealthConfigOut,
+    UptimeOut,
+    health_config_out,
+    uptime_out,
+)
+from wt.config import load_settings
 from wt.db.models import (
     EVENT_MAX_AGE,
     Container,
@@ -21,6 +29,7 @@ from wt.db.models import (
     Update,
 )
 from wt.docker.inventory import LiveContainer
+from wt.health.uptime import UptimeCheck, UptimeState
 from wt.versions.cache import cache_key, status_cache, status_caches
 from wt.versions.rules import Status, container_status
 from wt.versions.source import parse_source, release_source
@@ -68,6 +77,12 @@ def put_release_source(name: str, body: ReleaseSourceIn, ctx: Ctx) -> ReleaseSou
 
 Health = Literal["healthy", "unhealthy", "starting", "none"]
 _HEALTH_VALUES = frozenset(get_args(Health))
+# The badge of a container with an uptime check (D1: the uptime check wins).
+_UPTIME_HEALTH: dict[UptimeState, Health] = {
+    "pending": "starting",
+    "up": "healthy",
+    "down": "unhealthy",
+}
 
 
 class ContainerOut(BaseModel):
@@ -118,19 +133,25 @@ def _container_fields(
     live: LiveContainer,
     cache: RepoCache | None,
     update: Update | None,
+    uptime: UptimeCheck | None,
 ) -> dict[str, object]:
     status = container_status(row.tag, row.release_source, cache)
     known = status in (Status.UPDATE, Status.UP_TO_DATE)
     # Docker keeps the last health of a stopped container, so only a running one has one.
     running = live.state == "running"
-    health = live.health if running and live.health in _HEALTH_VALUES else "none"
+    if running and uptime is not None:
+        health: str = _UPTIME_HEALTH[uptime.state]
+        label = UPTIME_LABELS[uptime.state]
+    else:
+        health = live.health if running and live.health in _HEALTH_VALUES else "none"
+        label = health_label(running, health)
     latest = cache.latest_tag if cache and known else None
     severity = update.severity if update else None
     return {
         "name": row.name,
         "state": live.state,
         "health": cast(Health, health),
-        "health_label": health_label(running, health),
+        "health_label": label,
         "image": row.image,
         "tag": row.tag,
         "status": status,
@@ -152,10 +173,15 @@ def container_out(
     live: LiveContainer,
     caches: Mapping[str, RepoCache],
     update: Update | None,
+    uptime: UptimeCheck | None,
 ) -> ContainerOut:
-    """One container. `caches`: the repo caches by repo. `update`: its current update."""
+    """One container. `caches`: the repo caches by repo. `update`: its current update.
+    `uptime`: its uptime check, or None.
+    """
     cache = caches.get(cache_key(row.release_source, row.tag))
-    return ContainerOut.model_validate(_container_fields(row, live, cache, update))
+    return ContainerOut.model_validate(
+        _container_fields(row, live, cache, update, uptime)
+    )
 
 
 def status_label(status: Status, severity: Severity | None) -> str:
@@ -186,7 +212,13 @@ def list_containers(ctx: Ctx) -> list[GroupOut]:
         result: list[GroupOut] = []
         for group in groups:
             containers = [
-                container_out(row, live, caches, updates.get(row.name))
+                container_out(
+                    row,
+                    live,
+                    caches,
+                    updates.get(row.name),
+                    ctx.health.uptime_status(row.name),
+                )
                 for row, live in group.members
             ]
             result.append(
@@ -222,6 +254,10 @@ EVENT_LABELS = {
     EventKind.RECOVERED_HEALTH: "Healthy again",
     EventKind.RESTART_LOOP: "Restart loop",
     EventKind.RECOVERED_LOOP: "Restart loop stopped",
+    EventKind.DOWN: "Down",
+    EventKind.UP: "Up again",
+    EventKind.CRASHED: "Crashed",
+    EventKind.CRASH_RECOVERED: "Runs again",
 }
 
 
@@ -235,6 +271,10 @@ class ContainerDetail(ContainerOut):
     update: UpdateOut | None
     # The health changes of the last 7 days, newest first.
     events: list[EventOut]
+    # The health check overrides, with the options for the UI.
+    health_config: HealthConfigOut
+    # The uptime check. None: no URL.
+    uptime: UptimeOut | None
 
 
 @router.get("/{name}")
@@ -244,6 +284,7 @@ def get_container_detail(name: str, ctx: Ctx) -> ContainerDetail:
         row, live = get_live(session, ctx.inventory, name)
         cache = status_cache(session, cache_key(row.release_source, row.tag))
         update = current_update(session, row, cache)
+        uptime = ctx.health.uptime_status(row.name)
         since = clock.now() - EVENT_MAX_AGE
         events = session.exec(
             select(Event)
@@ -252,7 +293,7 @@ def get_container_detail(name: str, ctx: Ctx) -> ContainerDetail:
         )
         return ContainerDetail.model_validate(
             {
-                **_container_fields(row, live, cache, update),
+                **_container_fields(row, live, cache, update, uptime),
                 "update": UpdateOut(
                     from_version=update.from_version,
                     to_version=update.to_version,
@@ -270,5 +311,7 @@ def get_container_detail(name: str, ctx: Ctx) -> ContainerDetail:
                     )
                     for event in events
                 ],
+                "health_config": health_config_out(row, load_settings(ctx.engine)),
+                "uptime": uptime_out(uptime),
             }
         )

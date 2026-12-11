@@ -22,6 +22,10 @@ NEW_VALUES = {
     "llm_model": "qwen3:4b",
     "metrics_interval_seconds": 30,
     "alert_preset": "high",
+    "uptime_interval_minutes": 60,
+    "uptime_failures": 2,
+    "crash_alert": False,
+    "crash_wait_minutes": 15,
 }
 
 
@@ -41,9 +45,21 @@ async def test_get_gives_defaults_and_secret_state(
         "llm_model": None,
         "metrics_interval_seconds": 10,
         "alert_preset": "medium",
+        "uptime_interval_minutes": 360,
+        "uptime_failures": 3,
+        "crash_alert": True,
+        "crash_wait_minutes": 5,
     }
     # The UI shows these values in the metrics interval select.
     assert body["metrics_intervals"] == [5, 10, 15, 30, 60]
+    # The UI shows these values and labels in the uptime interval select.
+    assert body["uptime_intervals"] == [
+        {"minutes": 30, "label": "30 min"},
+        {"minutes": 60, "label": "1 h"},
+        {"minutes": 360, "label": "6 h"},
+        {"minutes": 720, "label": "12 h"},
+        {"minutes": 1440, "label": "24 h"},
+    ]
     assert [item["key"] for item in body["alert_presets"]] == [
         "off",
         "low",

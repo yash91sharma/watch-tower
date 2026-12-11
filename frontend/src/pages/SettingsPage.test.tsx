@@ -66,6 +66,10 @@ test("save sends the values and says so", async () => {
     llm_model: "llama3",
     metrics_interval_seconds: "10",
     alert_preset: "medium",
+    uptime_interval_minutes: "360",
+    uptime_failures: "3",
+    crash_alert: "true",
+    crash_wait_minutes: "5",
   });
 });
 
@@ -268,4 +272,39 @@ test("Test connection shows backend errors on failure", async () => {
   await user.click(screen.getByRole("button", { name: "Test connection" }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Cannot connect to the LLM server.");
+});
+
+test("the health checks section has the uptime check, crash alert and restart loop defaults", async () => {
+  let body: unknown;
+  server.use(
+    http.put("*/api/settings", async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(settingsOut());
+    }),
+  );
+  const user = userEvent.setup();
+  renderRoute("/settings");
+  const health = within(await screen.findByRole("region", { name: "Health checks" }));
+
+  const interval = health.getByLabelText("Uptime check: interval");
+  expect(within(interval).getAllByRole("option").map((option) => option.textContent)).toEqual([
+    "30 min",
+    "1 h",
+    "6 h",
+    "12 h",
+    "24 h",
+  ]);
+  expect(interval).toHaveDisplayValue("6 h");
+  expect(health.getByLabelText("Uptime check: failures before alert")).toHaveValue("3");
+  expect(health.getByLabelText("Crash alert")).toHaveDisplayValue("On");
+  expect(health.getByLabelText("Crash alert: wait (minutes)")).toHaveValue("5");
+  expect(health.getByLabelText("Restart loop: restarts")).toHaveValue("3");
+  expect(health.getByLabelText("Restart loop: window (minutes)")).toHaveValue("10");
+
+  await user.selectOptions(interval, "1 h");
+  await user.selectOptions(health.getByLabelText("Crash alert"), "Off");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(await screen.findByText("Saved.")).toBeInTheDocument();
+  expect(body).toMatchObject({ uptime_interval_minutes: "60", crash_alert: "false" });
 });

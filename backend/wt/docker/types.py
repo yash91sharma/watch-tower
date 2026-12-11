@@ -12,8 +12,8 @@ from typing import Any, Literal, Protocol, get_args
 from wt.docker.logs import LogLine
 from wt.docker.parse import container_name, docker_time
 
-# The container events that WT uses.
-EventAction = Literal["start", "die", "health_status", "destroy"]
+# The container events that WT uses. kill, stop and oom: for the crash alert only.
+EventAction = Literal["start", "die", "health_status", "destroy", "kill", "stop", "oom"]
 EVENT_ACTIONS: tuple[EventAction, ...] = get_args(EventAction)
 
 
@@ -48,6 +48,8 @@ class DockerEvent:
     time: datetime
     # healthy or unhealthy for health_status, else None.
     health: str | None
+    # The exit code of a die event, else None.
+    exit_code: int | None = None
 
 
 @dataclass(frozen=True)
@@ -172,4 +174,13 @@ def docker_event(data: Mapping[str, Any]) -> DockerEvent | None:
         name=str(attributes.get("name", "")),
         time=datetime.fromtimestamp(int(data.get("timeNano", 0)) / 1e9, UTC),
         health=detail if action == "health_status" else None,
+        exit_code=_exit_code(attributes) if action == "die" else None,
     )
+
+
+def _exit_code(attributes: Mapping[str, Any]) -> int | None:
+    """The exitCode attribute of a die event. None if it is missing or not a number."""
+    try:
+        return int(attributes["exitCode"])
+    except KeyError, TypeError, ValueError:
+        return None

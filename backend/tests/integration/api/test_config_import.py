@@ -16,14 +16,33 @@ from wt.context import AppContext
 from wt.db import LOCAL_HOST_ID
 from wt.db.models import Container, Setting
 
+NO_HEALTH: dict[str, Any] = {
+    "uptime_url": None,
+    "uptime_interval_minutes": None,
+    "uptime_failures": None,
+    "crash_alert": None,
+    "crash_wait_minutes": None,
+}
+WEB_HEALTH: dict[str, Any] = {
+    "uptime_url": "http://web:8080/health?full=1",
+    "uptime_interval_minutes": 30,
+    "uptime_failures": 2,
+    "crash_alert": False,
+    "crash_wait_minutes": 10,
+}
 CONFIG: dict[str, Any] = {
     "format_version": 1,
     "settings": Settings(
         check_interval_hours=12, llm_model="qwen3:4b", metrics_interval_seconds=5
     ).model_dump(),
     "containers": [
-        {"name": "db", "release_source": None, "source_confirmed": True},
-        {"name": "web", "release_source": "nginx/nginx", "source_confirmed": True},
+        {"name": "db", "release_source": None, "source_confirmed": True, **NO_HEALTH},
+        {
+            "name": "web",
+            "release_source": "nginx/nginx",
+            "source_confirmed": True,
+            **WEB_HEALTH,
+        },
     ],
 }
 
@@ -66,7 +85,7 @@ async def test_import_of_an_export_into_an_empty_db_gives_the_same_export(
     assert response.json() == {
         "dry_run": False,
         "valid": True,
-        "settings": 7,
+        "settings": 11,
         "containers_added": 2,
         "containers_updated": 0,
         "errors": [],
@@ -90,7 +109,7 @@ async def test_import_keeps_a_docker_hub_source(
 
     assert response.json()["valid"] is True
     export = (await user_client.get("/api/config/export")).json()
-    assert export["containers"] == [source]
+    assert export["containers"] == [{**source, **NO_HEALTH}]
 
 
 @pytest.mark.anyio
@@ -127,7 +146,7 @@ async def test_dry_run_gives_counts_and_changes_nothing(
     assert response.json() == {
         "dry_run": True,
         "valid": True,
-        "settings": 7,
+        "settings": 11,
         "containers_added": 1,
         "containers_updated": 1,
         "errors": [],
@@ -265,3 +284,52 @@ async def test_import_accepts_old_export_without_alert_preset(
 
     assert response.status_code == 200
     assert load_settings(app.state.ctx.engine).alert_preset == "medium"
+
+
+@pytest.mark.anyio
+async def test_import_accepts_old_containers_without_health_fields(
+    app: FastAPI, user_client: httpx.AsyncClient
+) -> None:
+    old_config = {
+        **CONFIG,
+        "containers": [
+            {"name": "web", "release_source": "nginx/nginx", "source_confirmed": True}
+        ],
+    }
+
+    response = await do_import(user_client, old_config, dry_run=False)
+
+    assert response.status_code == 200
+    with Session(app.state.ctx.engine) as session:
+        row = session.exec(select(Container).where(Container.name == "web")).one()
+    assert (row.uptime_url, row.crash_alert) == (None, None)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("url", "message"),
+    [
+        ("ftp://web/health", "Give an http or https URL"),
+        ("http://127.0.0.1:8080/health", "This host is not allowed"),
+    ],
+)
+async def test_import_rejects_a_bad_uptime_url(
+    user_client: httpx.AsyncClient, url: str, message: str
+) -> None:
+    bad = {
+        **CONFIG,
+        "containers": [
+            CONFIG["containers"][0],
+            {**CONFIG["containers"][1], "uptime_url": url},
+        ],
+    }
+
+    dry = await do_import(user_client, bad, dry_run=True)
+    real = await do_import(user_client, bad, dry_run=False)
+
+    assert dry.status_code == 200
+    assert dry.json()["valid"] is False
+    assert dry.json()["errors"][0]["field"] == "containers.1.uptime_url"
+    assert message in dry.json()["errors"][0]["message"]
+    assert real.status_code == 422
+    assert real.json()["detail"][0]["field"] == "containers.1.uptime_url"

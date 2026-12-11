@@ -27,6 +27,7 @@ from wt.docker.client import DockerClient
 from wt.docker.connection import keep_connected
 from wt.docker.inventory import Inventory
 from wt.health.monitor import HealthMonitor, run_health
+from wt.health.probe import make_probe
 from wt.mcp.router import router as mcp_router
 from wt.metrics.sampler import Sampler
 from wt.metrics.worker import run_metrics
@@ -114,9 +115,10 @@ def create_app(
             health=HealthMonitor(
                 engine,
                 initial_settings,
-                on_change=lambda name, kind: notify_health(
-                    name, kind, engine, env, bus
+                on_change=lambda name, kind, detail: notify_health(
+                    name, kind, engine, env, bus, detail
                 ),
+                probe=make_probe(env.docker_host),
             ),
             alerts=alerts,
             docker_factory=docker_factory,

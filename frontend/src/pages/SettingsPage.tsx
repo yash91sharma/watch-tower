@@ -1,11 +1,12 @@
-// Settings: the UI settings form, Web Push device subscriptions, the secret state (env vars set the secrets), export and import.
+// Settings: the UI settings form (with the health check defaults), Web Push device subscriptions, the secret
+// state (env vars set the secrets), export and import.
 // Save is on only when the form has changes. The page asks before the admin leaves with unsaved changes.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type SubmitEvent } from "react";
 
 import { api, unwrap } from "@/api/client";
 import { settingsQuery } from "@/api/queries";
-import type { AlertPresetOut, SecretState, Settings } from "@/api/types";
+import type { AlertPresetOut, SecretState, Settings, UptimeIntervalOut } from "@/api/types";
 import { ConfigFile } from "@/components/settings/ConfigFile";
 import { Field, SelectField } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
@@ -19,15 +20,25 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { usePageTitle } from "@/lib/pageTitle";
 
-// A `select` field shows the values that the API gives for it (metrics_intervals).
-const FIELDS: { key: keyof Settings; label: string; numeric?: boolean; select?: "intervals" | "presets" }[] = [
+// A `select` field shows the values that the API gives for it (metrics_intervals, alert_presets,
+// uptime_intervals), or On and Off. `health`: the field is in the Health checks section.
+type Select = "intervals" | "presets" | "uptime" | "onoff";
+const FIELDS: { key: keyof Settings; label: string; numeric?: boolean; select?: Select; health?: boolean }[] = [
   { key: "check_interval_hours", label: "Check interval (hours)", numeric: true },
-  { key: "restart_count", label: "Restart loop: restarts", numeric: true },
-  { key: "restart_window_minutes", label: "Restart loop: window (minutes)", numeric: true },
   { key: "llm_url", label: "LLM URL" },
   { key: "llm_model", label: "LLM model" },
   { key: "metrics_interval_seconds", label: "Metrics interval (seconds)", select: "intervals" },
   { key: "alert_preset", label: "System alerts", select: "presets" },
+  { key: "uptime_interval_minutes", label: "Uptime check: interval", select: "uptime", health: true },
+  { key: "uptime_failures", label: "Uptime check: failures before alert", numeric: true, health: true },
+  { key: "crash_alert", label: "Crash alert", select: "onoff", health: true },
+  { key: "crash_wait_minutes", label: "Crash alert: wait (minutes)", numeric: true, health: true },
+  { key: "restart_count", label: "Restart loop: restarts", numeric: true, health: true },
+  { key: "restart_window_minutes", label: "Restart loop: window (minutes)", numeric: true, health: true },
+];
+const ON_OFF = [
+  { value: "true", label: "On" },
+  { value: "false", label: "Off" },
 ];
 
 // The label of each field, for the field errors of the API.
@@ -55,7 +66,12 @@ export function SettingsPage() {
         <QueryPending error={error} />
       ) : (
         <>
-          <SettingsForm values={data.values} intervals={data.metrics_intervals} presets={data.alert_presets} />
+          <SettingsForm
+            values={data.values}
+            intervals={data.metrics_intervals}
+            presets={data.alert_presets}
+            uptimeIntervals={data.uptime_intervals}
+          />
           <Passkeys />
           <Notifications />
           <McpTokens />
@@ -76,10 +92,12 @@ function SettingsForm({
   values,
   intervals,
   presets,
+  uptimeIntervals,
 }: {
   values: Settings;
   intervals: number[];
   presets: AlertPresetOut[];
+  uptimeIntervals: UptimeIntervalOut[];
 }) {
   const queryClient = useQueryClient();
   // Derive saved values from props so background refetches update the clean form.
@@ -111,66 +129,77 @@ function SettingsForm({
   const presetOptions = presets.map((item) => ({ value: item.key, label: item.label }));
   const intervalOptions = intervals.map((item) => ({ value: String(item), label: String(item) }));
   const selectedPreset = presets.find((item) => item.key === form.alert_preset);
+  const options: Record<Select, { value: string; label: string }[]> = {
+    intervals: intervalOptions,
+    presets: presetOptions,
+    uptime: uptimeIntervals.map((item) => ({ value: String(item.minutes), label: item.label })),
+    onoff: ON_OFF,
+  };
 
   function onSubmit(event: SubmitEvent) {
     event.preventDefault();
     save.mutate();
   }
 
+  function renderField({ key, label, numeric, select }: (typeof FIELDS)[number]) {
+    const update = (next: string) => {
+      setDraft({ ...form, [key]: next });
+      save.reset();
+      if (key === "llm_url" || key === "llm_model") testLlm.reset();
+    };
+    return (
+      <div key={key} className="space-y-2">
+        {select ? (
+          <SelectField
+            label={label}
+            value={form[key]}
+            options={options[select]}
+            description={select === "presets" ? selectedPreset?.description : undefined}
+            onChange={update}
+          />
+        ) : (
+          <Field
+            label={label}
+            inputMode={numeric ? "numeric" : undefined}
+            value={form[key]}
+            onChange={(event) => {
+              update(event.target.value);
+            }}
+          />
+        )}
+        {key === "llm_model" && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!canTestLlm || testLlm.isPending}
+                onClick={() => {
+                  testLlm.mutate();
+                }}
+              >
+                Test connection
+              </Button>
+              {testLlm.isSuccess && (
+                <span role="status" className="text-sm text-muted-foreground">
+                  LLM connection works ({testLlm.data.latency_ms} ms).
+                </span>
+              )}
+            </div>
+            <FormError error={testLlm.error} labels={LABELS} />
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <form className="space-y-4" onSubmit={onSubmit}>
-      {FIELDS.map(({ key, label, numeric, select }) => {
-        const update = (next: string) => {
-          setDraft({ ...form, [key]: next });
-          save.reset();
-          if (key === "llm_url" || key === "llm_model") testLlm.reset();
-        };
-        return (
-          <div key={key} className="space-y-2">
-            {select ? (
-              <SelectField
-                label={label}
-                value={form[key]}
-                options={select === "presets" ? presetOptions : intervalOptions}
-                description={select === "presets" ? selectedPreset?.description : undefined}
-                onChange={update}
-              />
-            ) : (
-              <Field
-                label={label}
-                inputMode={numeric ? "numeric" : undefined}
-                value={form[key]}
-                onChange={(event) => {
-                  update(event.target.value);
-                }}
-              />
-            )}
-            {key === "llm_model" && (
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={!canTestLlm || testLlm.isPending}
-                    onClick={() => {
-                      testLlm.mutate();
-                    }}
-                  >
-                    Test connection
-                  </Button>
-                  {testLlm.isSuccess && (
-                    <span role="status" className="text-sm text-muted-foreground">
-                      LLM connection works ({testLlm.data.latency_ms} ms).
-                    </span>
-                  )}
-                </div>
-                <FormError error={testLlm.error} labels={LABELS} />
-              </div>
-            )}
-          </div>
-        );
-      })}
+      {FIELDS.filter((field) => !field.health).map(renderField)}
+      <Section title="Health checks" className="space-y-4 pt-2">
+        {FIELDS.filter((field) => field.health).map(renderField)}
+      </Section>
       <FormError error={save.error} labels={LABELS} />
       <LeaveGuard when={changed} />
       {/* The buttons stay at the bottom of the window, so that Save is always in view. */}

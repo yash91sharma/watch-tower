@@ -34,6 +34,8 @@ def add_data(ctx: AppContext) -> None:
                 tag="1.27",
                 release_source="nginx/nginx",
                 source_confirmed=True,
+                uptime_url="http://web:8080/health",
+                crash_wait_minutes=10,
             )
         )
         session.add(
@@ -64,9 +66,23 @@ async def test_export_has_settings_and_container_values(
             metrics_interval_seconds=30,
         ).model_dump()
     )
+    no_health = {
+        "uptime_url": None,
+        "uptime_interval_minutes": None,
+        "uptime_failures": None,
+        "crash_alert": None,
+        "crash_wait_minutes": None,
+    }
     assert body["containers"] == [
-        {"name": "db", "release_source": None, "source_confirmed": False},
-        {"name": "web", "release_source": "nginx/nginx", "source_confirmed": True},
+        {"name": "db", "release_source": None, "source_confirmed": False, **no_health},
+        {
+            "name": "web",
+            "release_source": "nginx/nginx",
+            "source_confirmed": True,
+            **no_health,
+            "uptime_url": "http://web:8080/health",
+            "crash_wait_minutes": 10,
+        },
     ]
 
 

@@ -10,7 +10,13 @@ from sqlmodel import Session
 
 from tests.wait import wait_until
 from wt.bus import Bus, Topic
-from wt.config import Settings, load_settings, save_settings, watch_settings
+from wt.config import (
+    Settings,
+    load_settings,
+    minutes_label,
+    save_settings,
+    watch_settings,
+)
 from wt.db.models import Setting
 
 
@@ -25,6 +31,10 @@ def test_defaults_on_an_empty_db(db_engine: Engine) -> None:
         llm_model=None,
         metrics_interval_seconds=10,
         alert_preset="medium",
+        uptime_interval_minutes=360,
+        uptime_failures=3,
+        crash_alert=True,
+        crash_wait_minutes=5,
     )
 
 
@@ -37,6 +47,10 @@ def test_save_and_load(db_engine: Engine) -> None:
         llm_model="qwen3:4b",
         metrics_interval_seconds=30,
         alert_preset="high",
+        uptime_interval_minutes=30,
+        uptime_failures=1,
+        crash_alert=False,
+        crash_wait_minutes=60,
     )
 
     save_settings(db_engine, settings)
@@ -75,9 +89,12 @@ def test_empty_strings_mean_not_set() -> None:
 
 def test_the_form_text_of_the_interval_is_a_number() -> None:
     # The settings form sends the text of each input.
-    settings = Settings.model_validate({"metrics_interval_seconds": "30"})
+    settings = Settings.model_validate(
+        {"metrics_interval_seconds": "30", "uptime_interval_minutes": "720"}
+    )
 
     assert settings.metrics_interval_seconds == 30
+    assert settings.uptime_interval_minutes == 720
 
 
 @pytest.mark.parametrize(
@@ -113,6 +130,15 @@ def test_the_form_text_of_the_interval_is_a_number() -> None:
         {"metrics_interval_seconds": "x"},
         {"alert_preset": "extreme"},
         {"alert_preset": 1},
+        # The uptime interval is one of 30 min, 1 h, 6 h, 12 h, 24 h.
+        {"uptime_interval_minutes": 0},
+        {"uptime_interval_minutes": 45},
+        {"uptime_interval_minutes": 2880},
+        {"uptime_failures": 0},
+        {"uptime_failures": 11},
+        {"crash_wait_minutes": 0},
+        {"crash_wait_minutes": 1441},
+        {"crash_alert": "maybe"},
     ],
 )
 def test_bad_values_fail(values: dict[str, Any]) -> None:
@@ -122,7 +148,12 @@ def test_bad_values_fail(values: dict[str, Any]) -> None:
 
 def test_the_upper_limits_save_and_load(db_engine: Engine) -> None:
     settings = Settings(
-        check_interval_hours=720, restart_count=100, restart_window_minutes=1440
+        check_interval_hours=720,
+        restart_count=100,
+        restart_window_minutes=1440,
+        uptime_interval_minutes=1440,
+        uptime_failures=10,
+        crash_wait_minutes=1440,
     )
 
     save_settings(db_engine, settings)
@@ -149,3 +180,11 @@ async def test_watch_settings_awaits_the_change_with_the_new_settings(
     task.cancel()
 
     assert changed.metrics_interval_seconds == 60
+
+
+@pytest.mark.parametrize(
+    ("minutes", "label"),
+    [(1, "1 min"), (30, "30 min"), (60, "1 h"), (90, "90 min"), (1440, "24 h")],
+)
+def test_minutes_label(minutes: int, label: str) -> None:
+    assert minutes_label(minutes) == label

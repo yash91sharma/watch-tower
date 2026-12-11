@@ -10,9 +10,13 @@ from wt.docker.types import (
     ContainerNotFoundError,
     DockerApi,
     DockerEvent,
+    EventAction,
 )
 
 log = logging.getLogger(__name__)
+
+# The events that do not change the container state (for the crash alert only).
+STATE_SAME_ACTIONS: frozenset[EventAction] = frozenset({"kill", "stop", "oom"})
 
 
 class DockerListener(Protocol):
@@ -34,6 +38,11 @@ async def handle_event(
 
     The listener gets the event, but not for excluded containers.
     """
+    if event.action in STATE_SAME_ACTIONS:
+        # The container state does not change: no inspect. Only for watched containers.
+        if listener is not None and inventory.get(event.name) is not None:
+            await listener.on_event(event)
+        return
     if event.action == "destroy":
         if inventory.remove(event.name, event.container_id):
             bus.publish(Topic.CONTAINER, {"name": event.name})

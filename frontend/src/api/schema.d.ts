@@ -568,6 +568,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/containers/{name}/health-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Health Config
+         * @description Save the overrides. The health worker uses them at its next tick (30 s).
+         */
+        put: operations["put_health_config_api_containers__name__health_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/containers/{name}/uptime-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Uptime Check
+         * @description Run the uptime check now. It counts like a scheduled check (it can notify).
+         */
+        post: operations["post_uptime_check_api_containers__name__uptime_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/containers/{name}/logs": {
         parameters: {
             query?: never;
@@ -959,7 +999,10 @@ export interface components {
             /** Containers */
             containers: components["schemas"]["ContainerConfig"][];
         };
-        /** ContainerConfig */
+        /**
+         * ContainerConfig
+         * @description The admin values of one container. Old files have no health fields (None).
+         */
         ContainerConfig: {
             /** Name */
             name: string;
@@ -967,6 +1010,16 @@ export interface components {
             release_source: string | null;
             /** Source Confirmed */
             source_confirmed: boolean;
+            /** Uptime Url */
+            uptime_url?: string | null;
+            /** Uptime Interval Minutes */
+            uptime_interval_minutes?: (30 | 60 | 360 | 720 | 1440) | null;
+            /** Uptime Failures */
+            uptime_failures?: number | null;
+            /** Crash Alert */
+            crash_alert?: boolean | null;
+            /** Crash Wait Minutes */
+            crash_wait_minutes?: number | null;
         };
         /** ContainerDetail */
         ContainerDetail: {
@@ -1000,6 +1053,8 @@ export interface components {
             update: components["schemas"]["UpdateOut"] | null;
             /** Events */
             events: components["schemas"]["EventOut"][];
+            health_config: components["schemas"]["HealthConfigOut"];
+            uptime: components["schemas"]["UptimeOut"] | null;
         };
         /**
          * ContainerEvent
@@ -1067,6 +1122,13 @@ export interface components {
             /** Containers Label */
             containers_label: string;
         };
+        /** CrashAlertOption */
+        CrashAlertOption: {
+            /** Value */
+            value: boolean | null;
+            /** Label */
+            label: string;
+        };
         /**
          * DockerEvent
          * @description The Docker connection state.
@@ -1087,7 +1149,7 @@ export interface components {
          * @description A health state change of a container.
          * @enum {string}
          */
-        EventKind: "became_unhealthy" | "recovered_health" | "restart_loop" | "recovered_loop";
+        EventKind: "became_unhealthy" | "recovered_health" | "restart_loop" | "recovered_loop" | "down" | "up" | "crashed" | "crash_recovered";
         /** EventOut */
         EventOut: {
             kind: components["schemas"]["EventKind"];
@@ -1139,6 +1201,46 @@ export interface components {
             /** Status */
             status: string;
         };
+        /**
+         * HealthConfigIn
+         * @description The overrides of one container. None: no URL, or the Settings default.
+         */
+        HealthConfigIn: {
+            /** Uptime Url */
+            uptime_url?: string | null;
+            /** Uptime Interval Minutes */
+            uptime_interval_minutes?: (30 | 60 | 360 | 720 | 1440) | null;
+            /** Uptime Failures */
+            uptime_failures?: number | null;
+            /** Crash Alert */
+            crash_alert?: boolean | null;
+            /** Crash Wait Minutes */
+            crash_wait_minutes?: number | null;
+        };
+        /**
+         * HealthConfigOut
+         * @description The overrides, with the options and default labels for the UI.
+         */
+        HealthConfigOut: {
+            /** Uptime Url */
+            uptime_url?: string | null;
+            /** Uptime Interval Minutes */
+            uptime_interval_minutes?: (30 | 60 | 360 | 720 | 1440) | null;
+            /** Uptime Failures */
+            uptime_failures?: number | null;
+            /** Crash Alert */
+            crash_alert?: boolean | null;
+            /** Crash Wait Minutes */
+            crash_wait_minutes?: number | null;
+            /** Interval Options */
+            interval_options: components["schemas"]["IntervalOption"][];
+            /** Failures Default Label */
+            failures_default_label: string;
+            /** Crash Alert Options */
+            crash_alert_options: components["schemas"]["CrashAlertOption"][];
+            /** Crash Wait Default Label */
+            crash_wait_default_label: string;
+        };
         /** HistoryOut */
         HistoryOut: {
             /**
@@ -1167,6 +1269,13 @@ export interface components {
             containers_updated: number;
             /** Errors */
             errors: components["schemas"]["FieldError"][];
+        };
+        /** IntervalOption */
+        IntervalOption: {
+            /** Minutes */
+            minutes: number | null;
+            /** Label */
+            label: string;
         };
         JsonValue: unknown;
         /** KeepaliveOut */
@@ -1638,6 +1747,27 @@ export interface components {
              * @enum {string}
              */
             alert_preset: "off" | "low" | "medium" | "high";
+            /**
+             * Uptime Interval Minutes
+             * @default 360
+             * @enum {integer}
+             */
+            uptime_interval_minutes: 30 | 60 | 360 | 720 | 1440;
+            /**
+             * Uptime Failures
+             * @default 3
+             */
+            uptime_failures: number;
+            /**
+             * Crash Alert
+             * @default true
+             */
+            crash_alert: boolean;
+            /**
+             * Crash Wait Minutes
+             * @default 5
+             */
+            crash_wait_minutes: number;
         };
         /** SettingsOut */
         SettingsOut: {
@@ -1647,6 +1777,8 @@ export interface components {
             metrics_intervals: number[];
             /** Alert Presets */
             alert_presets: components["schemas"]["AlertPresetOut"][];
+            /** Uptime Intervals */
+            uptime_intervals: components["schemas"]["UptimeIntervalOut"][];
         };
         /** SetupBeginIn */
         SetupBeginIn: {
@@ -1733,6 +1865,27 @@ export interface components {
             severity_reason: string;
             /** Release Notes */
             release_notes: string;
+        };
+        /** UptimeIntervalOut */
+        UptimeIntervalOut: {
+            /** Minutes */
+            minutes: number;
+            /** Label */
+            label: string;
+        };
+        /** UptimeOut */
+        UptimeOut: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "up" | "down";
+            /** Label */
+            label: string;
+            /** Detail */
+            detail: string | null;
+            /** Last Checked */
+            last_checked: string | null;
         };
         /**
          * VmOut
@@ -3085,6 +3238,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ContainerDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_health_config_api_containers__name__health_config_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HealthConfigIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthConfigOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    post_uptime_check_api_containers__name__uptime_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UptimeOut"];
                 };
             };
             /** @description Validation error */

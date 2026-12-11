@@ -67,3 +67,23 @@ async def test_no_subscriptions_sends_nothing_and_logs_nothing(
         await notify_health("web", EventKind.BECAME_UNHEALTHY, db_engine, ENV)
 
     assert "not sent" not in caplog.text
+
+
+async def test_the_detail_is_the_body(db_engine: Engine) -> None:
+    priv, pub, auth = make_subscriber()
+    save_subscription(db_engine, ENDPOINT, pub, auth, "Pixel", None)
+    with respx.mock:
+        route = respx.post(ENDPOINT).mock(return_value=httpx.Response(201))
+
+        await notify_health(
+            "web", EventKind.CRASHED, db_engine, ENV, detail="Exit code 3."
+        )
+
+    payload = json.loads(
+        decrypt_aes128gcm(route.calls.last.request.content, priv, auth)
+    )
+    assert payload == {
+        "title": "web crashed",
+        "body": "Exit code 3.",
+        "path": "/containers/web",
+    }

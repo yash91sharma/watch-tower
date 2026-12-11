@@ -4,6 +4,7 @@ import type {
   ContainerOut,
   ContainerUsage,
   GroupUsage,
+  HealthConfig,
   History,
   McpTokensState,
   NotificationsOut,
@@ -35,9 +36,36 @@ export function container(fields: Partial<ContainerOut> = {}): ContainerOut {
   };
 }
 
-/** The container detail: no update and no events. */
+/** The health config of a container with no overrides (the Settings defaults). */
+export function healthConfig(fields: Partial<HealthConfig> = {}): HealthConfig {
+  return {
+    uptime_url: null,
+    uptime_interval_minutes: null,
+    uptime_failures: null,
+    crash_alert: null,
+    crash_wait_minutes: null,
+    interval_options: [
+      { minutes: null, label: "Default (6 h)" },
+      { minutes: 30, label: "30 min" },
+      { minutes: 60, label: "1 h" },
+      { minutes: 360, label: "6 h" },
+      { minutes: 720, label: "12 h" },
+      { minutes: 1440, label: "24 h" },
+    ],
+    failures_default_label: "Default (3)",
+    crash_alert_options: [
+      { value: null, label: "Default (on)" },
+      { value: true, label: "On" },
+      { value: false, label: "Off" },
+    ],
+    crash_wait_default_label: "Default (5 min)",
+    ...fields,
+  };
+}
+
+/** The container detail: no update, no events and no uptime check. */
 export function containerDetail(fields: Partial<ContainerDetail> = {}): ContainerDetail {
-  return { ...container(), update: null, events: [], ...fields };
+  return { ...container(), update: null, events: [], health_config: healthConfig(), uptime: null, ...fields };
 }
 
 /** The settings: defaults, only the push token set. */
@@ -51,6 +79,10 @@ export function settingsOut(): SettingsOut {
       llm_model: null,
       metrics_interval_seconds: 10,
       alert_preset: "medium",
+      uptime_interval_minutes: 360,
+      uptime_failures: 3,
+      crash_alert: true,
+      crash_wait_minutes: 5,
     },
     secrets: { github_token: "not set", push_token: "set", llm_api_key: "not set", secret_key: "not set" },
     metrics_intervals: [5, 10, 15, 30, 60],
@@ -59,6 +91,13 @@ export function settingsOut(): SettingsOut {
       { key: "low", label: "Low", description: "Alerts only on severe load." },
       { key: "medium", label: "Medium", description: "Balanced home-lab alerts." },
       { key: "high", label: "High", description: "Sensitive alerts." },
+    ],
+    uptime_intervals: [
+      { minutes: 30, label: "30 min" },
+      { minutes: 60, label: "1 h" },
+      { minutes: 360, label: "6 h" },
+      { minutes: 720, label: "12 h" },
+      { minutes: 1440, label: "24 h" },
     ],
   };
 }

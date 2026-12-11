@@ -3,10 +3,12 @@
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
+import pytest
+
 from tests.factories import make_info
 from wt.db.models import EventKind
 from wt.docker.types import ContainerInfo, DockerEvent, EventAction
-from wt.health.state import HealthState, RestartWindow
+from wt.health.state import Crash, HealthState, RestartWindow
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 N = 3
@@ -233,3 +235,204 @@ def test_old_restarts_are_dropped() -> None:
     window.in_loop(T0 + timedelta(minutes=49 * 20, seconds=2), N, M)
 
     assert len(window.restart_times) == 1
+
+
+# Crash alert.
+
+X = timedelta(minutes=5)
+
+
+def die(at: timedelta = timedelta(0), code: int | None = 1) -> DockerEvent:
+    return DockerEvent("die", "id-1", "web", T0 + at, None, exit_code=code)
+
+
+def crashes(
+    state: HealthState, at: timedelta, wait: timedelta | None = X
+) -> list[Crash]:
+    return state.crashes(T0 + at, {"web": wait})
+
+
+def test_a_crash_with_no_start_in_x_minutes_gives_one_crash() -> None:
+    state = HealthState()
+    handle(state, event("start"))
+
+    assert handle(state, die(code=3)) == []
+
+    assert crashes(state, X - timedelta(seconds=1)) == []
+    assert crashes(state, X) == [Crash("web", exit_code=3, oom=False, wait=X)]
+    assert crashes(state, 2 * X) == []
+
+
+def test_a_start_after_the_crash_alert_gives_crash_recovered_once() -> None:
+    state = HealthState()
+    handle(state, die())
+    crashes(state, X)
+
+    assert handle(state, event("start", X + timedelta(minutes=1))) == [
+        EventKind.CRASH_RECOVERED
+    ]
+    assert handle(state, event("start", X + timedelta(minutes=2))) == []
+
+
+def test_a_start_in_x_minutes_cancels_the_crash() -> None:
+    state = HealthState()
+    handle(state, die())
+
+    assert handle(state, event("start", timedelta(seconds=10))) == []
+    assert crashes(state, X) == []
+
+
+@pytest.mark.parametrize("code", [0, None])
+def test_a_die_with_exit_code_0_or_no_code_is_no_crash(code: int | None) -> None:
+    state = HealthState()
+    handle(state, die(code=code))
+
+    assert crashes(state, X) == []
+
+
+@pytest.mark.parametrize("manual", ["kill", "stop"])
+def test_a_die_after_kill_or_stop_is_a_manual_stop(manual: EventAction) -> None:
+    state = HealthState()
+    handle(state, event(manual))
+
+    handle(state, die(timedelta(seconds=11), code=137))
+
+    assert crashes(state, X + timedelta(seconds=11)) == []
+
+
+def test_a_stop_after_the_die_cancels_the_crash() -> None:
+    state = HealthState()
+    handle(state, die(code=137))
+
+    handle(state, event("stop", timedelta(seconds=1)))
+
+    assert crashes(state, X) == []
+
+
+def test_a_kill_more_than_60_s_before_the_die_is_no_manual_stop() -> None:
+    # For example `docker kill -s HUP` to reload the config, and a crash later.
+    state = HealthState()
+    handle(state, event("kill"))
+
+    handle(state, die(timedelta(seconds=61), code=2))
+
+    assert crashes(state, X + timedelta(seconds=61)) == [
+        Crash("web", exit_code=2, oom=False, wait=X)
+    ]
+
+
+def test_a_start_clears_the_manual_stop() -> None:
+    state = HealthState()
+    handle(state, event("kill"))
+    handle(state, event("start", timedelta(seconds=5)))
+
+    handle(state, die(timedelta(seconds=10), code=1))
+
+    assert crashes(state, X + timedelta(seconds=10)) == [
+        Crash("web", exit_code=1, oom=False, wait=X)
+    ]
+
+
+def test_an_oom_before_the_die_marks_the_crash() -> None:
+    state = HealthState()
+    handle(state, event("oom"))
+    handle(state, die(code=137))
+
+    assert crashes(state, X) == [Crash("web", exit_code=137, oom=True, wait=X)]
+
+
+def test_an_oom_mark_is_for_the_next_die_only() -> None:
+    state = HealthState()
+    handle(state, event("oom"))
+    handle(state, die(code=137))
+    handle(state, event("start", timedelta(seconds=1)))
+
+    handle(state, die(timedelta(seconds=2), code=1))
+
+    assert crashes(state, X + timedelta(seconds=2)) == [
+        Crash("web", exit_code=1, oom=False, wait=X)
+    ]
+
+
+def test_no_crash_when_the_crash_alert_is_off() -> None:
+    state = HealthState()
+    handle(state, die())
+
+    assert crashes(state, X, wait=None) == []
+    assert state.crashes(T0 + X, {}) == []
+
+
+def test_each_container_uses_its_own_wait() -> None:
+    state = HealthState()
+    handle(state, die())
+
+    assert crashes(state, timedelta(minutes=1), wait=timedelta(minutes=1)) == [
+        Crash("web", exit_code=1, oom=False, wait=timedelta(minutes=1))
+    ]
+
+
+def test_a_crash_in_a_restart_loop_gives_both_changes_on_start() -> None:
+    state = HealthState()
+    handle(state, die())
+    crashes(state, X)
+
+    changes = restart_loop(state)
+
+    assert set(changes) == {EventKind.CRASH_RECOVERED, EventKind.RESTART_LOOP}
+
+
+def test_destroy_removes_a_crash() -> None:
+    state = HealthState()
+    handle(state, die())
+
+    handle(state, event("destroy", timedelta(seconds=1)))
+
+    assert crashes(state, X) == []
+
+
+def test_baseline_of_a_running_container_clears_the_crash() -> None:
+    # A start that WT did not see (Docker reconnect).
+    state = HealthState()
+    handle(state, die())
+    crashes(state, X)
+
+    state.baseline([make_info("web", docker_id="id-1", state="running")])
+
+    assert crashes(state, 2 * X) == []
+    assert handle(state, event("start", 2 * X)) == []
+
+
+def test_baseline_keeps_the_crash_of_a_container_that_is_not_running() -> None:
+    state = HealthState()
+    handle(state, die())
+
+    state.baseline([make_info("web", docker_id="id-1", state="exited")])
+
+    assert crashes(state, X) == [Crash("web", exit_code=1, oom=False, wait=X)]
+
+
+# Running: the uptime check runs only while the container runs.
+
+
+def test_running_follows_start_and_die() -> None:
+    state = HealthState()
+    assert state.running("web") is False
+
+    handle(state, event("start"))
+    assert state.running("web") is True
+
+    handle(state, die(timedelta(seconds=1)))
+    assert state.running("web") is False
+
+
+def test_baseline_sets_running_from_the_state() -> None:
+    state = HealthState()
+
+    state.baseline(
+        [
+            make_info("web", docker_id="id-1", state="running"),
+            make_info("db", docker_id="id-2", state="exited"),
+        ]
+    )
+
+    assert (state.running("web"), state.running("db")) == (True, False)

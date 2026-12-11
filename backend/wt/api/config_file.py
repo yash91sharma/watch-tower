@@ -18,9 +18,18 @@ from sqlmodel import Session
 from wt import clock
 from wt.api.deps import Ctx
 from wt.api.errors import FieldError, field_errors, validation_error
+from wt.api.health_config import HealthConfigIn, uptime_url_error
 from wt.api.settings import llm_url_error
 from wt.bus import Topic
-from wt.config import Settings, read_settings, write_settings
+from wt.config import (
+    CrashWaitMinutes,
+    Settings,
+    UptimeFailures,
+    UptimeInterval,
+    UptimeUrl,
+    read_settings,
+    write_settings,
+)
 from wt.db import LOCAL_HOST_ID, local_containers
 from wt.db.models import Container
 from wt.versions.source import SOURCE_PATTERN
@@ -35,11 +44,19 @@ Repo = Annotated[str, StringConstraints(pattern=SOURCE_PATTERN)]
 
 
 class ContainerConfig(BaseModel):
+    """The admin values of one container. Old files have no health fields (None)."""
+
     model_config = ConfigDict(extra="forbid")
 
     name: Annotated[str, StringConstraints(min_length=1, max_length=255)]
     release_source: Repo | None
     source_confirmed: bool
+    # The health check overrides (see HealthConfigIn).
+    uptime_url: UptimeUrl = None
+    uptime_interval_minutes: UptimeInterval | None = None
+    uptime_failures: UptimeFailures | None = None
+    crash_alert: bool | None = None
+    crash_wait_minutes: CrashWaitMinutes | None = None
 
 
 class ConfigFile(BaseModel):
@@ -69,10 +86,13 @@ def export_config(ctx: Ctx, response: Response) -> ConfigFile:
         format_version=FORMAT_VERSION,
         settings=settings,
         containers=[
-            ContainerConfig(
-                name=row.name,
-                release_source=row.release_source,
-                source_confirmed=row.source_confirmed,
+            ContainerConfig.model_validate(
+                {
+                    "name": row.name,
+                    "release_source": row.release_source,
+                    "source_confirmed": row.source_confirmed,
+                    **{key: getattr(row, key) for key in HealthConfigIn.model_fields},
+                }
             )
             for row in rows
         ],
@@ -116,12 +136,23 @@ def import_config(
             raise RequestValidationError(error.errors()) from None
         return _invalid_import(field_errors(error.errors()))
 
-    url_error = llm_url_error(config.settings.llm_url, ctx.env)
-    if url_error is not None:
+    url_errors = [
+        (("settings", "llm_url"), llm_url_error(config.settings.llm_url, ctx.env))
+    ]
+    url_errors += [
+        (
+            ("containers", str(index), "uptime_url"),
+            uptime_url_error(item.uptime_url, ctx.env),
+        )
+        for index, item in enumerate(config.containers)
+    ]
+    for location, url_error in url_errors:
+        if url_error is None:
+            continue
         if not dry_run:
-            raise validation_error((("settings", "llm_url"), url_error))
+            raise validation_error((location, url_error))
         return _invalid_import(
-            [FieldError(field="settings.llm_url", message=url_error)]
+            [FieldError(field=".".join(location), message=url_error)]
         )
 
     with Session(ctx.engine) as session:
@@ -144,6 +175,11 @@ def import_config(
             )
             row.release_source = item.release_source
             row.source_confirmed = item.source_confirmed
+            row.uptime_url = item.uptime_url
+            row.uptime_interval_minutes = item.uptime_interval_minutes
+            row.uptime_failures = item.uptime_failures
+            row.crash_alert = item.crash_alert
+            row.crash_wait_minutes = item.crash_wait_minutes
             session.add(row)
         session.commit()
     ctx.bus.publish(Topic.SETTINGS)

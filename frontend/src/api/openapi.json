@@ -2040,6 +2040,154 @@
         }
       }
     },
+    "/api/containers/{name}/health-config": {
+      "put": {
+        "tags": [
+          "containers"
+        ],
+        "summary": "Put Health Config",
+        "description": "Save the overrides. The health worker uses them at its next tick (30 s).",
+        "operationId": "put_health_config_api_containers__name__health_config_put",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HealthConfigIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthConfigOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/containers/{name}/uptime-check": {
+      "post": {
+        "tags": [
+          "containers"
+        ],
+        "summary": "Post Uptime Check",
+        "description": "Run the uptime check now. It counts like a scheduled check (it can notify).",
+        "operationId": "post_uptime_check_api_containers__name__uptime_check_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UptimeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/containers/{name}/logs": {
       "get": {
         "tags": [
@@ -3297,6 +3445,73 @@
           "source_confirmed": {
             "type": "boolean",
             "title": "Source Confirmed"
+          },
+          "uptime_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Url"
+          },
+          "uptime_interval_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "enum": [
+                  30,
+                  60,
+                  360,
+                  720,
+                  1440
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Interval Minutes"
+          },
+          "uptime_failures": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Failures"
+          },
+          "crash_alert": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crash Alert"
+          },
+          "crash_wait_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1440.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crash Wait Minutes"
           }
         },
         "additionalProperties": false,
@@ -3306,7 +3521,8 @@
           "release_source",
           "source_confirmed"
         ],
-        "title": "ContainerConfig"
+        "title": "ContainerConfig",
+        "description": "The admin values of one container. Old files have no health fields (None)."
       },
       "ContainerDetail": {
         "properties": {
@@ -3424,6 +3640,19 @@
             },
             "type": "array",
             "title": "Events"
+          },
+          "health_config": {
+            "$ref": "#/components/schemas/HealthConfigOut"
+          },
+          "uptime": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UptimeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -3442,7 +3671,9 @@
           "release_source",
           "source_confirmed",
           "update",
-          "events"
+          "events",
+          "health_config",
+          "uptime"
         ],
         "title": "ContainerDetail"
       },
@@ -3641,6 +3872,31 @@
         ],
         "title": "CountsOut"
       },
+      "CrashAlertOption": {
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "CrashAlertOption"
+      },
       "DockerEvent": {
         "properties": {
           "connected": {
@@ -3689,7 +3945,11 @@
           "became_unhealthy",
           "recovered_health",
           "restart_loop",
-          "recovered_loop"
+          "recovered_loop",
+          "down",
+          "up",
+          "crashed",
+          "crash_recovered"
         ],
         "title": "EventKind",
         "description": "A health state change of a container."
@@ -3823,6 +4083,184 @@
         ],
         "title": "Health"
       },
+      "HealthConfigIn": {
+        "properties": {
+          "uptime_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Url"
+          },
+          "uptime_interval_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "enum": [
+                  30,
+                  60,
+                  360,
+                  720,
+                  1440
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Interval Minutes"
+          },
+          "uptime_failures": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Failures"
+          },
+          "crash_alert": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crash Alert"
+          },
+          "crash_wait_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1440.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crash Wait Minutes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "HealthConfigIn",
+        "description": "The overrides of one container. None: no URL, or the Settings default."
+      },
+      "HealthConfigOut": {
+        "properties": {
+          "uptime_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Url"
+          },
+          "uptime_interval_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "enum": [
+                  30,
+                  60,
+                  360,
+                  720,
+                  1440
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Interval Minutes"
+          },
+          "uptime_failures": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Failures"
+          },
+          "crash_alert": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crash Alert"
+          },
+          "crash_wait_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1440.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crash Wait Minutes"
+          },
+          "interval_options": {
+            "items": {
+              "$ref": "#/components/schemas/IntervalOption"
+            },
+            "type": "array",
+            "title": "Interval Options"
+          },
+          "failures_default_label": {
+            "type": "string",
+            "title": "Failures Default Label"
+          },
+          "crash_alert_options": {
+            "items": {
+              "$ref": "#/components/schemas/CrashAlertOption"
+            },
+            "type": "array",
+            "title": "Crash Alert Options"
+          },
+          "crash_wait_default_label": {
+            "type": "string",
+            "title": "Crash Wait Default Label"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "interval_options",
+          "failures_default_label",
+          "crash_alert_options",
+          "crash_wait_default_label"
+        ],
+        "title": "HealthConfigOut",
+        "description": "The overrides, with the options and default labels for the UI."
+      },
       "HistoryOut": {
         "properties": {
           "range": {
@@ -3911,6 +4349,31 @@
           "errors"
         ],
         "title": "ImportResult"
+      },
+      "IntervalOption": {
+        "properties": {
+          "minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "minutes",
+          "label"
+        ],
+        "title": "IntervalOption"
       },
       "JsonValue": {},
       "KeepaliveOut": {
@@ -5119,6 +5582,37 @@
             ],
             "title": "Alert Preset",
             "default": "medium"
+          },
+          "uptime_interval_minutes": {
+            "type": "integer",
+            "enum": [
+              30,
+              60,
+              360,
+              720,
+              1440
+            ],
+            "title": "Uptime Interval Minutes",
+            "default": 360
+          },
+          "uptime_failures": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Uptime Failures",
+            "default": 3
+          },
+          "crash_alert": {
+            "type": "boolean",
+            "title": "Crash Alert",
+            "default": true
+          },
+          "crash_wait_minutes": {
+            "type": "integer",
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Crash Wait Minutes",
+            "default": 5
           }
         },
         "additionalProperties": false,
@@ -5147,6 +5641,13 @@
             },
             "type": "array",
             "title": "Alert Presets"
+          },
+          "uptime_intervals": {
+            "items": {
+              "$ref": "#/components/schemas/UptimeIntervalOut"
+            },
+            "type": "array",
+            "title": "Uptime Intervals"
           }
         },
         "type": "object",
@@ -5154,7 +5655,8 @@
           "values",
           "secrets",
           "metrics_intervals",
-          "alert_presets"
+          "alert_presets",
+          "uptime_intervals"
         ],
         "title": "SettingsOut"
       },
@@ -5395,6 +5897,72 @@
           "release_notes"
         ],
         "title": "UpdateOut"
+      },
+      "UptimeIntervalOut": {
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "title": "Minutes"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "minutes",
+          "label"
+        ],
+        "title": "UptimeIntervalOut"
+      },
+      "UptimeOut": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "up",
+              "down"
+            ],
+            "title": "State"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "last_checked": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Checked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "label",
+          "detail",
+          "last_checked"
+        ],
+        "title": "UptimeOut"
       },
       "VmOut": {
         "properties": {

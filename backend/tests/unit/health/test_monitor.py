@@ -16,6 +16,12 @@ from wt.db import LOCAL_HOST_ID
 from wt.db.models import Container, Event, EventKind
 from wt.docker.types import DockerEvent
 from wt.health.monitor import TICK_SECONDS, HealthMonitor, run_health
+from wt.health.uptime import (
+    DOWN_INTERVAL,
+    RETRY_DELAY,
+    START_GRACE,
+    CheckResult,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -156,7 +162,7 @@ async def test_on_change_gets_each_change(db_engine: Engine, clock: FakeClock) -
     add_container(db_engine)
     changes: list[tuple[str, EventKind]] = []
 
-    async def on_change(name: str, kind: EventKind) -> None:
+    async def on_change(name: str, kind: EventKind, detail: str | None) -> None:
         changes.append((name, kind))
 
     monitor = HealthMonitor(db_engine, Settings(), on_change=on_change)
@@ -192,7 +198,7 @@ async def test_a_failed_on_change_is_logged_and_the_event_is_saved(
 ) -> None:
     add_container(db_engine)
 
-    async def broken(name: str, kind: EventKind) -> None:
+    async def broken(name: str, kind: EventKind, detail: str | None) -> None:
         raise RuntimeError("notify failed")
 
     monitor = HealthMonitor(db_engine, Settings(), on_change=broken)
@@ -204,3 +210,293 @@ async def test_a_failed_on_change_is_logged_and_the_event_is_saved(
     assert event_rows(db_engine) == [("web", EventKind.BECAME_UNHEALTHY)]
     assert "The notification for web stopped with an error" in caplog.text
     assert "notify failed" in caplog.text
+
+
+# Crash alert.
+
+
+class Changes:
+    """Records each on_change call."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, EventKind, str | None]] = []
+
+    async def __call__(self, name: str, kind: EventKind, detail: str | None) -> None:
+        self.calls.append((name, kind, detail))
+
+
+def add_row(engine: Engine, row: Container) -> None:
+    with Session(engine) as session:
+        session.add(row)
+        session.commit()
+
+
+async def crash(monitor: HealthMonitor, clock: FakeClock, code: int = 3) -> None:
+    await monitor.on_event(DockerEvent("start", "id-1", "web", clock.now(), None))
+    await monitor.on_event(
+        DockerEvent("die", "id-1", "web", clock.now(), None, exit_code=code)
+    )
+
+
+async def test_a_crash_with_no_restart_gives_crashed_then_runs_again(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    add_container(db_engine)
+    changes = Changes()
+    monitor = HealthMonitor(db_engine, Settings(), on_change=changes)
+    await crash(monitor, clock)
+
+    clock.advance(timedelta(minutes=4).total_seconds())
+    await monitor.tick()
+    clock.advance(timedelta(minutes=1).total_seconds())
+    await monitor.tick()
+    await monitor.on_event(DockerEvent("start", "id-1", "web", clock.now(), None))
+
+    assert event_rows(db_engine) == [
+        ("web", EventKind.CRASHED),
+        ("web", EventKind.CRASH_RECOVERED),
+    ]
+    assert changes.calls == [
+        ("web", EventKind.CRASHED, "Exit code 3. It did not start in 5 min."),
+        ("web", EventKind.CRASH_RECOVERED, None),
+    ]
+
+
+async def test_the_crash_alert_uses_the_container_override(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    add_row(db_engine, Container(host_id=LOCAL_HOST_ID, name="web", crash_alert=False))
+    monitor = HealthMonitor(db_engine, Settings())
+    await crash(monitor, clock)
+
+    clock.advance(timedelta(hours=1).total_seconds())
+    await monitor.tick()
+
+    assert event_rows(db_engine) == []
+
+
+async def test_the_crash_alert_uses_the_new_settings(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    add_container(db_engine)
+    monitor = HealthMonitor(db_engine, Settings())
+    await crash(monitor, clock)
+
+    monitor.settings = Settings(crash_wait_minutes=1)
+    clock.advance(timedelta(minutes=1).total_seconds())
+    await monitor.tick()
+
+    assert event_rows(db_engine) == [("web", EventKind.CRASHED)]
+
+
+# Uptime check.
+
+URL = "http://web:8080/health"
+
+
+class FakeProbe:
+    """Gives the next result (ok or not) and records the URLs."""
+
+    def __init__(self, clock: FakeClock) -> None:
+        self.clock = clock
+        self.ok = True
+        self.urls: list[str] = []
+
+    async def __call__(self, url: str) -> CheckResult:
+        self.urls.append(url)
+        detail = "HTTP 200" if self.ok else "HTTP 502"
+        return CheckResult(ok=self.ok, detail=detail, time=self.clock.now())
+
+
+def set_url(engine: Engine, url: str | None, name: str = "web") -> None:
+    with Session(engine) as session:
+        row = session.exec(select(Container).where(Container.name == name)).first()
+        if row is None:
+            row = Container(host_id=LOCAL_HOST_ID, name=name)
+        row.uptime_url = url
+        session.add(row)
+        session.commit()
+
+
+async def uptime_monitor(
+    engine: Engine, clock: FakeClock, settings: Settings | None = None
+) -> tuple[HealthMonitor, FakeProbe, Changes]:
+    """A monitor with a running `web` that has URL, after the first tick."""
+    set_url(engine, URL)
+    fake, changes = FakeProbe(clock), Changes()
+    monitor = HealthMonitor(
+        engine, settings or Settings(), on_change=changes, probe=fake
+    )
+    monitor.on_sync([make_info(docker_id="id-1", state="running")])
+    await monitor.tick()
+    return monitor, fake, changes
+
+
+async def advance_and_tick(
+    monitor: HealthMonitor, clock: FakeClock, delta: timedelta
+) -> None:
+    clock.advance(delta.total_seconds())
+    await monitor.tick()
+
+
+async def test_a_new_url_is_checked_after_the_grace(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor, fake, _ = await uptime_monitor(db_engine, clock)
+    assert fake.urls == []
+    status = monitor.uptime_status("web")
+    assert status is not None
+    assert status.state == "pending"
+
+    await advance_and_tick(monitor, clock, START_GRACE)
+
+    assert fake.urls == [URL]
+    assert status.state == "up"
+    assert event_rows(db_engine) == []
+
+
+async def test_n_failures_give_down_then_a_success_gives_up(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor, fake, changes = await uptime_monitor(db_engine, clock)
+    fake.ok = False
+
+    await advance_and_tick(monitor, clock, START_GRACE)
+    await advance_and_tick(monitor, clock, RETRY_DELAY)
+    await advance_and_tick(monitor, clock, RETRY_DELAY)
+    fake.ok = True
+    await advance_and_tick(monitor, clock, DOWN_INTERVAL)
+
+    assert len(fake.urls) == 4
+    assert changes.calls == [
+        ("web", EventKind.DOWN, f"{URL}: HTTP 502"),
+        ("web", EventKind.UP, f"{URL}: HTTP 200"),
+    ]
+    assert event_rows(db_engine) == [("web", EventKind.DOWN), ("web", EventKind.UP)]
+
+
+async def test_the_interval_comes_from_the_settings(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor, fake, _ = await uptime_monitor(
+        db_engine, clock, Settings(uptime_interval_minutes=30)
+    )
+    await advance_and_tick(monitor, clock, START_GRACE)
+
+    await advance_and_tick(monitor, clock, timedelta(minutes=29))
+    assert len(fake.urls) == 1
+    await advance_and_tick(monitor, clock, timedelta(minutes=1))
+    assert len(fake.urls) == 2
+
+
+async def test_no_check_while_the_container_does_not_run(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor, fake, _ = await uptime_monitor(db_engine, clock)
+    await monitor.on_event(
+        DockerEvent("die", "id-1", "web", clock.now(), None, exit_code=0)
+    )
+
+    await advance_and_tick(monitor, clock, timedelta(hours=1))
+
+    assert fake.urls == []
+
+
+async def test_a_start_checks_again_after_the_grace(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor, fake, _ = await uptime_monitor(db_engine, clock)
+    await advance_and_tick(monitor, clock, START_GRACE)
+
+    await monitor.on_event(DockerEvent("start", "id-1", "web", clock.now(), None))
+    await advance_and_tick(monitor, clock, START_GRACE)
+
+    assert len(fake.urls) == 2
+
+
+async def test_a_removed_url_stops_the_check(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor, fake, _ = await uptime_monitor(db_engine, clock)
+
+    set_url(db_engine, None)
+    await advance_and_tick(monitor, clock, START_GRACE)
+
+    assert fake.urls == []
+    assert monitor.uptime_status("web") is None
+
+
+async def test_a_changed_url_starts_a_new_check(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor, _, _ = await uptime_monitor(db_engine, clock)
+    await advance_and_tick(monitor, clock, START_GRACE)
+
+    set_url(db_engine, "http://web:8080/other")
+    await monitor.tick()
+    status = monitor.uptime_status("web")
+
+    assert status is not None
+    assert (status.url, status.state) == ("http://web:8080/other", "pending")
+
+
+async def test_check_now_probes_at_once_and_counts(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor, fake, changes = await uptime_monitor(
+        db_engine, clock, Settings(uptime_failures=1)
+    )
+    fake.ok = False
+
+    status = await monitor.check_now("web")
+
+    assert status is not None
+    assert status.state == "down"
+    assert fake.urls == [URL]
+    assert changes.calls == [("web", EventKind.DOWN, f"{URL}: HTTP 502")]
+
+
+async def test_check_now_uses_a_url_that_the_tick_did_not_see(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor, fake, _ = await uptime_monitor(db_engine, clock)
+    set_url(db_engine, "http://web:8080/new")
+
+    status = await monitor.check_now("web")
+
+    assert status is not None
+    assert fake.urls == ["http://web:8080/new"]
+
+
+async def test_check_now_with_no_url_or_not_running_gives_none(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor, fake, _ = await uptime_monitor(db_engine, clock)
+    set_url(db_engine, None, name="db")
+    monitor.on_sync(
+        [
+            make_info(docker_id="id-1", state="exited"),
+            make_info("db", docker_id="id-2", state="running"),
+        ]
+    )
+
+    assert await monitor.check_now("web") is None
+    assert await monitor.check_now("db") is None
+    assert await monitor.check_now("ghost") is None
+    assert fake.urls == []
+
+
+async def test_a_container_that_wt_does_not_watch_now_loses_its_check(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor, fake, _ = await uptime_monitor(db_engine, clock)
+    with Session(db_engine) as session:
+        row = session.exec(select(Container).where(Container.name == "web")).one()
+        row.enabled = False
+        session.add(row)
+        session.commit()
+
+    await advance_and_tick(monitor, clock, START_GRACE)
+
+    assert monitor.uptime_status("web") is None
+    assert fake.urls == []

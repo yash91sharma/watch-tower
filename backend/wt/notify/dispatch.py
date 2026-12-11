@@ -54,11 +54,12 @@ async def notify_health(
     engine: Engine,
     env: Env,
     bus: Bus | None = None,
+    detail: str | None = None,
 ) -> None:
     """Record and send one Web Push message for a health change."""
     status = await _record_and_send(
         kind=NotificationKind.HEALTH,
-        message=health_message(name, kind),
+        message=health_message(name, kind, detail),
         engine=engine,
         env=env,
         bus=bus,

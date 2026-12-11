@@ -1,12 +1,16 @@
 """Tests for wt.notify.messages (text snapshots)."""
 
+from datetime import timedelta
+
 import pytest
 
 from wt.db.models import EventKind, Severity, SummaryStatus
+from wt.health.state import Crash
 from wt.notify.messages import (
     Message,
     Priority,
     UpdateInfo,
+    crash_detail,
     digest_message,
     health_message,
     push_test_message,
@@ -78,6 +82,10 @@ def test_digest_with_no_critical_update() -> None:
         (EventKind.RESTART_LOOP, "web restarts in a loop", "high"),
         (EventKind.RECOVERED_HEALTH, "web is healthy again", "default"),
         (EventKind.RECOVERED_LOOP, "web does not restart now", "default"),
+        (EventKind.DOWN, "web is down", "high"),
+        (EventKind.UP, "web is up again", "default"),
+        (EventKind.CRASHED, "web crashed", "high"),
+        (EventKind.CRASH_RECOVERED, "web runs again", "default"),
     ],
 )
 def test_health_messages(kind: EventKind, title: str, priority: Priority) -> None:
@@ -89,6 +97,34 @@ def test_health_messages(kind: EventKind, title: str, priority: Priority) -> Non
         path="/containers/web",
         priority=priority,
     )
+
+
+def test_a_health_message_with_a_detail_has_it_as_the_body() -> None:
+    message = health_message("web", EventKind.DOWN, "http://web:8080/health: HTTP 502")
+
+    assert message == Message(
+        title="web is down",
+        body="http://web:8080/health: HTTP 502",
+        path="/containers/web",
+        priority="high",
+    )
+
+
+@pytest.mark.parametrize(
+    ("crash", "text"),
+    [
+        (
+            Crash("web", exit_code=3, oom=False, wait=timedelta(minutes=5)),
+            "Exit code 3. It did not start in 5 min.",
+        ),
+        (
+            Crash("web", exit_code=137, oom=True, wait=timedelta(minutes=60)),
+            "Exit code 137. It did not start in 1 h. Out of memory.",
+        ),
+    ],
+)
+def test_crash_detail(crash: Crash, text: str) -> None:
+    assert crash_detail(crash) == text
 
 
 def test_utf8_title_url_encoded_path_and_short_body() -> None:

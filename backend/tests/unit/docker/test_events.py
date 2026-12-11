@@ -153,3 +153,33 @@ async def test_listener_gets_events_but_not_for_excluded_containers(
         ("start", "web"),
         ("destroy", "web"),
     ]
+
+
+@pytest.mark.parametrize("action", ["kill", "stop", "oom"])
+async def test_kill_stop_and_oom_go_to_the_listener_with_no_inspect(
+    db_engine: Engine, action: EventAction
+) -> None:
+    synced, inventory, bus = FakeDocker(), Inventory(db_engine), Bus()
+    synced.add(WEB)
+    await inventory.sync_all(synced)
+    # An empty Docker: an inspect finds no container, so the event would be skipped.
+    docker = FakeDocker()
+    subscription = bus.subscribe()
+    listener = RecordingListener()
+
+    await handle_event(event(action), docker, inventory, bus, listener)
+
+    assert [item.action for item in listener.events] == [action]
+    # The container state does not change, so no `container` message.
+    assert subscription.empty()
+
+
+async def test_kill_of_a_container_that_wt_does_not_watch_is_skipped(
+    db_engine: Engine,
+) -> None:
+    docker, inventory, bus = FakeDocker(), Inventory(db_engine), Bus()
+    listener = RecordingListener()
+
+    await handle_event(event("kill"), docker, inventory, bus, listener)
+
+    assert listener.events == []

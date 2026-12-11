@@ -184,6 +184,41 @@ ModelName = Annotated[str, StringConstraints(max_length=200)]
 MetricsIntervalValue = Literal[5, 10, 15, 30, 60]
 METRICS_INTERVALS: tuple[int, ...] = get_args(MetricsIntervalValue)
 MetricsInterval = Annotated[MetricsIntervalValue, BeforeValidator(_text_to_int)]
+# The uptime check intervals that the admin can select (minutes): 30 min to 24 h.
+UptimeIntervalValue = Literal[30, 60, 360, 720, 1440]
+UPTIME_INTERVALS: tuple[int, ...] = get_args(UptimeIntervalValue)
+UptimeInterval = Annotated[UptimeIntervalValue, BeforeValidator(_text_to_int)]
+# The ranges of the other health check values. The container overrides use them too.
+UptimeFailures = Annotated[int, Field(ge=1, le=10)]
+CrashWaitMinutes = Annotated[int, Field(ge=1, le=1440)]
+
+
+def _uptime_url(value: str) -> str:
+    """An http or https URL with no user name, password or fragment. A query is allowed."""
+    if parse_http_url(value, allow_query=True) is None:
+        raise ValueError("Give an http or https URL with no user name or password")
+    return value
+
+
+def _strip_or_none(value: object) -> object:
+    """Strip a text. An empty text is None."""
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
+_UptimeUrlText = Annotated[
+    str, StringConstraints(max_length=500), AfterValidator(_uptime_url)
+]
+# The URL of an uptime check. Empty or None: no check.
+UptimeUrl = Annotated[_UptimeUrlText | None, BeforeValidator(_strip_or_none)]
+
+
+def minutes_label(minutes: int) -> str:
+    """The UI text of a time in minutes: "30 min", or "6 h" for whole hours."""
+    if minutes % 60 == 0:
+        return f"{minutes // 60} h"
+    return f"{minutes} min"
 
 
 class Settings(BaseModel):
@@ -203,6 +238,12 @@ class Settings(BaseModel):
     metrics_interval_seconds: MetricsInterval = 10
     # Resource anomaly alert sensitivity preset (off, low, medium, high).
     alert_preset: AlertPreset = "medium"
+    # Uptime check defaults: the interval, and N failures in a row before "down".
+    uptime_interval_minutes: UptimeInterval = 360
+    uptime_failures: UptimeFailures = 3
+    # Crash alert defaults: on or off, and X minutes to wait for a restart.
+    crash_alert: bool = True
+    crash_wait_minutes: CrashWaitMinutes = 5
 
 
 def read_settings(session: Session) -> Settings:
