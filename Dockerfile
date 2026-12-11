@@ -44,7 +44,9 @@ LABEL org.opencontainers.image.source="https://github.com/yash91sharma/watch-tow
 # Install the Debian security fixes that the base image does not have yet (for example,
 # zlib1g CVE-2026-76844 and CVE-2026-85091).
 # WT does not need pip or the ensurepip wheel at run time. Their vendored packages
-# (urllib3, msgpack) had CVEs.
+# (urllib3, msgpack) had CVEs. Keep `python -m pip uninstall`: it writes the .pyc files of
+# the stdlib modules that it uses (urllib, http, ssl). Then the HEALTHCHECK command uses
+# about 40 ms of CPU, not 170 ms.
 RUN apt-get update \
     && apt-get upgrade --yes --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
@@ -54,6 +56,10 @@ RUN apt-get update \
     && install -d -o wt -g wt -m 700 /data
 COPY --from=backend /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:${PATH}" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# glibc can give each thread (asyncio.to_thread, FastAPI sync routes) its own malloc arena.
+# Each arena keeps freed memory. 2 arenas use less memory, and the GIL makes the threads
+# take turns anyway.
+ENV MALLOC_ARENA_MAX=2
 WORKDIR /app
 USER wt
 EXPOSE 8000

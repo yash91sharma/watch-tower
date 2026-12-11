@@ -173,17 +173,34 @@ def _load_snapshot(
     cores: int,
     rules: PresetRules,
 ) -> _Snapshot:
+    """Load the alert inputs: 24 h of 1-minute rows, the active and the resolved alerts.
+
+    The 24 h of container rows are many (1,440 rows for each container). So WT reads them
+    one at a time. Of each row, it keeps only the CPU and memory values for the
+    baselines. It keeps the full row only for the alert and growth windows, and the last
+    row of each container.
+    """
     start = now - LOOKBACK
+    window_start = now - timedelta(minutes=rules.trigger_minutes)
+    growth_start = now - MEM_GROWTH_WINDOW
+    keep_start = min(window_start, growth_start)
     with Session(engine) as session:
         vm_rows = session.exec(
             select_samples(VmSample, MetricTier.MINUTE, start, now).where(
                 VmSample.host_id == LOCAL_HOST_ID
             )
         ).all()
+        latest_vm = vm_rows[-1] if vm_rows else None
+        vm_mem_total = latest_vm.mem_total if latest_vm is not None else 0
+        vm_mem_used = latest_vm.mem_used if latest_vm is not None else 0
+
         running = _running_containers(session, inventory)
+        cpu_by_id: dict[int, list[float | None]] = {cid: [] for cid in running}
+        mem_by_id: dict[int, list[float | None]] = {cid: [] for cid in running}
+        recent_by_id: dict[int, list[_ContainerPoint]] = {cid: [] for cid in running}
+        last_by_id: dict[int, _ContainerPoint] = {}
         sample_rows = (
-            session.connection()
-            .execute(
+            session.connection().execute(
                 sa_select(
                     col(ContainerSample.container_id),
                     col(ContainerSample.time),
@@ -201,43 +218,38 @@ def _load_snapshot(
                 )
                 .order_by(col(ContainerSample.time))
             )
-            .all()
             if running
             else ()
         )
+        for (
+            cid,
+            sample_time,
+            cpu_pct,
+            mem_used,
+            mem_limit,
+            disk_read,
+            disk_write,
+        ) in sample_rows:
+            point = (sample_time, cpu_pct, mem_used, mem_limit, disk_read, disk_write)
+            cpu_by_id[cid].append(cores_used(cpu_pct, cores) if cores > 0 else None)
+            mem_by_id[cid].append(
+                _pct(mem_used, mem_limit) if 0 < mem_limit < vm_mem_total else None
+            )
+            if sample_time >= keep_start:
+                recent_by_id[cid].append(point)
+            last_by_id[cid] = point
         active = {row.alert_key: row for row in active_alerts(session)}
         last_resolved = _last_resolved(session, now)
 
-    latest_vm = vm_rows[-1] if vm_rows else None
-    vm_mem_total = latest_vm.mem_total if latest_vm is not None else 0
-    vm_mem_used = latest_vm.mem_used if latest_vm is not None else 0
-
-    per_container: dict[int, list[_ContainerPoint]] = {cid: [] for cid in running}
-    for (
-        cid,
-        sample_time,
-        cpu_pct,
-        mem_used,
-        mem_limit,
-        disk_read,
-        disk_write,
-    ) in sample_rows:
-        per_container[cid].append(
-            (sample_time, cpu_pct, mem_used, mem_limit, disk_read, disk_write)
-        )
-
-    window_start = now - timedelta(minutes=rules.trigger_minutes)
-    growth_start = now - MEM_GROWTH_WINDOW
     cpu_cores: dict[str, list[float | None]] = {}
     mem_pct: dict[str, list[float | None]] = {}
     windows: list[ContainerMetricsWindow] = []
     for cid, (name, app) in running.items():
-        rows = per_container[cid]
-        cpu_cores[name] = [cores_used(r[1], cores) if cores > 0 else None for r in rows]
-        mem_pct[name] = [
-            _pct(r[2], r[3]) if 0 < r[3] < vm_mem_total else None for r in rows
-        ]
-        if rows:
+        cpu_cores[name] = cpu_by_id[cid]
+        mem_pct[name] = mem_by_id[cid]
+        if cid in last_by_id:
+            # With no recent row, the window uses the last row (see _container_window).
+            rows = recent_by_id[cid] or [last_by_id[cid]]
             windows.append(
                 _container_window(name, app, rows, window_start, growth_start)
             )

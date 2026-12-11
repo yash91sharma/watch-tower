@@ -15,7 +15,7 @@ from sqlalchemy import Engine, Integer, inspect, text
 from sqlmodel.sql.sqltypes import AutoString
 
 from wt.db.engine import create_db_engine
-from wt.db.migrate import alembic_config, render_item, upgrade
+from wt.db.migrate import alembic_config, head_revision, render_item, upgrade
 from wt.db.models import UTCDateTime, metadata
 
 
@@ -47,6 +47,41 @@ def test_foreign_keys_are_on_after_upgrade(empty_engine: Engine) -> None:
 
     with empty_engine.connect() as conn:
         assert conn.execute(text("PRAGMA foreign_keys")).scalar_one() == 1
+
+
+def test_head_revision_is_the_alembic_head() -> None:
+    assert head_revision() == head()
+
+
+def test_each_migration_file_name_starts_with_its_revision() -> None:
+    """head_revision() reads the file names, so each name must give its revision."""
+    script = ScriptDirectory.from_config(alembic_config())
+
+    for rev in script.walk_revisions():
+        assert rev.path is not None
+        assert Path(rev.path).name.startswith(f"{rev.revision}_"), rev.path
+
+
+def test_a_start_at_head_does_not_import_alembic(empty_engine: Engine) -> None:
+    """Alembic uses about 6 MiB of memory. WT needs it only when the DB is old."""
+    upgrade(empty_engine)
+    data_dir = Path(str(empty_engine.url.database)).parent
+    code = (
+        "import sys, pathlib, wt.main, wt.cli\n"
+        "from wt.db import open_db\n"
+        f"open_db(pathlib.Path({str(data_dir)!r})).dispose()\n"
+        "print(sorted(m for m in sys.modules if m.split('.')[0] in ('alembic', 'mako')))"
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).parents[3],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert result.stdout.strip() == "[]"
 
 
 def test_upgrade_twice_changes_nothing(empty_engine: Engine) -> None:

@@ -52,6 +52,11 @@ def test_the_image_config(image: dict[str, Any]) -> None:
     )
 
 
+def test_glibc_keeps_few_malloc_arenas(image: dict[str, Any]) -> None:
+    """Each worker thread can get its own glibc arena, which keeps freed memory."""
+    assert "MALLOC_ARENA_MAX=2" in image["Env"]
+
+
 def test_the_image_has_the_frontend_the_bytecode_and_a_data_dir(
     image: dict[str, Any],
 ) -> None:

@@ -182,3 +182,38 @@ async def test_the_snapshot_of_vm_containers_and_alerts(
         ("vm:cpu", active_id)
     ]
     assert snapshot.last_resolved == {"vm:memory": now - 10 * minute}
+
+
+async def test_a_container_with_only_old_rows_uses_its_last_row(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    """No row in the alert window or the growth window: the window uses the last row."""
+    docker = FakeDocker()
+    docker.add(make_info("old"))
+    inventory = Inventory(db_engine)
+    await inventory.sync_all(docker)
+    now = clock.now().replace(second=0, microsecond=0)
+    minute = timedelta(minutes=1)
+    with Session(db_engine) as session:
+        old = _container_id(session, "old")
+        session.add(_vm(now - minute, 0))
+        session.add(_sample(old, now - 120 * minute, 4.0, 100 * MIB, GIB))
+        session.add(_sample(old, now - 90 * minute, 8.0, 300 * MIB, GIB))
+        session.commit()
+
+    snapshot = _load_snapshot(db_engine, inventory, now, CORES, RULES)
+
+    assert snapshot.container_cpu_cores == {
+        "old": [4.0 / 100 * CORES, 8.0 / 100 * CORES]
+    }
+    assert snapshot.windows == [
+        ContainerMetricsWindow(
+            name="old",
+            app_label="old",
+            cpu_percent=8.0,
+            cpu_baseline=None,
+            mem_bytes=300 * MIB,
+            mem_growth_bytes=0,
+            disk_io_bps=150.0,
+        )
+    ]
