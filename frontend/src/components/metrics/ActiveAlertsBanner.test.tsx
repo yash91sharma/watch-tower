@@ -58,3 +58,30 @@ describe("ActiveAlertsBanner", () => {
     expect(screen.getByText("VM disk space high")).toBeInTheDocument();
   });
 });
+
+it("all text keeps the full alert color (an opacity under 1 fails the contrast check)", () => {
+  const { container } = render(
+    <MemoryRouter>
+      <ActiveAlertsBanner
+        alerts={[
+          {
+            id: 1,
+            alert_key: "vm:disk",
+            kind: "vm_disk",
+            severity: "normal",
+            trigger: "threshold",
+            title: "VM disk space high",
+            message: "VM disk is 86% full.",
+            detail: "VM disk is 86% full (limit 85%).",
+            app_label: null,
+            container_name: null,
+            path: null,
+            started_at: "2026-01-01T00:00:00Z",
+          },
+        ]}
+      />
+    </MemoryRouter>,
+  );
+
+  expect(container.querySelectorAll('[class*="opacity-"]')).toHaveLength(0);
+});

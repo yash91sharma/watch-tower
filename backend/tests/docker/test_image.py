@@ -165,12 +165,15 @@ def test_only_data_and_tmp_are_writable(running: str) -> None:
 
 
 def test_the_built_js_and_css_have_gzip_copies(image: dict[str, Any]) -> None:
-    """WT sends the gzip copy to browsers that accept it (wt.api.static)."""
+    """WT sends the gzip copy to browsers that accept it (wt.api.static).
+
+    The Dockerfile compresses only the files over 1 KiB. WT sends a smaller file as it is.
+    """
     assert image
     code = (
         "import wt.api.static as s;"
         "files = [f for f in (s.STATIC_DIR / 'assets').iterdir()"
-        " if f.suffix in ('.js', '.css')];"
+        " if f.suffix in ('.js', '.css') and f.stat().st_size > 1024];"
         "print(bool(files), all(f.with_name(f.name + '.gz').is_file() for f in files))"
     )
     assert run_python(code) == "True True"

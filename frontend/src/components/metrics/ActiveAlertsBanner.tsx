@@ -27,12 +27,12 @@ export function ActiveAlertsBanner({ alerts }: { alerts: ResourceAlert[] }) {
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-semibold">{alert.title}</p>
-                <span className="text-xs opacity-90">
+                <span className="text-xs">
                   Started <RelativeTime iso={alert.started_at} />
                 </span>
               </div>
               <p className="break-words">{alert.message}</p>
-              <p className="text-xs opacity-90 break-words">
+              <p className="text-xs break-words">
                 {alert.detail}
                 {alert.path && (
                   <>

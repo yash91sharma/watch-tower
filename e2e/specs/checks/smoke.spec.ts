@@ -52,6 +52,8 @@ test.describe("logged in", () => {
     const name = group.getByRole("link", { name: "wt_test_e2e_healthy", exact: true });
     await expect(name).toBeVisible();
     const scroller = group.locator('[data-slot="table-container"]');
+    // Other host projects can come before the E2E group: scroll the page to the table first.
+    await scroller.scrollIntoViewIfNeeded();
     await scroller.evaluate((element) => {
       element.scrollLeft = element.scrollWidth;
     });
