@@ -174,7 +174,7 @@ function AppList({
                 onChange={(event) => {
                   onSortChange(event.target.value as OverviewSort);
                 }}
-                className="rounded-md border bg-background px-1.5 py-0.5 text-xs text-foreground"
+                className="rounded-md border bg-background px-1.5 py-0.5 text-xs text-foreground pointer-coarse:h-10 pointer-coarse:px-2 pointer-coarse:text-sm"
               >
                 <option value="name">Name</option>
                 <option value="cpu">CPU</option>

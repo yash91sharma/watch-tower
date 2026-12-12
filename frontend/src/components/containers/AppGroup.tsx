@@ -45,7 +45,7 @@ export function AppGroup({ label, count, open, onToggle, sums, update, headingLe
             aria-expanded={open}
             aria-controls={`${id}-body`}
             onClick={onToggle}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-muted active:bg-muted pointer-coarse:py-3"
           >
             <ChevronRight aria-hidden className={cn("size-4 text-muted-foreground transition-transform", open && "rotate-90")} />
             {label}

@@ -268,3 +268,36 @@ test("reauth-required 403 opens confirmation dialog and retries add and remove p
 
   expect(await section.findByText("No passkeys saved.")).toBeInTheDocument();
 });
+
+test("each passkey row keeps its text on the left and Remove on the right", async () => {
+  stubBrowserPasskeys({ supported: false });
+  const passkey = (id: number, label: string): PasskeyItem => ({
+    id,
+    credential_id: `cred-${String(id)}`,
+    label,
+    rp_id: "wt.example.com",
+    backed_up: true,
+    created: "2026-12-01T10:00:00Z",
+    last_used: "2026-12-02T11:00:00Z",
+  });
+  server.use(
+    http.get("*/api/passkeys", () =>
+      HttpResponse.json({
+        rp_id: "wt.example.com",
+        user_id: "MDEyMzQ1Njc4OWFiY2RlZg",
+        passkeys: [passkey(1, "macbookpro14"), passkey(2, "a-very-long-passkey-name-for-a-phone")],
+      }),
+    ),
+  );
+  renderRoute("/settings");
+
+  const section = within(await screen.findByRole("region", { name: "Passkeys" }));
+  for (const label of ["macbookpro14", "a-very-long-passkey-name-for-a-phone"]) {
+    const remove = await section.findByRole("button", { name: `Remove ${label}` });
+    const row = remove.closest("li");
+    // No wrap: Remove does not move under the text on a narrow screen. The text wraps.
+    expect(row).not.toHaveClass("flex-wrap");
+    expect(remove.parentElement).toHaveClass("shrink-0");
+    expect(section.getByText(label).closest("li > div")).toHaveClass("min-w-0", "flex-1");
+  }
+});

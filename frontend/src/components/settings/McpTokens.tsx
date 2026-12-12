@@ -185,7 +185,7 @@ function McpTokensBody({ state }: { state: McpTokensState }) {
                 <label className="flex items-center gap-1.5 text-xs">
                   <input
                     type="checkbox"
-                    className="size-4 accent-primary"
+                    className="size-4 accent-primary pointer-coarse:size-5"
                     aria-label={`Allow logs for ${item.label}`}
                     checked={item.allow_logs}
                     disabled={toggleLogs.isPending}

@@ -131,7 +131,7 @@ export function MetricChart({
           onChange={(event) => {
             setRange(event.target.value as RangeKey);
           }}
-          className="rounded-md border bg-background px-1 py-0.5 text-xs"
+          className="rounded-md border bg-background px-1 py-0.5 text-xs pointer-coarse:h-10 pointer-coarse:px-2 pointer-coarse:text-sm"
         >
           {ranges.map((item) => (
             <option key={item.key} value={item.key}>

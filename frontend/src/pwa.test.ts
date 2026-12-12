@@ -68,3 +68,15 @@ test("the service worker caches the app shell only and never /api", () => {
   expect(existsSync(publicFile("push-sw.js"))).toBe(true);
   expect(pngSize("badge-96.png")).toBe("96x96");
 });
+
+test("the page can use the full screen, and the CSS keeps the content out of the safe areas", () => {
+  const html = readFileSync(join(process.cwd(), "index.html"), "utf8");
+  const css = readFileSync(join(process.cwd(), "src", "index.css"), "utf8");
+
+  expect(html).toContain('<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />');
+  // The height of the bottom tab bar on a phone, with the safe area of the gesture bar.
+  expect(css).toContain("@utility pb-tabbar");
+  expect(css).toContain("@utility bottom-tabbar");
+  // The app shows its own tap colors, not the grey flash of the browser.
+  expect(css).toContain("-webkit-tap-highlight-color: transparent");
+});

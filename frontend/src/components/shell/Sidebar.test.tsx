@@ -120,3 +120,37 @@ test("a click on a group name collapses its containers, and the browser keeps th
   // The sidebar keeps its collapsed groups apart from the pages.
   expect(localStorage.getItem("wt.sidebarCollapsedGroups")).toBe('["media"]');
 });
+
+test("on a small screen the sidebar is a drawer over the page, and the backdrop or Escape closes it", async () => {
+  const user = userEvent.setup();
+  renderRoute("/settings");
+  await screen.findByRole("heading", { level: 1, name: "Settings" });
+
+  await user.click(toggle());
+  const nav = await sidebar();
+  expect(nav.closest("aside")).toHaveClass("max-md:fixed", "max-md:inset-y-0", "max-md:left-0");
+  // The rows are tall enough to tap.
+  expect(within(nav).getByRole("link", { name: "plex" })).toHaveClass("pointer-coarse:py-2.5");
+  expect(within(nav).getByRole("button", { name: "media" })).toHaveClass("pointer-coarse:py-2");
+
+  await user.click(screen.getByRole("button", { name: "Close sidebar" }));
+  expect(screen.queryByRole("navigation", { name: "Container list" })).not.toBeInTheDocument();
+
+  await user.click(toggle());
+  await sidebar();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("navigation", { name: "Container list" })).not.toBeInTheDocument();
+  expect(localStorage.length).toBe(0);
+});
+
+test("on a large screen Escape does not close the sidebar, and other keys never close it", async () => {
+  setDesktop(true);
+  const user = userEvent.setup();
+  renderRoute("/settings");
+  await sidebar();
+
+  await user.keyboard("{Escape}");
+  await user.keyboard("a");
+
+  expect(await sidebar()).toBeInTheDocument();
+});

@@ -32,7 +32,7 @@ export function CheckboxField({
       <input
         id={id}
         type="checkbox"
-        className="size-4 accent-primary"
+        className="size-4 accent-primary pointer-coarse:size-5"
         checked={checked}
         onChange={(event) => {
           onChange(event.target.checked);
@@ -68,7 +68,7 @@ export function SelectField({
         onChange={(event) => {
           onChange(event.target.value);
         }}
-        className="h-8 rounded-lg border bg-background px-2 text-sm"
+        className="h-8 rounded-lg border bg-background px-2 text-sm pointer-coarse:h-11 pointer-coarse:px-3 pointer-coarse:text-base"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value}>

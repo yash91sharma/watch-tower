@@ -65,7 +65,7 @@ export function LogsPage() {
           <label className="flex items-center gap-2">
             Tail
             <select
-              className="h-8 rounded-lg border bg-transparent px-2"
+              className="h-8 rounded-lg border bg-transparent px-2 pointer-coarse:h-11"
               value={tail}
               onChange={(event) => {
                 setTail(Number(event.target.value));

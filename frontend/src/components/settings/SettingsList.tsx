@@ -33,7 +33,10 @@ export function InlineAddForm({
   );
 }
 
-/** One row in a Settings item list: label, optional badges, timestamps, extra actions and Remove. */
+/**
+ * One row in a Settings item list: label, optional badges, timestamps, extra actions and Remove.
+ * The text is on the left and wraps. The buttons stay on the right, on each screen size.
+ */
 export function SettingsItemRow({
   label,
   created,
@@ -52,10 +55,10 @@ export function SettingsItemRow({
   onRemove: () => void;
 }) {
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 px-3 py-2">
-      <div className="space-y-0.5">
+    <li className="flex items-center justify-between gap-3 px-3 py-2">
+      <div className="min-w-0 flex-1 space-y-0.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium">{label}</span>
+          <span className="font-medium break-all">{label}</span>
           {meta}
         </div>
         <p className="text-xs text-muted-foreground">
@@ -68,7 +71,7 @@ export function SettingsItemRow({
           )}
         </p>
       </div>
-      <div className="flex items-center gap-3">
+      <div className="flex shrink-0 items-center gap-3">
         {actions}
         <Button type="button" variant="outline" size="sm" aria-label={`Remove ${label}`} disabled={removing} onClick={onRemove}>
           Remove

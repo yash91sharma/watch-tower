@@ -49,3 +49,17 @@ test("the TOTP code field asks for a one-time code with the number keyboard", as
   await userEvent.type(input, "1");
   expect(onChange).toHaveBeenCalledWith("1");
 });
+
+test("on a touch screen, the input, select and checkbox are large enough to tap", () => {
+  render(
+    <>
+      <Field label="Name" />
+      <SelectField label="Level" value="a" options={[{ value: "a", label: "A" }]} onChange={vi.fn()} />
+      <CheckboxField label="On" checked={false} onChange={vi.fn()} />
+    </>,
+  );
+
+  expect(screen.getByLabelText("Name")).toHaveClass("pointer-coarse:h-11");
+  expect(screen.getByLabelText("Level")).toHaveClass("pointer-coarse:h-11");
+  expect(screen.getByLabelText("On")).toHaveClass("pointer-coarse:size-5");
+});

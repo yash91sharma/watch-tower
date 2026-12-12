@@ -20,6 +20,15 @@
     unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+/* The bottom tab bar on a phone (Layout.tsx): 4rem high, plus the safe area of the gesture bar.
+   The page and the sticky Save bar use these to stay clear of it. */
+@utility pb-tabbar {
+    padding-bottom: calc(4rem + env(safe-area-inset-bottom));
+}
+@utility bottom-tabbar {
+    bottom: calc(4rem + env(safe-area-inset-bottom));
+}
+
 /* Dark mode follows the system setting. */
 @custom-variant dark (@media (prefers-color-scheme: dark));
 
@@ -65,11 +74,13 @@
 }
 
 /* Theme "Mist": cool blue-grey surfaces, one powder-blue accent, matte pastel status tints.
-   Each status pair (color on its -muted tint) has a contrast of 4.5:1 or more (axe). */
+   Each status pair (color on its -muted tint) has a contrast of 4.5:1 or more (axe).
+   Text and muted text have 7:1 or more on each surface. Input borders have 3:1 or more
+   (theme.test.ts). */
 :root {
     color-scheme: light dark;
     --background: #f3f5f9;
-    --foreground: #262b38;
+    --foreground: #1c202b;
     --card: #ffffff;
     --header: #e8eef7;
     /* App header tints on the container list: no update, update, critical update. */
@@ -81,7 +92,7 @@
     --secondary: #e8edf6;
     --secondary-foreground: #2f3a52;
     --muted: #eef1f6;
-    --muted-foreground: #5f6779;
+    --muted-foreground: #444b5c;
     --accent: #e3e9f7;
     --destructive: #9a3a44;
     --destructive-muted: #f8e0e1;
@@ -92,7 +103,7 @@
     --info: #3e528a;
     --info-muted: #e3e9f7;
     --border: #e0e5ee;
-    --input: #d3dae6;
+    --input: #848da0;
     --ring: #8fa6cf;
     /* Chart series colors (validated palette slots 1-7 on --card, light and dark). */
     --series-1: #2a78d6;
@@ -108,7 +119,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --background: #151923;
-    --foreground: #e5e8f0;
+    --foreground: #f0f2f7;
     --card: #1d2230;
     --header: #1a1f2c;
     --group-ok: #232838;
@@ -119,7 +130,7 @@
     --secondary: #232a3b;
     --secondary-foreground: #e5e8f0;
     --muted: #232a3b;
-    --muted-foreground: #9aa2b6;
+    --muted-foreground: #bcc3d1;
     --accent: #2a3347;
     --destructive: #efaab4;
     --destructive-muted: #402630;
@@ -129,8 +140,8 @@
     --warning-muted: #3b3122;
     --info: #b4c5ec;
     --info-muted: #26304a;
-    --border: #2d3446;
-    --input: #363e52;
+    --border: #3a4256;
+    --input: #646d83;
     --ring: #6f86b0;
     --series-1: #3987e5;
     --series-2: #d95926;
@@ -156,6 +167,10 @@
     }
   html {
     @apply font-sans;
+    }
+  /* The app shows its own tap colors (active:), not the grey flash of the browser. */
+  * {
+    -webkit-tap-highlight-color: transparent;
     }
 }
 /* The header logo (components/Logo.tsx): 8 frames of 0.5 s. Each frame shows in its own

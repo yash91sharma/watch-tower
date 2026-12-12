@@ -308,3 +308,10 @@ test("the health checks section has the uptime check, crash alert and restart lo
   expect(await screen.findByText("Saved.")).toBeInTheDocument();
   expect(body).toMatchObject({ uptime_interval_minutes: "60", crash_alert: "false" });
 });
+
+test("on a phone, the sticky Save bar stays above the bottom tab bar", async () => {
+  renderRoute("/settings");
+  const save = await screen.findByRole("button", { name: "Save" });
+
+  expect(save.closest(".sticky")).toHaveClass("max-md:bottom-tabbar");
+});

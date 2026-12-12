@@ -202,7 +202,7 @@ test("on a phone, the table shows all columns and scrolls to the side with the n
   expect(headers[0]).toHaveClass("sticky", "left-0");
   expect(cells[0]).toHaveClass("sticky", "left-0");
   expect(cells[0]?.firstElementChild).toHaveClass("max-sm:w-36");
-  // A long name wraps, and the group header wraps (the Check now button stays in the box).
+  // A long name wraps, and the group header wraps (the count stays in the box).
   const name = within(region).getByRole("link", { name: "app" });
   expect(name).toHaveClass("max-sm:break-all");
   // The table cells do not wrap (whitespace-nowrap). The name cell must, on a phone.
@@ -342,4 +342,23 @@ test("with no containers, the page has no Collapse all and Expand all buttons", 
   expect(await screen.findByText(/no containers/i)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Collapse all" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Expand all" })).not.toBeInTheDocument();
+});
+
+test("the Check now button of an app is in the open group body, not in the header", async () => {
+  answer([{ project: "web", label: "web", update: "none", containers: [container({ name: "app" })] }]);
+  renderRoute("/apps");
+
+  const region = await screen.findByRole("region", { name: "web" });
+  const button = await within(region).findByRole("button", { name: "Check now: web" });
+  const header = within(region).getByRole("heading", { name: "web" }).parentElement;
+  expect(header).not.toContainElement(button);
+  expect(within(region).getByRole("table").closest("[id$='-body']")).toContainElement(button);
+});
+
+test("on a touch screen, the group header is tall enough to tap and shows the tap", async () => {
+  answer([{ project: "web", label: "web", update: "none", containers: [container({ name: "app" })] }]);
+  renderRoute("/apps");
+
+  const toggle = await screen.findByRole("button", { name: "web" });
+  expect(toggle).toHaveClass("pointer-coarse:py-3", "active:bg-muted");
 });

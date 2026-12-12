@@ -302,3 +302,9 @@ test("a sort change keeps the app list on the screen, shown as busy, until the n
   });
   expect(groupNames()).toEqual(["Other", "site"]);
 });
+
+test("on a touch screen, the sort select is large enough to tap", async () => {
+  renderRoute("/");
+
+  expect(await screen.findByLabelText("Sort apps by")).toHaveClass("pointer-coarse:h-10");
+});

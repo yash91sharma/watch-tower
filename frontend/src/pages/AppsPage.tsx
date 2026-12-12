@@ -1,5 +1,6 @@
 // App details: the container list. Compose groups in API order, one row per container,
 // with the CPU and memory of each container and a Logs link (an icon next to the name).
+// The Check now button of a group is in the group body: the header stays one clear tap target.
 // The admin can collapse a group, or expand or collapse all groups. The browser keeps the
 // collapsed groups in localStorage.
 // ?group=<label> (a link from the Overview) opens that group and scrolls to it.
@@ -98,8 +99,10 @@ function GroupTable({
       sums={usage.group(group.label)}
       update={group.update}
       focus={focus}
-      actions={<CheckNow group={group.label} />}
     >
+      <div className="flex justify-end pt-2">
+        <CheckNow group={group.label} />
+      </div>
       <Table>
         <TableHeader>
           <TableRow>

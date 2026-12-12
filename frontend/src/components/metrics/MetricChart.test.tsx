@@ -284,3 +284,10 @@ test("a view change keeps the old charts on the screen, shown as busy, until the
     expect(chartsBusy()).toBe("false");
   });
 });
+
+test("on a touch screen, the range select is large enough to tap", () => {
+  if (!cpu) throw new Error("no chart");
+  render(<MetricChart chart={cpu} times={[1, 2]} ranges={ranges} />);
+
+  expect(screen.getByRole("combobox", { name: "Range" })).toHaveClass("pointer-coarse:h-10");
+});

@@ -211,3 +211,10 @@ test("all log controls are in one toolbar", async () => {
   expect(within(toolbar).getByLabelText("Tail")).toBeInTheDocument();
   expect(within(toolbar).getByRole("button", { name: "Download" })).toBeInTheDocument();
 });
+
+test("on a touch screen, the tail select is large enough to tap", async () => {
+  renderRoute("/containers/web/logs");
+  await screen.findByRole("heading", { level: 1, name: "Logs: web" });
+
+  expect(screen.getByLabelText("Tail")).toHaveClass("pointer-coarse:h-11");
+});

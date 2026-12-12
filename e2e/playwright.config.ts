@@ -10,7 +10,8 @@ import { BASE_URL } from "./helpers/stack";
 const SIZES = {
   desktop: devices["Desktop Chrome"],
   iphone: devices["iPhone 15"],
-  pixel: devices["Pixel 7"],
+  // The main phone of the admin.
+  pixel: devices["Pixel 10 Pro"],
 };
 const BROWSERS = ["chromium", "webkit"] as const;
 

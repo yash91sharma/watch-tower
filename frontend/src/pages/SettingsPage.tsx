@@ -202,8 +202,9 @@ function SettingsForm({
       </Section>
       <FormError error={save.error} labels={LABELS} />
       <LeaveGuard when={changed} />
-      {/* The buttons stay at the bottom of the window, so that Save is always in view. */}
-      <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center gap-3 border-t bg-background/95 px-4 py-3 backdrop-blur">
+      {/* The buttons stay at the bottom of the window, so that Save is always in view. On a phone they
+          stay above the bottom tab bar. */}
+      <div className="sticky bottom-0 z-10 -mx-4 flex max-md:bottom-tabbar flex-wrap items-center gap-3 border-t bg-background/95 px-4 py-3 backdrop-blur">
         <Button type="submit" disabled={!changed || save.isPending}>
           Save
         </Button>

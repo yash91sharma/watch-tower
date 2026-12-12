@@ -87,3 +87,19 @@ test.each([
     expect(document.title).toBe(title);
   });
 });
+
+test("on a phone, the main nav is a tab bar at the bottom, with an icon on each tab", async () => {
+  renderRoute("/apps");
+  await screen.findByRole("heading", { level: 1, name: "Apps" });
+
+  // jsdom has no CSS: the test checks the classes. A phone gets the bar, md and up the header nav.
+  const nav = screen.getByRole("navigation", { name: "Main" });
+  expect(nav).toHaveClass("fixed", "inset-x-0", "bottom-0", "pb-[env(safe-area-inset-bottom)]", "md:static");
+  for (const link of within(nav).getAllByRole("link")) {
+    expect(link.querySelector("svg")).not.toBeNull();
+    expect(link).toHaveClass("h-16", "flex-1", "md:h-7");
+  }
+  // The page leaves space for the bar, and the header leaves space for the status bar.
+  expect(screen.getByRole("contentinfo").parentElement).toHaveClass("max-md:pb-tabbar");
+  expect(screen.getByRole("banner")).toHaveClass("pt-[env(safe-area-inset-top)]");
+});
