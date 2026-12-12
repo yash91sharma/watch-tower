@@ -538,3 +538,36 @@ test("a manual passkey prompt replaces a pending auto-passkey prompt", async () 
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(get).toHaveBeenCalledTimes(1);
 });
+
+async function passkeyLogIn(credential: typeof FAKE_AUTH_CREDENTIAL) {
+  hasPasskeys = true;
+  stubBrowserPasskeys({ getResult: credential });
+  server.use(
+    http.post("*/api/auth/passkey/begin", () => HttpResponse.json(FAKE_LOGIN_OPTIONS)),
+    http.post("*/api/auth/passkey/finish", () => {
+      loggedIn = true;
+      return HttpResponse.json({
+        setup_required: false,
+        logged_in: true,
+        has_passkeys: true,
+        idle_timeout_seconds: 300,
+        expires_at: "2026-01-01T00:05:00Z",
+        tab_token: "pk-tab-token-3",
+      });
+    }),
+  );
+  const user = userEvent.setup();
+  renderRoute("/login");
+  await user.click(await screen.findByRole("button", { name: "Use a passkey" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
+}
+
+test("a login with a passkey on this device keeps its passkey ID", async () => {
+  await passkeyLogIn(FAKE_AUTH_CREDENTIAL);
+  expect(localStorage.getItem("wt.devicePasskey")).toBe(FAKE_AUTH_CREDENTIAL.id);
+});
+
+test("a login with a passkey on a phone (QR code) does not keep its passkey ID", async () => {
+  await passkeyLogIn({ ...FAKE_AUTH_CREDENTIAL, authenticatorAttachment: "cross-platform" });
+  expect(localStorage.getItem("wt.devicePasskey")).toBeNull();
+});

@@ -32,6 +32,7 @@ export class PasskeyCancelledError extends Error {
 
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 const AUTO_PASSKEY_KEY = "wt.autoPasskey";
+const DEVICE_PASSKEY_KEY = "wt.devicePasskey";
 const SECURITY_ERROR = "Passkeys need HTTPS (or localhost) and a valid domain name.";
 
 /** True when this device starts the passkey prompt automatically on the Login page. */
@@ -52,6 +53,22 @@ export function useAutoPasskey(): [boolean, (enabled: boolean) => void] {
     setEnabled(next);
   }
   return [enabled, update];
+}
+
+/**
+ * The credential ID of the passkey on this device, or null. The browser does not tell which
+ * passkeys a device has, so this device keeps the ID of the last passkey that it made or used.
+ */
+export function devicePasskeyId(): string | null {
+  return readStored(DEVICE_PASSKEY_KEY);
+}
+
+/**
+ * Keep the ID of a passkey that was made or used on this device. A passkey on a phone or on a
+ * security key ("cross-platform", or no attachment) is not on this device: it is ignored.
+ */
+export function rememberDevicePasskey(credential: { id: string; authenticatorAttachment?: string | null }): void {
+  if (credential.authenticatorAttachment === "platform") writeStored(DEVICE_PASSKEY_KEY, credential.id);
 }
 
 /** True when `value` is a non-empty unpadded Base64URL text (required by Signal API). */

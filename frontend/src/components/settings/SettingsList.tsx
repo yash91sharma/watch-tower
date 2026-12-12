@@ -11,6 +11,7 @@ export function InlineAddForm({
   value,
   actionLabel,
   pending,
+  disabled = false,
   onChange,
   onSubmit,
 }: {
@@ -18,15 +19,17 @@ export function InlineAddForm({
   value: string;
   actionLabel: string;
   pending: boolean;
+  /** Disable the input and the button (for example, when there is nothing to add). */
+  disabled?: boolean;
   onChange: (value: string) => void;
   onSubmit: () => void;
 }) {
   return (
     <div className="flex flex-wrap items-end gap-2">
       <div className="min-w-48 flex-1">
-        <Field label={label} value={value} onChange={(event) => { onChange(event.target.value); }} />
+        <Field label={label} value={value} disabled={disabled} onChange={(event) => { onChange(event.target.value); }} />
       </div>
-      <Button type="button" size="sm" disabled={pending || value.trim().length === 0} onClick={onSubmit}>
+      <Button type="button" size="sm" disabled={disabled || pending || value.trim().length === 0} onClick={onSubmit}>
         {actionLabel}
       </Button>
     </div>

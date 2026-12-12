@@ -301,3 +301,105 @@ test("each passkey row keeps its text on the left and Remove on the right", asyn
     expect(section.getByText(label).closest("li > div")).toHaveClass("min-w-0", "flex-1");
   }
 });
+
+function devicePasskey(rpId = "localhost"): PasskeyItem {
+  return {
+    id: 3,
+    credential_id: FAKE_REG_CREDENTIAL.id,
+    label: "Pixel 10 Pro",
+    rp_id: rpId,
+    backed_up: true,
+    created: "2026-12-02T12:00:00Z",
+    last_used: null,
+  };
+}
+
+test("after a passkey is added on this device, the add form is disabled until the passkey is removed", async () => {
+  stubBrowserPasskeys();
+  let passkeys: PasskeyItem[] = [];
+  server.use(
+    http.get("*/api/passkeys", () =>
+      HttpResponse.json({ rp_id: "localhost", user_id: "MDEyMzQ1Njc4OWFiY2RlZg", passkeys }),
+    ),
+    http.post("*/api/passkeys/begin", () => HttpResponse.json(FAKE_REG_OPTIONS)),
+    http.post("*/api/passkeys/finish", () => {
+      passkeys = [devicePasskey()];
+      return HttpResponse.json(passkeys[0], { status: 201 });
+    }),
+    http.delete("*/api/passkeys/:id", () => {
+      passkeys = [];
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+
+  const user = userEvent.setup();
+  renderRoute("/settings");
+  const section = within(await screen.findByRole("region", { name: "Passkeys" }));
+  await user.click(await section.findByRole("button", { name: "Add passkey" }));
+
+  expect(await section.findByRole("button", { name: "Already enrolled" })).toBeDisabled();
+  expect(section.getByLabelText("Passkey name")).toBeDisabled();
+  expect(section.queryByRole("button", { name: "Add passkey" })).not.toBeInTheDocument();
+
+  await user.click(section.getByRole("button", { name: "Remove Pixel 10 Pro" }));
+  expect(await section.findByRole("button", { name: "Add passkey" })).toBeEnabled();
+  expect(section.getByLabelText("Passkey name")).toBeEnabled();
+});
+
+test("a passkey made on a phone or a security key does not disable the add form", async () => {
+  stubBrowserPasskeys({ createResult: { ...FAKE_REG_CREDENTIAL, authenticatorAttachment: "cross-platform" } });
+  let passkeys: PasskeyItem[] = [];
+  server.use(
+    http.get("*/api/passkeys", () =>
+      HttpResponse.json({ rp_id: "localhost", user_id: "MDEyMzQ1Njc4OWFiY2RlZg", passkeys }),
+    ),
+    http.post("*/api/passkeys/begin", () => HttpResponse.json(FAKE_REG_OPTIONS)),
+    http.post("*/api/passkeys/finish", () => {
+      passkeys = [devicePasskey()];
+      return HttpResponse.json(passkeys[0], { status: 201 });
+    }),
+  );
+
+  const user = userEvent.setup();
+  renderRoute("/settings");
+  const section = within(await screen.findByRole("region", { name: "Passkeys" }));
+  await user.click(await section.findByRole("button", { name: "Add passkey" }));
+
+  expect(await section.findByText("Pixel 10 Pro")).toBeInTheDocument();
+  expect(section.getByRole("button", { name: "Add passkey" })).toBeEnabled();
+  expect(section.queryByRole("button", { name: "Already enrolled" })).not.toBeInTheDocument();
+});
+
+test("the add form stays on when the device passkey is not saved for this domain", async () => {
+  stubBrowserPasskeys();
+  localStorage.setItem("wt.devicePasskey", FAKE_REG_CREDENTIAL.id);
+  server.use(
+    http.get("*/api/passkeys", () =>
+      HttpResponse.json({
+        rp_id: "localhost",
+        user_id: "MDEyMzQ1Njc4OWFiY2RlZg",
+        passkeys: [devicePasskey("other.example.com")],
+      }),
+    ),
+  );
+  renderRoute("/settings");
+
+  const section = within(await screen.findByRole("region", { name: "Passkeys" }));
+  expect(await section.findByRole("button", { name: "Add passkey" })).toBeEnabled();
+  expect(section.queryByRole("button", { name: "Already enrolled" })).not.toBeInTheDocument();
+});
+
+test("a device that logged in with its passkey shows the add form as already enrolled", async () => {
+  stubBrowserPasskeys();
+  localStorage.setItem("wt.devicePasskey", FAKE_REG_CREDENTIAL.id);
+  server.use(
+    http.get("*/api/passkeys", () =>
+      HttpResponse.json({ rp_id: "localhost", user_id: "MDEyMzQ1Njc4OWFiY2RlZg", passkeys: [devicePasskey()] }),
+    ),
+  );
+  renderRoute("/settings");
+
+  const section = within(await screen.findByRole("region", { name: "Passkeys" }));
+  expect(await section.findByRole("button", { name: "Already enrolled" })).toBeDisabled();
+  expect(section.getByLabelText("Passkey name")).toBeDisabled();
+});

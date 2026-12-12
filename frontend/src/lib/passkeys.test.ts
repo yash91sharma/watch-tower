@@ -1,15 +1,19 @@
+import { renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
 import {
   createBrowserPasskey,
+  devicePasskeyId,
   getBrowserPasskey,
   isAutoPasskeyEnabled,
   isPasskeySupported,
   isValidBase64Url,
   PasskeyCancelledError,
+  rememberDevicePasskey,
   setAutoPasskeyEnabled,
   signalUnknownPasskey,
   syncAcceptedPasskeys,
+  usePasskeySupported,
 } from "@/lib/passkeys";
 import {
   FAKE_AUTH_CREDENTIAL,
@@ -132,6 +136,34 @@ test("auto-passkey device preference persists in localStorage and tolerates stor
     setAutoPasskeyEnabled(true);
     setAutoPasskeyEnabled(false);
   }).not.toThrow();
+});
+
+test("usePasskeySupported does not set state after the component unmounts", async () => {
+  stubBrowserPasskeys();
+  const { result, unmount } = renderHook(() => usePasskeySupported());
+  expect(result.current).toBeUndefined();
+  unmount();
+  // Let the support check finish after the unmount: no state update and no error.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(result.current).toBeUndefined();
+});
+
+test("the device passkey ID keeps only passkeys that are on this device", () => {
+  expect(devicePasskeyId()).toBeNull();
+
+  // A passkey on a phone or a security key (cross-platform) is not on this device.
+  rememberDevicePasskey({ id: "cm9hbWluZy1rZXk", authenticatorAttachment: "cross-platform" });
+  expect(devicePasskeyId()).toBeNull();
+  rememberDevicePasskey({ id: "bm8tYXR0YWNobWVudA" });
+  expect(devicePasskeyId()).toBeNull();
+
+  rememberDevicePasskey({ id: "dGVzdC1jcmVkLTE", authenticatorAttachment: "platform" });
+  expect(localStorage.getItem("wt.devicePasskey")).toBe("dGVzdC1jcmVkLTE");
+  expect(devicePasskeyId()).toBe("dGVzdC1jcmVkLTE");
+
+  // A cross-platform passkey does not replace the ID of the passkey on this device.
+  rememberDevicePasskey({ id: "cm9hbWluZy1rZXk", authenticatorAttachment: "cross-platform" });
+  expect(devicePasskeyId()).toBe("dGVzdC1jcmVkLTE");
 });
 
 test("Signal API helpers sync when supported, validate Base64URL, and warn on errors", async () => {

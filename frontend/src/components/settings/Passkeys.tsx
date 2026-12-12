@@ -1,5 +1,6 @@
 // Passkeys section on the Settings page: add a passkey, list saved passkeys, remove a
-// passkey and sync accepted credentials with the password manager.
+// passkey and sync accepted credentials with the password manager. When this device already
+// has a saved passkey, the add form is disabled and shows "Already enrolled".
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
@@ -15,7 +16,9 @@ import { Section } from "@/components/ui/Section";
 import { Badge } from "@/components/ui/badge";
 import {
   createBrowserPasskey,
+  devicePasskeyId,
   PasskeyCancelledError,
+  rememberDevicePasskey,
   signalUnknownPasskey,
   syncAcceptedPasskeys,
   useAutoPasskey,
@@ -53,6 +56,10 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
     void syncAcceptedPasskeys(state.rp_id, state.user_id, accepted);
   }, [state]);
 
+  // This device has a saved passkey for this domain: a second passkey here is not necessary.
+  const deviceId = devicePasskeyId();
+  const enrolled = state.passkeys.some((item) => item.rp_id === state.rp_id && item.credential_id === deviceId);
+
   const refresh = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: passkeysQuery.queryKey }),
@@ -65,7 +72,9 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
       const options = unwrap(await api.POST("/api/passkeys/begin"));
       const credential = await createBrowserPasskey(options);
       try {
-        return unwrap(await api.POST("/api/passkeys/finish", { body: { label, credential } }));
+        const item = unwrap(await api.POST("/api/passkeys/finish", { body: { label, credential } }));
+        rememberDevicePasskey(credential);
+        return item;
       } catch (error) {
         await signalUnknownPasskey(options.rp.id, credential.id);
         throw error;
@@ -124,8 +133,9 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
         <InlineAddForm
           label="Passkey name"
           value={label}
-          actionLabel="Add passkey"
+          actionLabel={enrolled ? "Already enrolled" : "Add passkey"}
           pending={add.isPending}
+          disabled={enrolled}
           onChange={(next) => {
             setLabel(next);
             clearFeedback();

@@ -14,6 +14,7 @@ import {
   getBrowserPasskey,
   isAutoPasskeyEnabled,
   PasskeyCancelledError,
+  rememberDevicePasskey,
   setAutoPasskeyEnabled,
   signalUnknownPasskey,
   useAutoPasskey,
@@ -72,7 +73,9 @@ export function LoginPage() {
         }
         const credential = await getBrowserPasskey(options, controller.signal);
         try {
-          return unwrap(await api.POST("/api/auth/passkey/finish", { body: credential }));
+          const result = unwrap(await api.POST("/api/auth/passkey/finish", { body: credential }));
+          rememberDevicePasskey(credential);
+          return result;
         } catch (error) {
           if (error instanceof ApiError && error.status === 404) {
             await signalUnknownPasskey(options.rpId, credential.id);
