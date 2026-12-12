@@ -186,6 +186,15 @@ test("the table has clear column names", async () => {
   ]);
 });
 
+test("the Health column header has an (i) button that tells what the badges mean", async () => {
+  answer([{ project: "web", label: "web", update: "none", containers: [container({ name: "app" })] }]);
+  renderRoute("/apps");
+
+  const region = await screen.findByRole("region", { name: "web" });
+  const health = within(region).getByRole("columnheader", { name: /Health/ });
+  expect(within(health).getByRole("button", { name: "What the health badges mean" })).toBeInTheDocument();
+});
+
 test("on a phone, the table shows all columns and scrolls to the side with the name in view", async () => {
   answer([{ project: "web", label: "web", update: "none", containers: [container({ name: "app" })] }]);
   renderRoute("/apps");

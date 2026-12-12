@@ -2,7 +2,8 @@
 //  - flows: the flows (specs/flows) on Chromium at desktop size, one at a time, in order.
 //    They change the WT state.
 //  - <browser>-<size>: read-only checks (specs/checks: smoke, accessibility, visual) on
-//    Chromium and WebKit at desktop, iPhone and Pixel sizes. They run after flows.
+//    Chromium at desktop, iPhone and Pixel sizes, and WebKit at desktop and Pixel sizes (the
+//    admin does not use an iPhone). They run after flows.
 import { defineConfig, devices } from "@playwright/test";
 
 import { BASE_URL } from "./helpers/stack";
@@ -48,12 +49,15 @@ export default defineConfig({
         ]
       : []),
     ...BROWSERS.flatMap((browserName) =>
-      Object.entries(SIZES).map(([size, device]) => ({
-        name: `${browserName}-${size}`,
-        testMatch: ["checks/**/*.spec.ts"],
-        dependencies: ["flows"],
-        use: { ...device, browserName },
-      })),
+      Object.entries(SIZES)
+        // No WebKit at iPhone size: the admin does not use an iPhone.
+        .filter(([size]) => !(browserName === "webkit" && size === "iphone"))
+        .map(([size, device]) => ({
+          name: `${browserName}-${size}`,
+          testMatch: ["checks/**/*.spec.ts"],
+          dependencies: ["flows"],
+          use: { ...device, browserName },
+        })),
     ),
   ],
 });

@@ -9,6 +9,7 @@ import { Breadcrumb } from "@/components/ui/Breadcrumb";
 import { DetailList } from "@/components/ui/DetailList";
 import { HealthBadge, StateLabel } from "@/components/containers/badges";
 import { HealthChecks } from "@/components/containers/HealthChecks";
+import { HealthHelp } from "@/components/containers/HealthHelp";
 import { HistoryCharts } from "@/components/metrics/MetricChart";
 import { QueryPending } from "@/components/ui/QueryPending";
 import { RelativeTime } from "@/components/ui/RelativeTime";
@@ -44,7 +45,15 @@ function Details({ container }: { container: ContainerDetail }) {
       <DetailList
         items={[
           { term: "State", value: <StateLabel state={container.state} /> },
-          { term: "Health", value: <HealthBadge health={container.health} label={container.health_label} /> },
+          {
+            term: "Health",
+            value: (
+              <span className="inline-flex items-center gap-1">
+                <HealthBadge health={container.health} label={container.health_label} />
+                <HealthHelp />
+              </span>
+            ),
+          },
           { term: "Image", value: container.image ?? "-", className: "break-all" },
           { term: "Running", value: container.tag ?? "-" },
         ]}

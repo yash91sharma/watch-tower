@@ -24,6 +24,14 @@ test("the page shows the state, the health and the link to the logs", async () =
   expect(screen.getByRole("link", { name: "Logs" })).toHaveAttribute("href", "/containers/web/logs");
 });
 
+test("the Health row has an (i) button that tells what the badges mean", async () => {
+  answer(containerDetail({ name: "web" }));
+  renderRoute("/containers/web");
+
+  const health = (await screen.findByText("Health")).nextElementSibling as HTMLElement;
+  expect(within(health).getByRole("button", { name: "What the health badges mean" })).toBeInTheDocument();
+});
+
 test("the page shows the events of the last 7 days, newest first", async () => {
   const unhealthy = new Date(Date.now() - 2 * 3600_000).toISOString();
   const recovered = new Date(Date.now() - 5 * 60_000).toISOString();

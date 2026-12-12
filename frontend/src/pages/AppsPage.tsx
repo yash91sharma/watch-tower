@@ -12,6 +12,7 @@ import { containersQuery } from "@/api/queries";
 import type { ContainerOut, Group } from "@/api/types";
 import { AppGroup } from "@/components/containers/AppGroup";
 import { HealthBadge, StateLabel, StatusBadge } from "@/components/containers/badges";
+import { HealthHelp } from "@/components/containers/HealthHelp";
 import { CheckNow } from "@/components/containers/CheckNow";
 import { ExpandCollapseAll } from "@/components/ui/ExpandCollapseAll";
 import { NoContainers } from "@/components/containers/NoContainers";
@@ -108,7 +109,12 @@ function GroupTable({
           <TableRow>
             <TableHead className={STICKY_NAME}>Name</TableHead>
             <TableHead>State</TableHead>
-            <TableHead>Health</TableHead>
+            <TableHead>
+              <span className="inline-flex items-center gap-1">
+                Health
+                <HealthHelp />
+              </span>
+            </TableHead>
             <TableHead>CPU</TableHead>
             <TableHead>Memory</TableHead>
             <TableHead>Version</TableHead>
