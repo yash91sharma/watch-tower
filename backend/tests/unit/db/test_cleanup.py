@@ -50,6 +50,7 @@ def add_rows(engine: Engine, clock: FakeClock) -> None:
                     created=now - timedelta(days=30),
                     expires=expires,
                     last_seen=now,
+                    verified_at=now - timedelta(days=30),
                 )
             )
         # Active old alert stays; resolved old alert (> 30 d) goes; recent resolved stays.

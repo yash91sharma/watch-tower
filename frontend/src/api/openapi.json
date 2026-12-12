@@ -407,6 +407,206 @@
         }
       }
     },
+    "/api/auth/reauth/password": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Reauth Password",
+        "description": "Confirm identity for the current tab with password and TOTP.",
+        "operationId": "reauth_password_api_auth_reauth_password_post",
+        "parameters": [
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReauthOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/reauth/passkey/begin": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Reauth Passkey Begin",
+        "description": "Create a one-time WebAuthn challenge for step-up confirmation.",
+        "operationId": "reauth_passkey_begin_api_auth_reauth_passkey_begin_post",
+        "parameters": [
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyLoginOptionsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/reauth/passkey/finish": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Reauth Passkey Finish",
+        "description": "Verify a WebAuthn assertion to confirm identity for the current tab.",
+        "operationId": "reauth_passkey_finish_api_auth_reauth_passkey_finish_post",
+        "parameters": [
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthenticationCredentialIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReauthOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/keepalive": {
       "post": {
         "tags": [
@@ -5208,6 +5408,26 @@
           "label"
         ],
         "title": "RangeOut"
+      },
+      "ReauthOut": {
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "verified_until": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Verified Until"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expires_at",
+          "verified_until"
+        ],
+        "title": "ReauthOut"
       },
       "RegistrationCredentialIn": {
         "properties": {

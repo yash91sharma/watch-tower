@@ -2,10 +2,10 @@
 
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from wt.api.deps import Ctx, LabelStr, ResourceId
+from wt.api.deps import Ctx, LabelStr, ResourceId, require_recent_auth
 from wt.auth.mcp_tokens import (
     McpTokenLimitError,
     create_mcp_token,
@@ -63,7 +63,7 @@ def get_mcp_tokens(ctx: Ctx) -> McpTokensOut:
     )
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[Depends(require_recent_auth)])
 def add_mcp_token(body: McpTokenCreateIn, ctx: Ctx) -> McpTokenCreatedOut:
     """Create one MCP token and return its secret one time."""
     try:
@@ -75,7 +75,7 @@ def add_mcp_token(body: McpTokenCreateIn, ctx: Ctx) -> McpTokenCreatedOut:
     return McpTokenCreatedOut(token=McpTokenOut.model_validate(item), secret=secret)
 
 
-@router.patch("/{token_id}")
+@router.patch("/{token_id}", dependencies=[Depends(require_recent_auth)])
 def patch_mcp_token(
     token_id: ResourceId, body: McpTokenUpdateIn, ctx: Ctx
 ) -> McpTokenOut:

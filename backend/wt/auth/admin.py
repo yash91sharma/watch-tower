@@ -60,6 +60,18 @@ def use_totp_step(engine: Engine, step: int) -> bool:
     return result.rowcount == 1
 
 
+def update_password_hash(engine: Engine, password_hash: str) -> None:
+    """Replace the stored admin password hash."""
+    statement = (
+        update(Admin)
+        .where(col(Admin.id) == ADMIN_ID)
+        .values(password_hash=password_hash)
+    )
+    with Session(engine) as session:
+        session.exec(statement)
+        session.commit()
+
+
 def reset_admin(engine: Engine) -> None:
     """Delete the admin, all passkeys, all sessions, all push subscriptions, and all MCP tokens."""
     with Session(engine) as session:

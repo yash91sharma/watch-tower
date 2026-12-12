@@ -6,22 +6,31 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from wt.api.deps import (
+    ActiveSession,
     BrowserCookie,
     Ctx,
     clear_browser_cookie,
     clear_legacy_cookie,
+    require_session,
     session_tokens,
     set_browser_cookie,
 )
 from wt.api.errors import too_many_attempts
 from wt.api.passkeys import AuthenticationCredentialIn, PasskeyLoginOptionsOut
 from wt.auth import sessions, totp
-from wt.auth.admin import create_admin, has_admin, load_admin, use_totp_step
+from wt.auth.admin import (
+    create_admin,
+    has_admin,
+    load_admin,
+    update_password_hash,
+    use_totp_step,
+)
 from wt.auth.passkeys import (
+    AuthChallengeKind,
     PasskeyError,
     PasskeyNotFoundError,
     begin_authentication,
@@ -30,7 +39,7 @@ from wt.auth.passkeys import (
     rp_id_from_host,
     webauthn_origin,
 )
-from wt.auth.password import MIN_LENGTH, hash_password, verify_password
+from wt.auth.password import MIN_LENGTH, hash_password, needs_rehash, verify_password
 from wt.bus import Topic
 from wt.context import AppContext
 from wt.crypto import SecretKeyError, open_secret, seal_secret
@@ -58,6 +67,11 @@ class AuthSessionOut(AuthState):
 class KeepaliveOut(BaseModel):
     expires_at: datetime
     idle_timeout_seconds: int = IDLE_TIMEOUT_SECONDS
+
+
+class ReauthOut(BaseModel):
+    expires_at: datetime
+    verified_until: datetime
 
 
 class SetupBeginIn(BaseModel):
@@ -197,6 +211,85 @@ LOGIN_FAILED = "The password or the TOTP code is not correct"
 PASSKEY_LOGIN_FAILED = "Passkey login failed. Try again or use password and TOTP."
 
 
+def _verify_password_and_totp(
+    ctx: AppContext, password: str, totp_code: str, *, failure_status: int
+) -> None:
+    """Verify the admin password and TOTP code, and rehash legacy Argon2id hashes."""
+    admin = load_admin(ctx.engine)
+    if admin is None:
+        raise HTTPException(409, "Set up the admin first")
+
+    try:
+        totp_secret = open_secret(admin.totp_secret, ctx.env.secret_key)
+    except SecretKeyError as error:
+        log.error("Cannot open the TOTP secret: %s", error)
+        raise HTTPException(
+            500, "Cannot read the TOTP secret. Check WT_SECRET_KEY."
+        ) from None
+
+    # Check both, so that the time does not show which one failed.
+    password_ok = verify_password(admin.password_hash, password)
+    step = totp.verify(totp_secret, totp_code, admin.last_totp_step)
+    if not password_ok or step is None or not use_totp_step(ctx.engine, step):
+        ctx.login_limit.failure()
+        raise HTTPException(failure_status, LOGIN_FAILED)
+
+    if needs_rehash(admin.password_hash):
+        update_password_hash(ctx.engine, hash_password(password))
+
+    ctx.login_limit.success()
+
+
+def _begin_passkey_assertion(
+    request: Request, ctx: AppContext, *, kind: AuthChallengeKind
+) -> PasskeyLoginOptionsOut:
+    if not has_admin(ctx.engine):
+        raise HTTPException(409, "Set up the admin first")
+    try:
+        rp_id, expected_origin = webauthn_origin(
+            request.headers.get("origin"), request.headers.get("host")
+        )
+        options = begin_authentication(
+            ctx.engine, ctx.passkey_challenges, rp_id, expected_origin, kind=kind
+        )
+    except PasskeyError as error:
+        raise HTTPException(400, str(error)) from None
+    return PasskeyLoginOptionsOut.model_validate(options)
+
+
+def _verify_passkey_assertion(
+    ctx: AppContext,
+    body: AuthenticationCredentialIn,
+    *,
+    kind: AuthChallengeKind,
+    failure_status: int,
+) -> None:
+    if not has_admin(ctx.engine):
+        raise HTTPException(409, "Set up the admin first")
+    try:
+        finish_authentication(
+            ctx.engine,
+            ctx.passkey_challenges,
+            body.model_dump(exclude_none=True),
+            kind=kind,
+        )
+    except PasskeyNotFoundError:
+        ctx.login_limit.failure()
+        raise HTTPException(404, "Passkey not found") from None
+    except PasskeyError:
+        ctx.login_limit.failure()
+        raise HTTPException(failure_status, PASSKEY_LOGIN_FAILED) from None
+    ctx.login_limit.success()
+
+
+def _complete_reauth(ctx: AppContext, session: ActiveSession) -> ReauthOut:
+    verified = sessions.verify_session(ctx.engine, session.token_hash)
+    if verified is None:
+        raise HTTPException(401, "Log in first")
+    expires_at, verified_until = verified
+    return ReauthOut(expires_at=expires_at, verified_until=verified_until)
+
+
 @router.post("/login")
 def login(
     body: LoginIn,
@@ -208,26 +301,9 @@ def login(
     """Log in with the password and a TOTP code. All failures give the same message."""
     with auth_attempt(ctx):
         check_limit(ctx)
-        admin = load_admin(ctx.engine)
-        if admin is None:
-            raise HTTPException(409, "Set up the admin first")
-
-        try:
-            totp_secret = open_secret(admin.totp_secret, ctx.env.secret_key)
-        except SecretKeyError as error:
-            log.error("Cannot open the TOTP secret: %s", error)
-            raise HTTPException(
-                500, "Cannot read the TOTP secret. Check WT_SECRET_KEY."
-            ) from None
-
-        # Check both, so that the time does not show which one failed.
-        password_ok = verify_password(admin.password_hash, body.password)
-        step = totp.verify(totp_secret, body.totp_code, admin.last_totp_step)
-        if not password_ok or step is None or not use_totp_step(ctx.engine, step):
-            ctx.login_limit.failure()
-            raise HTTPException(401, LOGIN_FAILED)
-
-        ctx.login_limit.success()
+        _verify_password_and_totp(
+            ctx, body.password, body.totp_code, failure_status=401
+        )
         return _issue_session(
             ctx,
             response,
@@ -245,18 +321,7 @@ def passkey_login_begin(request: Request, ctx: Ctx) -> PasskeyLoginOptionsOut:
     retry_after = ctx.passkey_begin_limit.take()
     if retry_after is not None:
         raise too_many_attempts(retry_after)
-    if not has_admin(ctx.engine):
-        raise HTTPException(409, "Set up the admin first")
-    try:
-        rp_id, expected_origin = webauthn_origin(
-            request.headers.get("origin"), request.headers.get("host")
-        )
-        options = begin_authentication(
-            ctx.engine, ctx.passkey_challenges, rp_id, expected_origin
-        )
-    except PasskeyError as error:
-        raise HTTPException(400, str(error)) from None
-    return PasskeyLoginOptionsOut.model_validate(options)
+    return _begin_passkey_assertion(request, ctx, kind="login")
 
 
 @router.post("/passkey/finish")
@@ -269,23 +334,37 @@ def passkey_login_finish(
     """Verify a WebAuthn passkey assertion and log in."""
     with auth_attempt(ctx):
         check_limit(ctx)
-        if not has_admin(ctx.engine):
-            raise HTTPException(409, "Set up the admin first")
-        try:
-            finish_authentication(
-                ctx.engine,
-                ctx.passkey_challenges,
-                body.model_dump(exclude_none=True),
-            )
-        except PasskeyNotFoundError:
-            ctx.login_limit.failure()
-            raise HTTPException(404, "Passkey not found") from None
-        except PasskeyError:
-            ctx.login_limit.failure()
-            raise HTTPException(401, PASSKEY_LOGIN_FAILED) from None
-
-        ctx.login_limit.success()
+        _verify_passkey_assertion(ctx, body, kind="login", failure_status=401)
         return _issue_session(ctx, response, wt_browser, has_keys=True)
+
+
+@router.post("/reauth/password")
+def reauth_password(body: LoginIn, ctx: Ctx, session: ActiveSession) -> ReauthOut:
+    """Confirm identity for the current tab with password and TOTP."""
+    with auth_attempt(ctx):
+        check_limit(ctx)
+        _verify_password_and_totp(
+            ctx, body.password, body.totp_code, failure_status=403
+        )
+        return _complete_reauth(ctx, session)
+
+
+@router.post("/reauth/passkey/begin", dependencies=[Depends(require_session)])
+def reauth_passkey_begin(request: Request, ctx: Ctx) -> PasskeyLoginOptionsOut:
+    """Create a one-time WebAuthn challenge for step-up confirmation."""
+    check_limit(ctx)
+    return _begin_passkey_assertion(request, ctx, kind="reauth")
+
+
+@router.post("/reauth/passkey/finish")
+def reauth_passkey_finish(
+    body: AuthenticationCredentialIn, ctx: Ctx, session: ActiveSession
+) -> ReauthOut:
+    """Verify a WebAuthn assertion to confirm identity for the current tab."""
+    with auth_attempt(ctx):
+        check_limit(ctx)
+        _verify_passkey_assertion(ctx, body, kind="reauth", failure_status=403)
+        return _complete_reauth(ctx, session)
 
 
 @router.post("/keepalive")
@@ -298,10 +377,10 @@ def keepalive(
     tokens = session_tokens(request, wt_browser)
     if tokens is None:
         raise HTTPException(401, "Log in first")
-    expires = sessions.touch_session(ctx.engine, *tokens)
-    if expires is None:
+    touched = sessions.touch_session(ctx.engine, *tokens)
+    if touched is None:
         raise HTTPException(401, "Log in first")
-    return KeepaliveOut(expires_at=expires)
+    return KeepaliveOut(expires_at=touched.expires)
 
 
 @router.post("/logout", status_code=204)

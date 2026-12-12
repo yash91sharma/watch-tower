@@ -8,14 +8,16 @@ from fastapi import Cookie, Depends, HTTPException, Path, Request, Response
 from pydantic import BeforeValidator, StringConstraints
 from sqlmodel import Session
 
+from wt import clock
 from wt.auth import sessions
 from wt.context import AppContext
 from wt.db import find_container
-from wt.db.models import Container
+from wt.db.models import AuthSession, Container
 from wt.docker.inventory import Inventory, LiveContainer
 from wt.notify.messages import strip_text
 
 READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+REAUTH_HEADER = "X-WT-Reauth-Required"
 
 
 class _CookieAttributes(TypedDict):
@@ -89,18 +91,32 @@ def get_live(
 
 def require_session(
     request: Request, ctx: Ctx, wt_browser: BrowserCookie = None
-) -> None:
+) -> AuthSession:
     """401 with no valid split-token session. Read-only for GET; writes extend expiry."""
     tokens = session_tokens(request, wt_browser)
     if tokens is None:
         raise HTTPException(401, "Log in first")
     browser, tab = tokens
     if request.method in READ_ONLY_METHODS:
-        valid = sessions.get_valid_session(ctx.engine, browser, tab) is not None
+        row = sessions.get_valid_session(ctx.engine, browser, tab)
     else:
-        valid = sessions.touch_session(ctx.engine, browser, tab) is not None
-    if not valid:
+        row = sessions.touch_session(ctx.engine, browser, tab)
+    if row is None:
         raise HTTPException(401, "Log in first")
+    return row
+
+
+ActiveSession = Annotated[AuthSession, Depends(require_session)]
+
+
+def require_recent_auth(session: ActiveSession) -> None:
+    """403 when the active session has passed the step-up confirmation window."""
+    if not sessions.is_recently_verified(session, clock.now()):
+        raise HTTPException(
+            403,
+            "Confirm your identity to continue.",
+            headers={REAUTH_HEADER: "true"},
+        )
 
 
 def is_api_path(path: str) -> bool:

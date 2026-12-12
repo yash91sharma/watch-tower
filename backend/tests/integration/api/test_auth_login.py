@@ -5,6 +5,7 @@ from datetime import timedelta
 
 import httpx
 import pytest
+from argon2 import PasswordHasher, Type
 from fastapi import FastAPI
 from pydantic import SecretStr
 from pyotp.totp import TOTP
@@ -287,3 +288,34 @@ async def test_setup_and_login_encrypt_totp_secret_with_secret_key(
     assert (
         await login(client, PASSWORD, TOTP(secret).at(clock.now()))
     ).status_code == 500
+
+
+@pytest.mark.anyio
+async def test_login_rehashes_legacy_password_only_after_full_auth(
+    app: FastAPI, client: httpx.AsyncClient, clock: FakeClock
+) -> None:
+    ctx: AppContext = app.state.ctx
+    legacy_hash = PasswordHasher(
+        time_cost=2, memory_cost=19 * 1024, parallelism=1, type=Type.ID
+    ).hash(PASSWORD)
+    with Session(ctx.engine) as session:
+        session.add(
+            Admin(
+                id=ADMIN_ID,
+                password_hash=legacy_hash,
+                totp_secret=SECRET,
+                last_totp_step=0,
+            )
+        )
+        session.commit()
+
+    # Wrong TOTP does not upgrade the stored hash.
+    assert (await login(client, PASSWORD, wrong_code(clock))).status_code == 401
+    with Session(ctx.engine) as session:
+        assert session.exec(select(Admin)).one().password_hash == legacy_hash
+
+    # Valid password + TOTP logs in and upgrades the hash in place.
+    assert (await login(client, PASSWORD, code_now(clock))).status_code == 200
+    with Session(ctx.engine) as session:
+        upgraded = session.exec(select(Admin)).one().password_hash
+    assert upgraded.startswith("$argon2id$v=19$m=65536,t=3,p=1$")

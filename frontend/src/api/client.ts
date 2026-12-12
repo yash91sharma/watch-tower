@@ -16,16 +16,23 @@ export class ApiError extends Error {
   readonly fields: FieldError[];
   /** Seconds to wait, from the Retry-After header. */
   readonly retryAfter: number | null;
+  /** True when the backend asks for step-up confirmation (403 + X-WT-Reauth-Required). */
+  readonly reauthRequired: boolean;
 
   constructor(
     status: number,
     message: string,
-    { fields = [], retryAfter = null }: { fields?: FieldError[]; retryAfter?: number | null } = {},
+    {
+      fields = [],
+      retryAfter = null,
+      reauthRequired = false,
+    }: { fields?: FieldError[]; retryAfter?: number | null; reauthRequired?: boolean } = {},
   ) {
     super(message);
     this.status = status;
     this.fields = fields;
     this.retryAfter = retryAfter;
+    this.reauthRequired = reauthRequired;
   }
 }
 
@@ -95,7 +102,8 @@ export function unwrap<T>(result: Result<T>): T {
     throw new ApiError(response.status, body.error ?? response.statusText, { fields, retryAfter });
   }
   const detail = typeof body?.detail === "string" ? body.detail : response.statusText;
-  throw new ApiError(response.status, detail, { retryAfter });
+  const reauthRequired = response.status === 403 && response.headers.get("X-WT-Reauth-Required") === "true";
+  throw new ApiError(response.status, detail, { retryAfter, reauthRequired });
 }
 
 /**

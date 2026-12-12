@@ -81,8 +81,9 @@ def test_touch_moves_expiry_up_to_5_minutes(
 
     for _ in range(3):
         clock.advance(timedelta(minutes=4).total_seconds())
-        new_expiry = sessions.touch_session(db_engine, browser, token)
-        assert new_expiry == clock.now() + timedelta(minutes=5)
+        touched = sessions.touch_session(db_engine, browser, token)
+        assert touched is not None
+        assert touched.expires == clock.now() + timedelta(minutes=5)
 
     with Session(db_engine) as session:
         row = session.exec(select(AuthSession)).one()
@@ -105,7 +106,8 @@ def test_session_cannot_live_past_12_hour_max_lifetime(
     clock.advance(timedelta(minutes=2).total_seconds())
     capped = sessions.touch_session(db_engine, browser, token)
 
-    assert capped == created + sessions.MAX_LIFETIME
+    assert capped is not None
+    assert capped.expires == created + sessions.MAX_LIFETIME
     with Session(db_engine) as session:
         row = session.exec(select(AuthSession)).one()
     assert row.expires == created + timedelta(hours=12)
@@ -168,3 +170,40 @@ def test_is_session_valid_checks_without_extending(
     clock.advance(timedelta(minutes=3).total_seconds())
     assert sessions.is_session_valid(db_engine, browser_hash, token_hash) is False
     assert sessions.is_session_valid(db_engine, browser_hash, "missing") is False
+
+
+def test_step_up_freshness_window_and_verify_session(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    browser = sessions.new_browser_token()
+    token, _ = sessions.create_session(db_engine, browser)
+    row = sessions.get_valid_session(db_engine, browser, token)
+    assert row is not None
+    assert sessions.is_recently_verified(row, clock.now()) is True
+
+    # Keep the session alive past STEP_UP_WINDOW (5 min): still logged in, no longer fresh.
+    clock.advance(timedelta(minutes=3).total_seconds())
+    touched = sessions.touch_session(db_engine, browser, token)
+    assert touched is not None
+    assert sessions.is_recently_verified(touched, clock.now()) is True
+
+    clock.advance(timedelta(minutes=2).total_seconds())
+    touched = sessions.touch_session(db_engine, browser, token)
+    assert touched is not None
+    assert sessions.is_recently_verified(touched, clock.now()) is False
+
+    # Re-verification refreshes verified_at and extends expiry.
+    verified = sessions.verify_session(db_engine, touched.token_hash)
+    assert verified is not None
+    expires, verified_until = verified
+    assert expires == clock.now() + sessions.MAX_IDLE
+    assert verified_until == clock.now() + sessions.STEP_UP_WINDOW
+
+    refreshed = sessions.get_valid_session(db_engine, browser, token)
+    assert refreshed is not None
+    assert sessions.is_recently_verified(refreshed, clock.now()) is True
+
+    # Unknown or expired session returns None.
+    assert sessions.verify_session(db_engine, "missing-hash") is None
+    clock.advance(timedelta(minutes=5).total_seconds())
+    assert sessions.verify_session(db_engine, refreshed.token_hash) is None

@@ -25,6 +25,7 @@ MIN_BROWSER_TOKEN_LEN = 32
 MAX_BROWSER_TOKEN_LEN = 128
 MAX_IDLE = timedelta(minutes=5)
 MAX_LIFETIME = timedelta(hours=12)
+STEP_UP_WINDOW = timedelta(minutes=5)
 
 
 def hash_token(token: str) -> str:
@@ -57,6 +58,7 @@ def create_session(engine: Engine, browser_token: str) -> tuple[str, datetime]:
                 created=now,
                 expires=expires,
                 last_seen=now,
+                verified_at=now,
             )
         )
         session.commit()
@@ -71,6 +73,11 @@ def _matches(
         and row.expires > now
         and hmac.compare_digest(row.browser_hash, browser_hash)
     )
+
+
+def is_recently_verified(row: AuthSession, now: datetime) -> bool:
+    """True when `row` completed login or step-up confirmation inside STEP_UP_WINDOW."""
+    return row.verified_at + STEP_UP_WINDOW > now
 
 
 def is_session_valid(engine: Engine, browser_hash: str, token_hash: str) -> bool:
@@ -94,19 +101,33 @@ def get_valid_session(
 
 def touch_session(
     engine: Engine, browser_token: str, tab_token: str
-) -> datetime | None:
-    """Extend a valid session by MAX_IDLE, capped at MAX_LIFETIME. Return new expiry or None."""
+) -> AuthSession | None:
+    """Extend a valid session by MAX_IDLE, capped at MAX_LIFETIME. Return the row or None."""
     now = clock.now()
     browser_hash = hash_token(browser_token)
-    with Session(engine) as session:
+    with Session(engine, expire_on_commit=False) as session:
         row = session.get(AuthSession, hash_token(tab_token))
         if not _matches(row, browser_hash, now):
             return None
         row.last_seen = now
         row.expires = min(now + MAX_IDLE, row.created + MAX_LIFETIME)
+        session.commit()
+    return row
+
+
+def verify_session(engine: Engine, token_hash: str) -> tuple[datetime, datetime] | None:
+    """Record a fresh step-up verification on an active session. Return `(expires, verified_until)`."""
+    now = clock.now()
+    with Session(engine) as session:
+        row = session.get(AuthSession, token_hash)
+        if row is None or row.expires <= now:
+            return None
+        row.verified_at = now
+        row.last_seen = now
+        row.expires = min(now + MAX_IDLE, row.created + MAX_LIFETIME)
         expires = row.expires
         session.commit()
-    return expires
+    return expires, now + STEP_UP_WINDOW
 
 
 def delete_session(engine: Engine, browser_token: str, tab_token: str) -> str | None:

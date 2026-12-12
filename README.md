@@ -45,6 +45,7 @@ Every browser tab and PWA window gets its own session. WT requires two proofs on
  - Leaving the app idle or in the background for 5 minutes expires the session on the server and locks the app.
  - Continuous active use keeps the tab unlocked with no prompts, up to a 12-hour maximum session lifetime.
  - Switching away from the app shows an opaque privacy cover so the OS app switcher does not capture live data.
+ - Sensitive security changes (adding or removing a passkey, creating an MCP token, or turning on MCP log access) require a confirmation if the last login or confirmation was more than 5 minutes ago. Revoking an MCP token works at once with no confirmation.
 
 ## Traefik
 
@@ -96,7 +97,7 @@ docker exec wt wt revoke-sessions
 
 3. Start WT: `docker compose start wt`
 
-Do not copy `wt.db` while WT runs. The copy can lose data that is still in the WAL file. Encrypt `wt-data.tgz` before you store it off the host, and set `WT_SECRET_KEY` to encrypt the TOTP secret and Web Push keys inside `wt.db`.
+Do not copy `wt.db` while WT runs. The copy can lose data that is still in the WAL file. Encrypt `wt-data.tgz` before you store it off the host, and set `WT_SECRET_KEY` to encrypt the TOTP secret and Web Push keys inside `wt.db` with AES-256-GCM.
 
 To move only the settings and the release sources, use Export and Import on the Settings page. The export has no secrets.
 

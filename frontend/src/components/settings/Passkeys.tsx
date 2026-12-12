@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { api, unwrap } from "@/api/client";
 import { authStateQuery, passkeysQuery } from "@/api/queries";
 import type { PasskeyItem, PasskeyState } from "@/api/types";
+import { ReauthDialog, useStepUpAction } from "@/components/settings/ReauthDialog";
 import { InlineAddForm, SettingsItemRow } from "@/components/settings/SettingsList";
 import { CheckboxField } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
@@ -45,6 +46,7 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
   const queryClient = useQueryClient();
   const [label, setLabel] = useState(() => defaultDeviceLabel());
   const [autoPasskey, setAutoPasskey] = useAutoPasskey();
+  const stepUp = useStepUpAction();
 
   useEffect(() => {
     const accepted = state.passkeys.filter((item) => item.rp_id === state.rp_id).map((item) => item.credential_id);
@@ -74,6 +76,15 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
       queryClient.setQueryData(authStateQuery.queryKey, (prev) => (prev ? { ...prev, has_passkeys: true } : prev));
       await refresh();
     },
+    onError: (error) => {
+      if (
+        stepUp.handleReauth(error, () => {
+          add.mutate();
+        })
+      ) {
+        add.reset();
+      }
+    },
   });
 
   const remove = useMutation({
@@ -81,6 +92,15 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
       unwrap(await api.DELETE("/api/passkeys/{passkey_id}", { params: { path: { passkey_id: item.id } } }));
     },
     onSuccess: refresh,
+    onError: (error, item) => {
+      if (
+        stepUp.handleReauth(error, () => {
+          remove.mutate(item);
+        })
+      ) {
+        remove.reset();
+      }
+    },
   });
 
   function clearFeedback() {
@@ -148,6 +168,7 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
       )}
 
       <FormError error={visibleError(add.error) ?? remove.error} />
+      <ReauthDialog {...stepUp.dialogProps} />
     </div>
   );
 }

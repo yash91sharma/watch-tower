@@ -3,10 +3,10 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from wt.api.deps import Ctx, LabelStr, ResourceId
+from wt.api.deps import Ctx, LabelStr, ResourceId, require_recent_auth
 from wt.auth.admin import load_admin
 from wt.auth.passkeys import (
     PasskeyError,
@@ -145,7 +145,7 @@ def get_passkey_state(request: Request, ctx: Ctx) -> PasskeyStateOut:
     )
 
 
-@router.post("/begin")
+@router.post("/begin", dependencies=[Depends(require_recent_auth)])
 def register_passkey_begin(request: Request, ctx: Ctx) -> PasskeyRegisterOptionsOut:
     admin = load_admin(ctx.engine)
     if admin is None:
@@ -168,7 +168,7 @@ def register_passkey_begin(request: Request, ctx: Ctx) -> PasskeyRegisterOptions
     return PasskeyRegisterOptionsOut.model_validate(options)
 
 
-@router.post("/finish", status_code=201)
+@router.post("/finish", status_code=201, dependencies=[Depends(require_recent_auth)])
 def register_passkey_finish(body: PasskeyRegisterFinishIn, ctx: Ctx) -> PasskeyOut:
     try:
         item = finish_registration(
@@ -184,7 +184,9 @@ def register_passkey_finish(body: PasskeyRegisterFinishIn, ctx: Ctx) -> PasskeyO
     return PasskeyOut.model_validate(item)
 
 
-@router.delete("/{passkey_id}", status_code=204)
+@router.delete(
+    "/{passkey_id}", status_code=204, dependencies=[Depends(require_recent_auth)]
+)
 def remove_passkey(passkey_id: ResourceId, ctx: Ctx) -> None:
     if not delete_passkey(ctx.engine, passkey_id):
         raise HTTPException(404, "Passkey not found")

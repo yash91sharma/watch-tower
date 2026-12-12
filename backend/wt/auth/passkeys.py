@@ -62,7 +62,8 @@ _ORIGIN_ERRORS: dict[OriginProblem, str] = {
     "match": "Origin does not match Host.",
 }
 
-ChallengeKind = Literal["register", "login"]
+ChallengeKind = Literal["register", "login", "reauth"]
+AuthChallengeKind = Literal["login", "reauth"]
 
 _DOMAIN_RE = re.compile(
     r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
@@ -152,6 +153,7 @@ class PasskeyChallenges:
         self._pools: dict[ChallengeKind, dict[str, PendingChallenge]] = {
             "register": {},
             "login": {},
+            "reauth": {},
         }
 
     def issue(self, kind: ChallengeKind, rp_id: str, origin: str) -> bytes:
@@ -347,11 +349,13 @@ def begin_authentication(
     challenges: PasskeyChallenges,
     rp_id: str,
     origin: str,
+    *,
+    kind: AuthChallengeKind = "login",
 ) -> dict[str, Any]:
-    """Create WebAuthn login options and save a one-time challenge."""
+    """Create WebAuthn assertion options and save a one-time challenge."""
     if not has_passkeys(engine, rp_id):
         raise PasskeyError("No passkey is set up for this host.")
-    challenge = challenges.issue("login", rp_id, origin)
+    challenge = challenges.issue(kind, rp_id, origin)
     options = generate_authentication_options(
         rp_id=rp_id,
         challenge=challenge,
@@ -393,13 +397,15 @@ def finish_authentication(
     engine: Engine,
     challenges: PasskeyChallenges,
     credential: dict[str, Any],
+    *,
+    kind: AuthChallengeKind = "login",
 ) -> None:
     """Verify a WebAuthn assertion and update `sign_count` and `last_used`."""
     parsed, raw_id_b64, pending = _parse_credential(
         credential,
         parse_authentication_credential_json,
         challenges,
-        "login",
+        kind,
         "Invalid passkey login payload.",
     )
     with Session(engine) as session:

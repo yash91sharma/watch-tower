@@ -100,7 +100,29 @@ test("unwrap gives the Retry-After seconds", async () => {
     .then(unwrap)
     .catch((caught: unknown) => caught);
 
-  expect(error).toMatchObject({ status: 429, retryAfter: 120 });
+  expect(error).toMatchObject({ status: 429, retryAfter: 120, reauthRequired: false });
+});
+
+test("unwrap marks 403 with X-WT-Reauth-Required as reauthRequired", async () => {
+  server.use(
+    http.post("*/api/mcp-tokens", () =>
+      HttpResponse.json(
+        { error: "Forbidden", detail: "Confirm your identity to continue." },
+        { status: 403, headers: { "X-WT-Reauth-Required": "true" } },
+      ),
+    ),
+  );
+
+  const error = await api
+    .POST("/api/mcp-tokens", { body: { label: "Agent", allow_logs: false } })
+    .then(unwrap)
+    .catch((caught: unknown) => caught);
+
+  expect(error).toMatchObject({
+    status: 403,
+    message: "Confirm your identity to continue.",
+    reauthRequired: true,
+  });
 });
 
 test("unwrap gives the field errors of a 422", async () => {

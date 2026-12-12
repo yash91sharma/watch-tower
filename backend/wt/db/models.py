@@ -326,6 +326,7 @@ class AuthSession(SQLModel, table=True):
     created: datetime = _time()
     expires: datetime = _time()
     last_seen: datetime = _time()
+    verified_at: datetime = _time()
 
 
 class PushSubscription(SQLModel, table=True):

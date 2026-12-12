@@ -6,7 +6,13 @@ from datetime import UTC, datetime
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
-from wt.auth.admin import create_admin, load_admin, reset_admin, use_totp_step
+from wt.auth.admin import (
+    create_admin,
+    load_admin,
+    reset_admin,
+    update_password_hash,
+    use_totp_step,
+)
 from wt.db.models import AuthSession, Passkey, PushSubscription
 
 
@@ -40,6 +46,7 @@ def test_reset_admin_deletes_admin_sessions_push_and_passkeys(
                 created=t0,
                 expires=t0,
                 last_seen=t0,
+                verified_at=t0,
             )
         )
         session.add(
@@ -101,3 +108,12 @@ def test_use_totp_step_rejects_the_same_or_an_older_step(db_engine: Engine) -> N
     admin = load_admin(db_engine)
     assert admin is not None
     assert admin.last_totp_step == 10
+
+
+def test_update_password_hash_replaces_stored_hash(db_engine: Engine) -> None:
+    create_admin(db_engine, "old-hash", "SECRET", step=10)
+
+    update_password_hash(db_engine, "new-hash")
+    admin = load_admin(db_engine)
+    assert admin is not None
+    assert admin.password_hash == "new-hash"

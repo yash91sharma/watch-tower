@@ -310,6 +310,38 @@ def test_migration_0009_adds_and_drops_the_health_columns(
     assert "release_source" in columns
 
 
+def test_migration_0010_backfills_session_verified_at_and_downgrades(
+    empty_engine: Engine,
+) -> None:
+    with empty_engine.begin() as conn:
+        command.upgrade(alembic_config(conn), "0009")
+        conn.execute(
+            text(
+                "INSERT INTO session (token_hash, browser_hash, created, expires, last_seen) "
+                "VALUES ('tok', 'brw', '2026-01-01 10:00:00', '2026-01-01 10:05:00', "
+                "'2026-01-01 10:02:00')"
+            )
+        )
+
+    upgrade(empty_engine)
+
+    with empty_engine.connect() as conn:
+        command.check(alembic_config(conn))
+        verified_at = conn.execute(
+            text("SELECT verified_at FROM session WHERE token_hash = 'tok'")
+        ).scalar_one()
+    assert verified_at == "2026-01-01 10:00:00"
+    session_cols = {
+        col["name"]: col for col in inspect(empty_engine).get_columns("session")
+    }
+    assert session_cols["verified_at"]["nullable"] is False
+
+    with empty_engine.begin() as conn:
+        command.downgrade(alembic_config(conn), "0009")
+    col_names = {col["name"] for col in inspect(empty_engine).get_columns("session")}
+    assert "verified_at" not in col_names
+
+
 @pytest.mark.parametrize(
     ("obj", "expected"),
     [

@@ -13,6 +13,7 @@ export const PASSWORD = "e2e-password-1234";
 interface State {
   secret?: string;
   lastStep?: number;
+  verifiedAt?: number;
 }
 
 function readState(): State {
@@ -201,14 +202,26 @@ async function saveSession(browser: Browser): Promise<void> {
       extraHTTPHeaders: { Authorization: `Bearer ${readTabToken()}` },
     });
     const keepalive = await saved.request.post("/api/auth/keepalive");
+    if (keepalive.ok()) {
+      const ageMs = Date.now() - (readState().verifiedAt ?? 0);
+      if (ageMs >= 3.5 * 60_000 && readState().secret) {
+        const reauth = await saved.request.post("/api/auth/reauth/password", {
+          data: { password: PASSWORD, totp_code: await freshTotp() },
+        });
+        expect(reauth.ok()).toBe(true);
+        writeState({ verifiedAt: Date.now() });
+      }
+      await saved.close();
+      return;
+    }
     await saved.close();
-    if (keepalive.ok()) return;
   }
   const context = await browser.newContext(options);
   const page = await context.newPage();
   // A new WT (for example the footprint run, with no flows first): set up the admin.
   const state = (await (await context.request.get("/api/auth/state")).json()) as { setup_required: boolean };
   const tabToken = state.setup_required ? await setUp(page) : await logInOk(page);
+  writeState({ verifiedAt: Date.now() });
   await context.storageState({ path: SESSION_FILE });
   writeFileSync(TOKEN_FILE, tabToken);
   await context.close();

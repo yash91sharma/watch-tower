@@ -192,3 +192,79 @@ test("passkey load error shows inside the Passkeys section", async () => {
   const section = within(await screen.findByRole("region", { name: "Passkeys" }));
   expect(await section.findByRole("alert")).toHaveTextContent("Cannot load passkeys.");
 });
+
+test("reauth-required 403 opens confirmation dialog and retries add and remove passkey", async () => {
+  stubBrowserPasskeys();
+  let verified = false;
+  let passkeys: PasskeyItem[] = [];
+  const reauthResponse = () =>
+    HttpResponse.json(
+      { error: "Forbidden", detail: "Confirm your identity to continue." },
+      { status: 403, headers: { "X-WT-Reauth-Required": "true" } },
+    );
+
+  server.use(
+    http.get("*/api/passkeys", () =>
+      HttpResponse.json({ rp_id: "localhost", user_id: "MDEyMzQ1Njc4OWFiY2RlZg", passkeys }),
+    ),
+    http.post("*/api/passkeys/begin", () => (verified ? HttpResponse.json(FAKE_REG_OPTIONS) : reauthResponse())),
+    http.post("*/api/passkeys/finish", () => {
+      const item: PasskeyItem = {
+        id: 7,
+        credential_id: FAKE_REG_CREDENTIAL.id,
+        label: "Pixel",
+        rp_id: "localhost",
+        backed_up: true,
+        created: "2026-12-02T12:00:00Z",
+        last_used: null,
+      };
+      passkeys = [item];
+      return HttpResponse.json(item, { status: 201 });
+    }),
+    http.delete("*/api/passkeys/:id", () => {
+      if (!verified) return reauthResponse();
+      passkeys = [];
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.post("*/api/auth/reauth/password", () => {
+      verified = true;
+      return HttpResponse.json({
+        expires_at: "2026-01-01T00:05:00Z",
+        verified_until: "2026-01-01T00:05:00Z",
+      });
+    }),
+  );
+
+  const user = userEvent.setup();
+  renderRoute("/settings");
+  const section = within(await screen.findByRole("region", { name: "Passkeys" }));
+
+  const nameInput = await section.findByLabelText("Passkey name");
+  await user.clear(nameInput);
+  await user.type(nameInput, "Pixel");
+  await user.click(section.getByRole("button", { name: "Add passkey" }));
+
+  const dialog = within(await screen.findByRole("dialog", { name: "Confirm your identity" }));
+  await user.type(dialog.getByLabelText("Password"), "a long admin password");
+  await user.type(dialog.getByLabelText("TOTP code"), "123456");
+  await user.click(dialog.getByRole("button", { name: "Confirm" }));
+
+  expect(await section.findByText("Pixel")).toBeInTheDocument();
+
+  // Expire step-up window and click Remove -> cancelling closes dialog without deleting.
+  verified = false;
+  await user.click(section.getByRole("button", { name: "Remove Pixel" }));
+  const cancelDialog = within(await screen.findByRole("dialog", { name: "Confirm your identity" }));
+  await user.click(cancelDialog.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog", { name: "Confirm your identity" })).not.toBeInTheDocument();
+  expect(section.getByText("Pixel")).toBeInTheDocument();
+
+  // Try Remove again and confirm -> retries delete cleanly.
+  await user.click(section.getByRole("button", { name: "Remove Pixel" }));
+  const removeDialog = within(await screen.findByRole("dialog", { name: "Confirm your identity" }));
+  await user.type(removeDialog.getByLabelText("Password"), "a long admin password");
+  await user.type(removeDialog.getByLabelText("TOTP code"), "123456");
+  await user.click(removeDialog.getByRole("button", { name: "Confirm" }));
+
+  expect(await section.findByText("No passkeys saved.")).toBeInTheDocument();
+});

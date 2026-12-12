@@ -131,3 +131,66 @@ test("shows load error when /api/mcp-tokens fails", async () => {
 
   expect(await section.findByRole("alert")).toHaveTextContent("Cannot load MCP tokens.");
 });
+
+test("reauth-required 403 opens confirmation dialog and retries create and log toggle", async () => {
+  let verified = false;
+  let tokens: McpTokenItem[] = [];
+  const reauthResponse = () =>
+    HttpResponse.json(
+      { error: "Forbidden", detail: "Confirm your identity to continue." },
+      { status: 403, headers: { "X-WT-Reauth-Required": "true" } },
+    );
+
+  server.use(
+    http.get("*/api/mcp-tokens", () => HttpResponse.json({ endpoint_path: "/mcp", tokens })),
+    http.post("*/api/mcp-tokens", () => {
+      if (!verified) return reauthResponse();
+      const item: McpTokenItem = {
+        id: 2,
+        label: "Claude",
+        token_prefix: "wtm_xyz789",
+        allow_logs: false,
+        created: "2026-01-01T00:00:00Z",
+        last_used: null,
+      };
+      tokens = [item];
+      return HttpResponse.json({ token: item, secret: "wtm_xyz789_secret" }, { status: 201 });
+    }),
+    http.patch("*/api/mcp-tokens/:id", () => {
+      if (!verified) return reauthResponse();
+      tokens = tokens.map((item) => ({ ...item, allow_logs: true }));
+      return HttpResponse.json(tokens[0]);
+    }),
+    http.post("*/api/auth/reauth/password", () => {
+      verified = true;
+      return HttpResponse.json({
+        expires_at: "2026-01-01T00:05:00Z",
+        verified_until: "2026-01-01T00:05:00Z",
+      });
+    }),
+  );
+
+  const user = userEvent.setup();
+  renderRoute("/settings");
+  const section = within(await screen.findByRole("region", { name: "MCP" }));
+
+  await user.type(await section.findByLabelText("Token name"), "Claude");
+  await user.click(section.getByRole("button", { name: "Create token" }));
+
+  const dialog = within(await screen.findByRole("dialog", { name: "Confirm your identity" }));
+  await user.type(dialog.getByLabelText("Password"), "a long admin password");
+  await user.type(dialog.getByLabelText("TOTP code"), "123456");
+  await user.click(dialog.getByRole("button", { name: "Confirm" }));
+
+  expect(await section.findByText("wtm_xyz789_secret")).toBeInTheDocument();
+
+  // Expire step-up window and toggle allow_logs -> dialog prompts and retries patch.
+  verified = false;
+  await user.click(section.getByRole("checkbox", { name: "Allow logs for Claude" }));
+  const patchDialog = within(await screen.findByRole("dialog", { name: "Confirm your identity" }));
+  await user.type(patchDialog.getByLabelText("Password"), "a long admin password");
+  await user.type(patchDialog.getByLabelText("TOTP code"), "123456");
+  await user.click(patchDialog.getByRole("button", { name: "Confirm" }));
+
+  expect(await section.findByText("Logs allowed")).toBeInTheDocument();
+});

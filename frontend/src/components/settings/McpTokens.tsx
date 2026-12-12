@@ -6,6 +6,7 @@ import { useState } from "react";
 import { api, unwrap } from "@/api/client";
 import { mcpTokensQuery } from "@/api/queries";
 import type { McpTokenItem, McpTokensState } from "@/api/types";
+import { ReauthDialog, useStepUpAction } from "@/components/settings/ReauthDialog";
 import { InlineAddForm, SettingsItemRow } from "@/components/settings/SettingsList";
 import { CheckboxField } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
@@ -30,6 +31,7 @@ function McpTokensBody({ state }: { state: McpTokensState }) {
   const [allowLogs, setAllowLogs] = useState(false);
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
+  const stepUp = useStepUpAction();
 
   const endpointUrl = `${window.location.origin}${state.endpoint_path}`;
   const refresh = async () => {
@@ -45,12 +47,30 @@ function McpTokensBody({ state }: { state: McpTokensState }) {
       setCopyStatus(null);
       await refresh();
     },
+    onError: (error) => {
+      if (
+        stepUp.handleReauth(error, () => {
+          create.mutate();
+        })
+      ) {
+        create.reset();
+      }
+    },
   });
 
   const toggleLogs = useMutation({
     mutationFn: async ({ item, next }: { item: McpTokenItem; next: boolean }) =>
       unwrap(await api.PATCH("/api/mcp-tokens/{token_id}", { params: { path: { token_id: item.id } }, body: { allow_logs: next } })),
     onSuccess: refresh,
+    onError: (error, variables) => {
+      if (
+        stepUp.handleReauth(error, () => {
+          toggleLogs.mutate(variables);
+        })
+      ) {
+        toggleLogs.reset();
+      }
+    },
   });
 
   const remove = useMutation({
@@ -188,6 +208,7 @@ function McpTokensBody({ state }: { state: McpTokensState }) {
       )}
 
       <FormError error={create.error ?? toggleLogs.error ?? remove.error} />
+      <ReauthDialog {...stepUp.dialogProps} />
     </div>
   );
 }

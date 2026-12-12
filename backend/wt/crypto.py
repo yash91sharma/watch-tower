@@ -1,22 +1,37 @@
-"""Fernet encryption at rest for DB values protected by WT_SECRET_KEY."""
+"""AES-256-GCM encryption at rest for DB values protected by WT_SECRET_KEY.
+
+New values use `enc:v3:` (Argon2id key derivation + AES-256-GCM with a random 96-bit
+nonce and version-bound AAD). Legacy `enc:v2:` and `enc:v1:` Fernet values stay readable
+and are upgraded to `enc:v3:` at startup.
+"""
 
 import base64
 import hashlib
 import logging
+import os
+from collections.abc import Callable
 from functools import lru_cache
 
+from argon2.low_level import Type, hash_secret_raw
+from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import SecretStr
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 log = logging.getLogger(__name__)
 
-LEGACY_ENCRYPTED_PREFIX = "enc:v1:"
-ENCRYPTED_PREFIX = "enc:v2:"
+LEGACY_V1_PREFIX = "enc:v1:"
+LEGACY_V2_PREFIX = "enc:v2:"
+ENCRYPTED_PREFIX = "enc:v3:"
 MIN_SECRET_KEY_LENGTH = 32
 KEYGEN_CMD = "openssl rand -base64 32"
-_SCRYPT_SALT = b"wt-secret-key-v2"
+_V2_SCRYPT_SALT = b"wt-secret-key-v2"
+_V3_SALT = b"wt-secret-key-v3"
+_V3_AAD = b"enc:v3"
+_NONCE_BYTES = 12
+_TAG_BYTES = 16
 
 
 class SecretKeyError(Exception):
@@ -31,36 +46,75 @@ def _fernet_v1(raw_key: str) -> Fernet:
 @lru_cache(maxsize=8)
 def _fernet_v2(raw_key: str) -> Fernet:
     digest = hashlib.scrypt(
-        raw_key.encode(), salt=_SCRYPT_SALT, n=2**14, r=8, p=1, dklen=32
+        raw_key.encode(), salt=_V2_SCRYPT_SALT, n=2**14, r=8, p=1, dklen=32
     )
     return Fernet(base64.urlsafe_b64encode(digest))
+
+
+@lru_cache(maxsize=8)
+def _aesgcm_v3(raw_key: str) -> AESGCM:
+    digest = hash_secret_raw(
+        secret=raw_key.encode(),
+        salt=_V3_SALT,
+        time_cost=3,
+        memory_cost=64 * 1024,
+        parallelism=1,
+        hash_len=32,
+        type=Type.ID,
+    )
+    return AESGCM(digest)
+
+
+def _open_v1(token: str, raw_key: str) -> str:
+    return _fernet_v1(raw_key).decrypt(token.encode()).decode()
+
+
+def _open_v2(token: str, raw_key: str) -> str:
+    return _fernet_v2(raw_key).decrypt(token.encode()).decode()
+
+
+def _open_v3(token: str, raw_key: str) -> str:
+    blob = base64.b64decode(token, altchars=b"-_", validate=True)
+    if len(blob) < _NONCE_BYTES + _TAG_BYTES:
+        raise ValueError("Truncated ciphertext")
+    nonce, ciphertext = blob[:_NONCE_BYTES], blob[_NONCE_BYTES:]
+    return _aesgcm_v3(raw_key).decrypt(nonce, ciphertext, _V3_AAD).decode()
+
+
+_DECODERS: tuple[tuple[str, Callable[[str, str], str]], ...] = (
+    (ENCRYPTED_PREFIX, _open_v3),
+    (LEGACY_V2_PREFIX, _open_v2),
+    (LEGACY_V1_PREFIX, _open_v1),
+)
 
 
 def seal_secret(secret: str, key: SecretStr | None) -> str:
     """Encrypt `secret` for DB storage when `key` is set, else return it unchanged."""
     if key is None:
         return secret
-    token = _fernet_v2(key.get_secret_value()).encrypt(secret.encode()).decode()
+    nonce = os.urandom(_NONCE_BYTES)
+    ciphertext = _aesgcm_v3(key.get_secret_value()).encrypt(
+        nonce, secret.encode(), _V3_AAD
+    )
+    token = base64.urlsafe_b64encode(nonce + ciphertext).decode("ascii")
     return f"{ENCRYPTED_PREFIX}{token}"
 
 
 def open_secret(stored: str, key: SecretStr | None) -> str:
-    """Decrypt an `enc:v2:` or legacy `enc:v1:` value. Plaintext values pass through."""
-    if stored.startswith(ENCRYPTED_PREFIX):
-        fernet_fn = _fernet_v2
-        prefix = ENCRYPTED_PREFIX
-    elif stored.startswith(LEGACY_ENCRYPTED_PREFIX):
-        fernet_fn = _fernet_v1
-        prefix = LEGACY_ENCRYPTED_PREFIX
-    else:
-        return stored
-    if key is None:
-        raise SecretKeyError("WT_SECRET_KEY is required to read the stored secret")
-    token = stored.removeprefix(prefix).encode()
-    try:
-        return fernet_fn(key.get_secret_value()).decrypt(token).decode()
-    except InvalidToken:
-        raise SecretKeyError("WT_SECRET_KEY cannot decrypt the stored secret") from None
+    """Decrypt an `enc:v3:` or legacy `enc:v2:` / `enc:v1:` value. Plaintext passes through."""
+    for prefix, decoder in _DECODERS:
+        if stored.startswith(prefix):
+            if key is None:
+                raise SecretKeyError(
+                    "WT_SECRET_KEY is required to read the stored secret"
+                )
+            try:
+                return decoder(stored.removeprefix(prefix), key.get_secret_value())
+            except InvalidToken, InvalidTag, ValueError:
+                raise SecretKeyError(
+                    "WT_SECRET_KEY cannot decrypt the stored secret"
+                ) from None
+    return stored
 
 
 def _reseal_value(stored: str, key: SecretStr) -> str | None:
@@ -70,7 +124,7 @@ def _reseal_value(stored: str, key: SecretStr) -> str | None:
 
 
 def reseal_secrets(engine: Engine, key: SecretStr | None) -> int:
-    """Upgrade plaintext or `enc:v1:` secrets in `wt.db` to `enc:v2:` at startup."""
+    """Upgrade plaintext, `enc:v1:` or `enc:v2:` secrets in `wt.db` to `enc:v3:` at startup."""
     if key is None:
         log.warning(
             "WT_SECRET_KEY is not set. TOTP and Web Push secrets stay in plaintext in "
