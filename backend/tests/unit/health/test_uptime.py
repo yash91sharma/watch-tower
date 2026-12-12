@@ -73,6 +73,25 @@ def test_a_failure_before_n_keeps_the_state() -> None:
     assert check.next_due == T0 + INTERVAL + RETRY_DELAY
 
 
+def test_a_failure_before_the_first_success_stays_pending() -> None:
+    check = new_check()
+
+    assert check.apply(fail(T0), INTERVAL, N) is None
+
+    assert check.state == "pending"
+    assert check.last == fail(T0)
+
+
+def test_a_success_after_down_and_a_new_failure_stays_up() -> None:
+    check = new_check()
+    go_down(check)
+    check.apply(ok(check.next_due), INTERVAL, N)
+
+    check.apply(fail(check.next_due), INTERVAL, N)
+
+    assert check.state == "up"
+
+
 def test_a_success_during_the_retries_resets_the_count() -> None:
     check = new_check()
     check.apply(fail(T0), INTERVAL, N)

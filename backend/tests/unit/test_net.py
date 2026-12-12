@@ -167,11 +167,13 @@ def test_resolve_safe_ip_and_transport_pin_checked_ip(
     assert resolve_safe_ip("ollama", "tcp://wt-socket-proxy:2375") == IPv4Address(
         "172.18.0.4"
     )
-    assert resolve_safe_ip("", None) is None
-    assert resolve_safe_ip("localhost", None) is None
-    assert resolve_safe_ip("wt-socket-proxy", "tcp://wt-socket-proxy:2375") is None
-    assert resolve_safe_ip("missing.example", None) is None
-    assert resolve_safe_ip("::ffff:172.20.0.2", "tcp://wt-socket-proxy:2375") is None
+    assert resolve_safe_ip("", None) == "blocked"
+    assert resolve_safe_ip("localhost", None) == "blocked"
+    assert resolve_safe_ip("wt-socket-proxy", "tcp://wt-socket-proxy:2375") == "blocked"
+    assert resolve_safe_ip("missing.example", None) == "not_found"
+    assert (
+        resolve_safe_ip("::ffff:172.20.0.2", "tcp://wt-socket-proxy:2375") == "blocked"
+    )
 
 
 @pytest.mark.anyio
@@ -201,6 +203,8 @@ async def test_safe_network_backend_dials_pinned_ip_and_blocks_unsafe(
 
     with pytest.raises(httpcore.ConnectError, match="Blocked outbound host"):
         await backend.connect_tcp("rebind.example", 80)
+    with pytest.raises(httpcore.ConnectError, match="Unknown outbound host"):
+        await backend.connect_tcp("missing.example", 80)
 
 
 def test_unix_docker_host_does_not_block_http_targets(
@@ -276,7 +280,7 @@ def test_resolve_safe_ip_fails_closed_when_the_docker_host_does_not_resolve(
 ) -> None:
     monkeypatch.setattr(socket, "getaddrinfo", fake_resolve({}))
 
-    assert resolve_safe_ip("10.0.0.5", "tcp://missing-proxy:2375") is None
+    assert resolve_safe_ip("10.0.0.5", "tcp://missing-proxy:2375") == "blocked"
 
 
 def test_parse_http_url_allows_a_query_only_when_asked() -> None:

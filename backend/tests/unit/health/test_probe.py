@@ -1,5 +1,6 @@
 """Tests for the uptime probe in wt.health.probe (httpx mock transport)."""
 
+import socket
 import ssl
 from collections.abc import Callable
 
@@ -79,6 +80,7 @@ def tls_error() -> httpx.ConnectError:
         (httpx.ReadTimeout("t"), "Timeout"),
         (tls_error(), "TLS error"),
         (httpx.ConnectError("Blocked outbound host: localhost"), "Blocked address"),
+        (httpx.ConnectError("Unknown outbound host: web"), "Host not found"),
         (httpx.ConnectError("refused"), "Connection error"),
         (httpx.RemoteProtocolError("bad"), "Request error"),
     ],
@@ -102,6 +104,20 @@ async def test_the_probe_client_blocks_loopback() -> None:
         result = await probe(http, "http://localhost:1/")
 
     assert (result.ok, result.detail) == (False, "Blocked address")
+
+
+async def test_the_probe_client_gives_host_not_found_when_dns_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_answer(*args: object, **kwargs: object) -> object:
+        raise socket.gaierror("not found")
+
+    monkeypatch.setattr(socket, "getaddrinfo", no_answer)
+
+    async with probe_client(docker_host=None) as http:
+        result = await probe(http, "http://typo-app:8080/")
+
+    assert (result.ok, result.detail) == (False, "Host not found")
 
 
 async def test_make_probe_uses_the_probe_client() -> None:

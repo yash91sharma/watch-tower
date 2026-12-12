@@ -38,13 +38,16 @@ class UptimeCheck:
     # Failures in a row.
     failures: int = 0
     last: CheckResult | None = None
+    # True after the first success.
+    passed: bool = False
 
     @property
     def state(self) -> UptimeState:
-        """pending: no check yet. A failure before the Nth does not change the state."""
+        """pending: no success and no DOWN yet. A failure before the Nth does not change
+        the state."""
         if self.down:
             return "down"
-        return "pending" if self.last is None else "up"
+        return "up" if self.passed else "pending"
 
     def due(self, now: datetime) -> bool:
         return now >= self.next_due
@@ -58,6 +61,7 @@ class UptimeCheck:
         """
         self.last = result
         if result.ok:
+            self.passed = True
             self.failures = 0
             self.next_due = result.time + interval
             if self.down:

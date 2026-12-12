@@ -12,6 +12,7 @@ from wt.net import safe_async_client
 # The time limit of one check.
 TIMEOUT_SECONDS = 10.0
 _BLOCKED = "Blocked outbound host"
+_UNKNOWN = "Unknown outbound host"
 
 
 def probe_client(docker_host: str | None) -> httpx.AsyncClient:
@@ -40,6 +41,8 @@ def _error_detail(exc: httpx.HTTPError) -> str:
         return "Request error"
     if _BLOCKED in str(exc):
         return "Blocked address"
+    if _UNKNOWN in str(exc):
+        return "Host not found"
     cause: BaseException | None = exc
     while cause is not None:
         if isinstance(cause, ssl.SSLError):

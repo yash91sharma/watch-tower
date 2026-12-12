@@ -22,6 +22,8 @@ _THIS_NETWORK = IPv4Network("0.0.0.0/8")
 _BAD_URL_CHAR = re.compile(r"[\s\x00-\x1f]")
 
 _IpAddress = IPv4Address | IPv6Address
+# Why a host gets no IP: the DNS gives no IP, or the SSRF rules block it.
+HostProblem = Literal["not_found", "blocked"]
 
 
 def parse_http_url(value: str, *, allow_query: bool = False) -> SplitResult | None:
@@ -98,13 +100,20 @@ def is_safe_outbound_url(
     parsed = parse_http_url(url)
     if parsed is None or parsed.hostname is None:
         return False
-    return _check_host(parsed.hostname, docker_host, require_dns=require_dns)[0]
+    result = _check_host(parsed.hostname, docker_host, require_dns=require_dns)
+    if result == "not_found":
+        return not require_dns
+    return result != "blocked"
 
 
-def resolve_safe_ip(host: str, docker_host: str | None = None) -> _IpAddress | None:
-    """Resolve `host` once, verify SSRF rules fail-closed, and return the first safe IP."""
-    ok, ip = _check_host(host, docker_host, require_dns=True)
-    return ip if ok else None
+def resolve_safe_ip(
+    host: str, docker_host: str | None = None
+) -> _IpAddress | HostProblem:
+    """Resolve `host` once, verify SSRF rules fail-closed, and return the first safe IP.
+
+    "not_found": the DNS gives no IP for `host`. "blocked": the SSRF rules block it.
+    """
+    return _check_host(host, docker_host, require_dns=True)
 
 
 class _SafeNetworkBackend(httpcore.AsyncNetworkBackend):
@@ -127,11 +136,13 @@ class _SafeNetworkBackend(httpcore.AsyncNetworkBackend):
         local_address: str | None = None,
         socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
     ) -> httpcore.AsyncNetworkStream:
-        ip = await asyncio.to_thread(resolve_safe_ip, host, self._docker_host)
-        if ip is None:
+        result = await asyncio.to_thread(resolve_safe_ip, host, self._docker_host)
+        if result == "not_found":
+            raise httpcore.ConnectError(f"Unknown outbound host: {host}")
+        if result == "blocked":
             raise httpcore.ConnectError(f"Blocked outbound host: {host}")
         return await self._inner.connect_tcp(
-            str(ip),
+            str(result),
             port,
             timeout=timeout,
             local_address=local_address,
@@ -215,20 +226,24 @@ def _docker_host_name(docker_host: str | None) -> str | None:
 
 def _check_host(
     raw_host: str, docker_host: str | None, *, require_dns: bool
-) -> tuple[bool, _IpAddress | None]:
+) -> _IpAddress | HostProblem:
+    """The first safe IP of the host, or the problem.
+
+    `require_dns`: the Docker host must resolve, so that WT can compare the IPs.
+    """
     host = raw_host.rstrip(".").lower()
     if not host or host == "localhost" or host.endswith(".localhost"):
-        return False, None
+        return "blocked"
     docker_name = _docker_host_name(docker_host)
     if docker_name is not None and host == docker_name:
-        return False, None
+        return "blocked"
     ips = _resolve_ips(host)
     if not ips:
-        return (not require_dns), None
+        return "not_found"
     if any(_is_blocked_ip(ip) for ip in ips):
-        return False, None
+        return "blocked"
     if docker_name is not None:
         docker_ips = set(_resolve_ips(docker_name))
         if (require_dns and not docker_ips) or any(ip in docker_ips for ip in ips):
-            return False, None
-    return True, ips[0]
+            return "blocked"
+    return ips[0]

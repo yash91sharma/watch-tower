@@ -171,7 +171,7 @@ WT does its own health checks. The **Health checks** section on the Settings pag
 
  - **Uptime check:** WT sends an HTTP GET to the URL of the container at the interval (30 min to 24 h, default 6 h). HTTP 200 to 399 in 10 s is up. WT verifies TLS and does not follow redirects. After a failure, WT checks again after 1 min. After N failures in a row (default 3), WT sends "down". While the app is down, WT checks each 30 min. The first success sends "up again". **Check now** runs the check at once.
  - Use a URL that WT can reach: an internal URL on a shared network (for example `http://app:8080/health` on `traefik_internal`), or the public URL. WT does not check loopback and link-local addresses. A URL with a user name or a password is not allowed.
- - WT does the uptime check only while the container runs, and 2 min after a start. The Health badge shows the uptime check (`Up`, `Down`, `Uptime pending`). A container with no URL shows the Docker healthcheck.
+ - WT does the uptime check only while the container runs, and 2 min after a start. The Health badge shows the uptime check (`Up`, `Down`, `Uptime pending`). It shows `Uptime pending` until the first check passes or N checks fail. "Host not found" means that the host name does not resolve inside the WT container. A container with no URL shows the Docker healthcheck.
  - **Crash alert** (on by default): when a container stops with an exit code that is not 0 and does not start again in X min (default 5), WT sends "crashed". The message gives the exit code and tells if the cause was out of memory. The next start sends "runs again". A manual stop (`docker stop`, `compose down`, a recreate) does not send an alert.
  - **Restart loop:** N restarts in M minutes. See the Settings page.
 
