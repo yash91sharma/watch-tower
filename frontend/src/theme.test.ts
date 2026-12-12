@@ -31,7 +31,7 @@ function contrast(a: string, b: string): number {
   return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
 }
 
-const SURFACES = ["background", "card", "header", "muted", "accent", "group-ok", "group-update", "group-critical"];
+const SURFACES = ["background", "card", "header", "muted", "accent", "group-ok", "group-update", "group-critical", "popover"];
 
 describe.each([
   ["light", light],
@@ -43,7 +43,12 @@ describe.each([
     expect(contrast(theme["muted-foreground"] ?? "", bg)).toBeGreaterThanOrEqual(7);
   });
 
-  test.each(["background", "card"])("the input border is 3:1 or more on %s", (surface) => {
+  test.each(["background", "card", "popover"])("the input border is 3:1 or more on %s", (surface) => {
     expect(contrast(theme.input ?? "", theme[surface] ?? "")).toBeGreaterThanOrEqual(3);
   });
+});
+
+test("in dark mode, the popup surface is lighter than the cards, so that a popup stands out", () => {
+  expect(dark.popover).not.toEqual(dark.card);
+  expect(contrast(dark.popover ?? "", "#000000")).toBeGreaterThan(contrast(dark.card ?? "", "#000000"));
 });

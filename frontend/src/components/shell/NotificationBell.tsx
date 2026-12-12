@@ -79,7 +79,7 @@ export function NotificationBell() {
           sideOffset={8}
           collisionPadding={8}
           aria-label="Notification history"
-          className="z-50 flex max-h-[75svh] w-[min(24rem,calc(100vw-1rem))] flex-col rounded-xl border bg-card text-foreground shadow-lg"
+          className="z-50 flex max-h-[75svh] w-[min(24rem,calc(100vw-1rem))] flex-col rounded-xl border bg-popover text-foreground shadow-popup"
         >
           <div className="flex items-center justify-between gap-2 border-b px-3 py-2.5">
             <h2 className="text-sm font-semibold">Notifications</h2>

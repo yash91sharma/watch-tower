@@ -56,7 +56,8 @@ export function HealthHelp() {
           aria-label="Health badges"
           align="start"
           sideOffset={4}
-          className="z-50 w-[min(24rem,calc(100vw-2rem))] space-y-3 rounded-lg border bg-card p-4 text-sm font-normal shadow-lg"
+          collisionPadding={16}
+          className="z-50 w-[min(24rem,calc(100vw-2rem))] space-y-3 rounded-lg border bg-popover p-4 text-sm font-normal shadow-popup"
         >
           <p className="font-medium">Health badges</p>
           {GROUPS.map((group) => (

@@ -64,6 +64,7 @@
     --color-primary-foreground: var(--primary-foreground);
     --color-primary: var(--primary);
     --color-card: var(--card);
+    --color-popover: var(--popover);
     --color-foreground: var(--foreground);
     --color-background: var(--background);
     --radius-sm: calc(var(--radius) * 0.6);
@@ -71,6 +72,7 @@
     --radius-lg: var(--radius);
     --radius-xl: calc(var(--radius) * 1.4);
     --radius-4xl: calc(var(--radius) * 2.6);
+    --shadow-popup: var(--popup-shadow);
 }
 
 /* Theme "Mist": cool blue-grey surfaces, one powder-blue accent, matte pastel status tints.
@@ -82,6 +84,8 @@
     --background: #f3f5f9;
     --foreground: #1c202b;
     --card: #ffffff;
+    /* The surface of popovers and dialogs. In light mode it is white, the same as a card: the shadow lifts it. */
+    --popover: #ffffff;
     --header: #e8eef7;
     /* App header tints on the container list: no update, update, critical update. */
     --group-ok: #f1f4f9;
@@ -105,6 +109,8 @@
     --border: #e0e5ee;
     --input: #848da0;
     --ring: #8fa6cf;
+    /* The shadow of popovers and dialogs (shadow-popup): it lifts them above the page. */
+    --popup-shadow: 0 12px 32px -6px rgb(28 32 43 / 0.28), 0 4px 12px -4px rgb(28 32 43 / 0.18);
     /* Chart series colors (validated palette slots 1-7 on --card, light and dark). */
     --series-1: #2a78d6;
     --series-2: #eb6834;
@@ -121,6 +127,8 @@
     --background: #151923;
     --foreground: #f0f2f7;
     --card: #1d2230;
+    /* One step lighter than a card, so that a popup stands out on a dark page. */
+    --popover: #272e40;
     --header: #1a1f2c;
     --group-ok: #232838;
     --group-update: #22304f;
@@ -141,8 +149,10 @@
     --info: #b4c5ec;
     --info-muted: #26304a;
     --border: #3a4256;
-    --input: #646d83;
+    --input: #717a90;
     --ring: #6f86b0;
+    /* A dark shadow is hard to see on a dark page, so it is darker and has a thin light edge. */
+    --popup-shadow: 0 16px 40px -6px rgb(0 0 0 / 0.75), 0 0 0 1px rgb(255 255 255 / 0.08);
     --series-1: #3987e5;
     --series-2: #d95926;
     --series-3: #199e70;

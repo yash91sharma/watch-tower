@@ -78,7 +78,7 @@ export function MetricsHelp() {
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 flex max-h-[85svh] w-[min(42rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border bg-card shadow-lg">
+        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 flex max-h-[85svh] w-[min(42rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border bg-popover shadow-popup">
           <div className="flex items-start gap-3 border-b p-5 pb-4">
             <div className="flex-1 space-y-1">
               <Dialog.Title className="text-lg font-semibold">How to read the metrics</Dialog.Title>

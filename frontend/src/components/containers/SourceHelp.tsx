@@ -28,7 +28,8 @@ export function SourceHelp() {
           aria-label="What to enter"
           align="end"
           sideOffset={4}
-          className="z-50 w-[min(22rem,calc(100vw-2rem))] space-y-3 rounded-lg border bg-card p-4 text-sm shadow-lg"
+          collisionPadding={16}
+          className="z-50 w-[min(22rem,calc(100vw-2rem))] space-y-3 rounded-lg border bg-popover p-4 text-sm shadow-popup"
         >
           <p className="font-medium">What to enter</p>
           {KINDS.map((kind) => (
