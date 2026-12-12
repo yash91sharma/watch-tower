@@ -50,6 +50,8 @@ def test_the_image_config(image: dict[str, Any]) -> None:
     assert image["Labels"]["org.opencontainers.image.source"].startswith(
         "https://github.com/"
     )
+    # OrbStack shows this URL as the container icon. Containers get the image labels.
+    assert image["Labels"]["dev.orbstack.icon"].endswith("/frontend/public/pwa-512.png")
 
 
 def test_glibc_keeps_few_malloc_arenas(image: dict[str, Any]) -> None:

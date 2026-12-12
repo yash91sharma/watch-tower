@@ -38,9 +38,11 @@ RUN uv sync --frozen --no-dev --no-editable
 FROM python:3.15.2-slim-trixie
 ARG VERSION=0.0.0
 ARG REVISION=unknown
+# dev.orbstack.icon: OrbStack shows this URL as the icon of the WT container.
 LABEL org.opencontainers.image.source="https://github.com/yash91sharma/watch-tower" \
       org.opencontainers.image.version="${VERSION}" \
-      org.opencontainers.image.revision="${REVISION}"
+      org.opencontainers.image.revision="${REVISION}" \
+      dev.orbstack.icon="https://raw.githubusercontent.com/yash91sharma/watch-tower/main/frontend/public/pwa-512.png"
 # Install the Debian security fixes that the base image does not have yet (for example,
 # zlib1g CVE-2026-76844 and CVE-2026-85091).
 # WT does not need pip or the ensurepip wheel at run time. Their vendored packages
