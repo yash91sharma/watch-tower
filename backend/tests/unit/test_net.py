@@ -361,3 +361,10 @@ def test_check_request_origin_gives_the_reason_of_a_failure(
         check_request_origin(origin, host)
 
     assert caught.value.reason == reason
+
+
+@pytest.mark.parametrize("host", ["app..local", "a" * 64 + ".local"])
+def test_a_host_that_dns_cannot_encode_fails_closed(host: str) -> None:
+    # getaddrinfo raises UnicodeError (not OSError) before it sends a DNS query.
+    assert is_safe_outbound_url(f"http://{host}/health") is False
+    assert is_safe_outbound_url(f"http://{host}/health", require_dns=False) is True

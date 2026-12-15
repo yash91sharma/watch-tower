@@ -208,7 +208,8 @@ def _resolve_ips(host: str) -> list[_IpAddress]:
         pass
     try:
         infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    except OSError:
+    except OSError, UnicodeError:
+        # UnicodeError: a name that DNS cannot encode (an empty or too long label).
         return []
     return list(
         dict.fromkeys(_canonical_ip(ip_address(str(info[4][0]))) for info in infos)
