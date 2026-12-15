@@ -14,5 +14,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["playwright.config.ts", "helpers", "specs"]
+  "include": ["playwright.config.ts", "helpers", "specs", "demo/*.ts"]
 }

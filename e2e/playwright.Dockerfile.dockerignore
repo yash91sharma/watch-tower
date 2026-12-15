@@ -1,4 +1,4 @@
-# Build context of the Playwright runner: the specs and their config only.
+# Build context of the Playwright runner: the specs and their configs only.
 *
 !package.json
 !pnpm-lock.yaml
@@ -6,3 +6,6 @@
 !playwright.config.ts
 !helpers/
 !specs/
+# The README screenshots (demo/run.sh).
+!demo/playwright.config.ts
+!demo/screenshots.spec.ts

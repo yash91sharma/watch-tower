@@ -1,0 +1,111 @@
+# Demo stack for the README screenshots. Run it with run.sh (from wt_dev).
+# WT reads a separate Docker daemon (dind) that has only the demo containers (apps.sh), so
+# the screenshots never show the containers of the dev host. Fake GitHub gives the
+# updates. The browser reaches WT through Traefik at https://wt.test (the cookie is Secure).
+# No port is published. All names start with wt_test_demo.
+name: wt_test_demo
+
+x-support: &support
+  labels: [wt.enable=false]
+  networks: [demo]
+
+services:
+  # Docker-in-Docker: privileged, as dind must be. Only the demo network reaches its API.
+  dind:
+    <<: *support
+    image: docker:29.9.3-dind
+    container_name: wt_test_demo_dind
+    privileged: true
+    # No TLS: the API listens on tcp://dind:2375, only on the demo network.
+    environment: [DOCKER_TLS_CERTDIR=]
+    # run.sh copies app/ and apps.sh in (a bind path would be a path on the host).
+    volumes: [dind-data:/var/lib/docker]
+    healthcheck:
+      test: [CMD, docker, info]
+      interval: 2s
+      retries: 30
+
+  wt:
+    <<: *support
+    build: ../..
+    image: wt_test/wt:e2e
+    container_name: wt_test_demo_wt
+    depends_on:
+      dind: { condition: service_healthy }
+      github: { condition: service_healthy }
+    environment:
+      DOCKER_HOST: tcp://dind:2375
+      WT_GITHUB_API_URL: http://github:8000
+      # No Docker Hub calls for the demo images: the fake gives 404.
+      WT_DOCKERHUB_API_URL: http://github:8000
+    volumes: [wt-data:/data]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+  github:
+    <<: *support
+    build:
+      context: ../fakes
+      additional_contexts:
+        wt: service:wt
+    image: wt_test/e2e-fakes:local
+    container_name: wt_test_demo_github
+    command: [fakes.github.app:app]
+    environment:
+      # Releases, newest first. "Security" in the notes makes an update critical.
+      FAKE_GITHUB_SEED: >-
+        {"demo/photos": [
+          {"tag_name": "1.9.0", "body": "## Security\n- Fix a path traversal in the share links (CVE-2026-41822).\n## Fixes\n- Faster thumbnails for large albums."},
+          {"tag_name": "1.8.2"}],
+         "demo/postgres": [{"tag_name": "16.4-alpine"}],
+         "demo/redis": [{"tag_name": "7.4.1"}],
+         "demo/mqtt": [{"tag_name": "2.0.20"}],
+         "demo/media-server": [
+          {"tag_name": "10.10.0", "body": "## Features\n- New TV guide layout.\n- Hardware transcode on more GPUs."},
+          {"tag_name": "10.9.11"}],
+         "demo/media-requests": [{"tag_name": "2.1.0"}],
+         "demo/home-hub": [
+          {"tag_name": "2026.12.1", "body": "## Changes\n- 12 new integrations.\n- Faster startup."},
+          {"tag_name": "2026.11.3"}],
+         "demo/docs": [{"tag_name": "2.13.5"}],
+         "demo/dns": [{"tag_name": "v5.18.2"}],
+         "demo/backup": [{"tag_name": "0.17.3"}]}
+
+  traefik:
+    <<: *support
+    image: traefik:v3.1.2
+    container_name: wt_test_demo_traefik
+    command:
+      - --providers.file.filename=/etc/traefik/wt.yaml
+      - --entrypoints.websecure.address=:443
+    configs:
+      - source: traefik-wt
+        target: /etc/traefik/wt.yaml
+    networks:
+      demo:
+        aliases: [wt.test]
+
+configs:
+  traefik-wt:
+    content: |
+      http:
+        routers:
+          wt:
+            rule: Host(`wt.test`)
+            entryPoints: [websecure]
+            tls: {}
+            service: wt
+        services:
+          wt:
+            loadBalancer:
+              servers:
+                - url: http://wt:8000
+
+networks:
+  demo: {}
+
+volumes:
+  wt-data:
+  dind-data:
