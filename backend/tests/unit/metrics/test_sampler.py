@@ -1,5 +1,6 @@
 """Tests for wt.metrics.sampler (poll the VM and the containers, save each minute)."""
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from sqlmodel import Session, select
 from tests.factories import make_info, make_stats
 from tests.fake_docker import FakeDocker
 from tests.unit.metrics.helpers import write_cpu
+from tests.wait import wait_until
 from wt.bus import Bus, Topic
 from wt.clock import FakeClock
 from wt.db import find_container
@@ -322,7 +324,7 @@ async def test_on_minute_saved_callback_runs_with_cores(
     await sampler.poll(docker)
     clock.advance(60)
     await sampler.poll(docker)
-    assert seen == [2]
+    await wait_until(lambda: seen == [2])
 
 
 async def test_a_failed_on_minute_saved_is_logged_and_the_poll_continues(
@@ -344,8 +346,42 @@ async def test_a_failed_on_minute_saved_is_logged_and_the_poll_continues(
     clock.advance(60)
 
     assert await sampler.poll(docker) is True
+    await wait_until(lambda: "alerts failed" in caplog.text)
     assert "The check after the saved minute stopped with an error" in caplog.text
-    assert "alerts failed" in caplog.text
+
+
+async def test_a_slow_check_does_not_stop_the_polls(
+    db_engine: Engine,
+    docker: FakeDocker,
+    vm_root: Path,
+    tmp_path: Path,
+    clock: FakeClock,
+) -> None:
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def slow(cores: int) -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    inventory = Inventory(db_engine)
+    sampler = Sampler(
+        db_engine, inventory, Bus(), tmp_path, vm_root, on_minute_saved=slow
+    )
+    await sampler.poll(docker)
+    clock.advance(60)
+
+    async with asyncio.timeout(1):
+        assert await sampler.poll(docker) is True
+        await started.wait()
+        assert await sampler.poll(docker) is True
+
+    await sampler.stop()
+    assert cancelled.is_set()
 
 
 async def test_cores_are_the_vm_cores_else_the_cores_that_the_containers_see(

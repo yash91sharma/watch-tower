@@ -3,7 +3,8 @@
 In memory: the last counters (for the next delta) and the current values, which the API
 shows. Each poll also adds its values to the current minute. At the first poll of a new
 minute, WT saves the average of the last minute as `1m` rows and does the rollup that is due
-(wt.metrics.store). After each poll WT publishes `metrics {kind: current}`, after each
+(wt.metrics.store). Then it starts the check (the alerts) in its own task, so a slow check
+does not stop the polls. After each poll WT publishes `metrics {kind: current}`, after each
 save `metrics {kind: history}`.
 """
 
@@ -73,6 +74,8 @@ class Sampler:
         self._data_dir = data_dir
         self._root = root
         self._on_minute_saved = on_minute_saved
+        # The running check. WT keeps a reference, so the task is not lost.
+        self._check: asyncio.Task[None] | None = None
         self._last_vm: VmCounters | None = None
         self._last_stats: dict[str, ContainerStats] = {}
         self._minute: _Minute | None = None
@@ -107,18 +110,15 @@ class Sampler:
             self._bus.publish(Topic.METRICS, {"kind": "history"})
             self._minute = None
             if self._on_minute_saved is not None:
-                try:
-                    await self._on_minute_saved(self.cores)
-                except Exception:
-                    # A failed check (for example the alerts) must not stop the metrics.
-                    log.exception(
-                        "The check after the saved minute stopped with an error"
-                    )
+                self._check = asyncio.create_task(
+                    self._run_check(self._on_minute_saved, self.cores)
+                )
         minute = self._minute = self._minute or _Minute(start)
 
         docker_ok, _ = await asyncio.gather(
             self._poll_containers(docker),
-            self._poll_vm(now),
+            # The time of the read, not of the poll start: the save took some time.
+            self._poll_vm(clock.now()),
         )
 
         if self.vm is not None:
@@ -128,6 +128,20 @@ class Sampler:
             minute.containers.setdefault(name, []).append(values)
         self._bus.publish(Topic.METRICS, {"kind": "current"})
         return docker_ok
+
+    async def stop(self) -> None:
+        """Stop the running check. WT calls it when it stops."""
+        if self._check is not None:
+            self._check.cancel()
+            await asyncio.gather(self._check, return_exceptions=True)
+
+    @staticmethod
+    async def _run_check(check: Callable[[int], Awaitable[None]], cores: int) -> None:
+        try:
+            await check(cores)
+        except Exception:
+            # A failed check (for example the alerts) must not stop the metrics.
+            log.exception("The check after the saved minute stopped with an error")
 
     async def _poll_containers(self, docker: DockerApi) -> bool:
         names = self._inventory.running_names()

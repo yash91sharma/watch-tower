@@ -146,6 +146,7 @@ def create_app(
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             await ctx.checker.stop()
+            await ctx.sampler.stop()
             engine.dispose()
 
     # No docs and no schema URL: they have no auth, and Swagger UI loads scripts from a CDN.
