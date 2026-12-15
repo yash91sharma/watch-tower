@@ -10,7 +10,6 @@ const TABS: readonly { key: keyof Breakdown; label: string }[] = [
   { key: "memory", label: "Memory" },
   { key: "disk_io", label: "Disk I/O" },
 ];
-const TAB_LABELS: Record<keyof Breakdown, string> = { cpu: "CPU", memory: "Memory", disk_io: "Disk I/O" };
 
 function sliceColor(slice: BreakdownSlice, index: number): string {
   return `var(${seriesColorVar(slice.kind, index)})`;
@@ -69,7 +68,7 @@ export function ResourceBreakdown({ breakdown }: { breakdown: Breakdown }) {
         </div>
       </div>
       <div id={`${baseId}-panel-${active}`} role="tabpanel" aria-labelledby={`${baseId}-tab-${active}`} className="space-y-3">
-        <SliceList slices={breakdown[active]} metricLabel={TAB_LABELS[active]} />
+        <SliceList slices={breakdown[active]} metricLabel={TABS.find((tab) => tab.key === active)?.label ?? ""} />
       </div>
       <p className="text-xs text-muted-foreground">
         Load is VM-wide; CPU and Disk I/O show which apps drive it.

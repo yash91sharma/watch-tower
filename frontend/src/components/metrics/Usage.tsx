@@ -22,7 +22,6 @@ export function useUsage() {
   }, [overview]);
 
   return {
-    overview,
     group: (label: string) => lookups.groups.get(label),
     container: (name: string) => lookups.containers.get(name),
     containerLine: (name: string): SparklineData | undefined => lines?.containers[name],
