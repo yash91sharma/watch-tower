@@ -1,6 +1,5 @@
 """Tests for wt.docker.client (parse of the Docker API data) and FakeDocker."""
 
-import asyncio
 import socket
 import subprocess
 import sys
@@ -278,10 +277,11 @@ async def test_fake_docker_events_end_when_the_stream_ends() -> None:
     fake = FakeDocker()
     event = DockerEvent("start", "abc", "web", datetime(2026, 1, 1, tzinfo=UTC), None)
 
+    events = fake.events()
     fake.emit(event)
     fake.end_stream()
 
-    received = [item async for item in fake.events()]
+    received = [item async for item in events]
     assert received == [event]
 
 
@@ -295,7 +295,7 @@ async def test_fake_docker_can_fail() -> None:
     with pytest.raises(Exception, match="Docker"):
         await fake.ping()
     with pytest.raises(Exception, match="Docker"):
-        await asyncio.wait_for(anext(fake.events()), 1)
+        fake.events()
     with pytest.raises(Exception, match="Docker"):
         await fake.stats("web")
 

@@ -180,3 +180,33 @@ async def test_an_unexpected_error_sets_the_state_to_disconnected(
         await asyncio.wait_for(task, timeout=2)
     assert state.connected is False
     assert await next_docker_state(subscription) is False
+
+
+async def test_an_event_during_the_sync_is_not_lost(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    db = make_info("db", docker_id="id-db")
+
+    class StartDuringList(FakeDocker):
+        """A container starts after Docker lists the containers, before the follow."""
+
+        async def container_ids(self) -> list[str]:
+            ids = await super().container_ids()
+            if "id-db" not in self.containers:
+                self.add(db)
+                self.emit(DockerEvent("start", "id-db", "db", clock.now(), None))
+            return ids
+
+    fake = StartDuringList()
+    fake.add(WEB)
+    inventory, bus, state = Inventory(db_engine), Bus(), DockerState()
+    subscription = bus.subscribe([Topic.CONTAINER])
+    task = asyncio.create_task(keep_connected(lambda: fake, inventory, bus, state))
+    try:
+        message = await asyncio.wait_for(subscription.get(), timeout=1)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    assert message.data == {"name": "db"}
+    assert inventory.get("db") is not None

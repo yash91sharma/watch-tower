@@ -20,7 +20,8 @@ class FakeDocker:
         # True: each call fails as if Docker is not there.
         self.fail = False
         self.closed = False
-        self._events: asyncio.Queue[DockerEvent | None] = asyncio.Queue()
+        # The queue of the open event stream. None: no stream is open.
+        self._events: asyncio.Queue[DockerEvent | None] | None = None
         # Container name -> its log lines.
         self.log_lines: dict[str, list[LogLine]] = {}
         # Container name -> its stats sample.
@@ -35,10 +36,13 @@ class FakeDocker:
         self.containers.pop(container_id, None)
 
     def emit(self, event: DockerEvent) -> None:
-        self._events.put_nowait(event)
+        """As Docker: only an open stream gets the event."""
+        if self._events is not None:
+            self._events.put_nowait(event)
 
     def end_stream(self) -> None:
-        self._events.put_nowait(None)
+        if self._events is not None:
+            self._events.put_nowait(None)
 
     # DockerApi.
 
@@ -67,9 +71,17 @@ class FakeDocker:
             raise DockerUnavailableError(f"No fake stats for {info.name}")
         return stats
 
-    async def events(self) -> AsyncIterator[DockerEvent]:
+    def events(self) -> AsyncIterator[DockerEvent]:
+        """As Docker: the stream opens at the call, before the first read."""
         self._check()
-        while (event := await self._events.get()) is not None:
+        queue: asyncio.Queue[DockerEvent | None] = asyncio.Queue()
+        self._events = queue
+        return self._read_events(queue)
+
+    async def _read_events(
+        self, queue: asyncio.Queue[DockerEvent | None]
+    ) -> AsyncIterator[DockerEvent]:
+        while (event := await queue.get()) is not None:
             yield event
 
     async def logs(

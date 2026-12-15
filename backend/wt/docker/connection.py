@@ -2,7 +2,8 @@
 
 When the stream stops or Docker does not answer, WT publishes `docker` disconnected and
 waits with backoff (1 s, doubles, max 60 s). After each connect it lists all containers
-again, because events can be lost while the connection is down.
+again, because events can be lost while the connection is down. It opens the event
+stream before the list, so an event during the list is not lost.
 """
 
 import logging
@@ -42,13 +43,14 @@ async def keep_connected(
         client = make_client()
         try:
             await client.ping()
+            events = client.events()
             infos = await inventory.sync_all(client)
             if listener is not None:
                 listener.on_sync(infos)
             log.info("Connected to Docker")
             _set(state, bus, connected=True)
             delay = FIRST_DELAY
-            await follow_events(client, inventory, bus, listener)
+            await follow_events(events, client, inventory, bus, listener)
             log.warning("The Docker event stream stopped")
         except DockerUnavailableError as error:
             log.warning("Docker is not available: %s", error)

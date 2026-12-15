@@ -1,6 +1,7 @@
 """Events worker: keep the inventory up to date from the Docker events stream."""
 
 import logging
+from collections.abc import AsyncIterator
 from typing import Protocol
 
 from wt.bus import Bus, Topic
@@ -60,11 +61,12 @@ async def handle_event(
 
 
 async def follow_events(
+    events: AsyncIterator[DockerEvent],
     docker: DockerApi,
     inventory: Inventory,
     bus: Bus,
     listener: DockerListener | None = None,
 ) -> None:
-    """Handle events until the stream stops."""
-    async for event in docker.events():
+    """Handle the events of an open stream (`docker.events()`) until it stops."""
+    async for event in events:
         await handle_event(event, docker, inventory, bus, listener)

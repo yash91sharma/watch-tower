@@ -79,9 +79,13 @@ class DockerClient:
             )
         return container_stats(data)
 
-    async def events(self) -> AsyncIterator[DockerEvent]:
+    def events(self) -> AsyncIterator[DockerEvent]:
+        # Subscribe now, not at the first read: Docker keeps the events from this point.
         filters = json.dumps({"type": ["container"], "event": list(EVENT_ACTIONS)})
         subscriber = self._docker.events.subscribe(filters=filters)
+        return self._read_events(subscriber)
+
+    async def _read_events(self, subscriber: Any) -> AsyncIterator[DockerEvent]:
         try:
             while True:
                 with _errors():

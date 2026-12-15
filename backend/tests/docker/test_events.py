@@ -23,7 +23,7 @@ async def test_restart_of_a_container_gives_events(
     client = DockerClient(PROXY_TCP_URL)
     inventory, bus = Inventory(db_engine), Bus()
     subscription = bus.subscribe([Topic.CONTAINER])
-    task = asyncio.create_task(follow_events(client, inventory, bus))
+    task = asyncio.create_task(follow_events(client.events(), client, inventory, bus))
     try:
         await asyncio.sleep(0.5)  # noqa: TID251  (let the stream connect)
         await asyncio.to_thread(docker, "restart", "-t", "1", "wt_test_healthy")

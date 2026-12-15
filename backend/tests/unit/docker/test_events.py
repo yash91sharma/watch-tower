@@ -109,12 +109,13 @@ async def test_follow_events_handles_events_until_the_stream_ends(
 ) -> None:
     docker, inventory, bus = FakeDocker(), Inventory(db_engine), Bus()
     docker.add(WEB)
+    events = docker.events()
     docker.emit(event("start"))
     docker.emit(event("die"))
     docker.end_stream()
     subscription = bus.subscribe()
 
-    await follow_events(docker, inventory, bus)
+    await follow_events(events, docker, inventory, bus)
 
     assert [(await subscription.get()).data for _ in range(2)] == [{"name": "web"}] * 2
 
