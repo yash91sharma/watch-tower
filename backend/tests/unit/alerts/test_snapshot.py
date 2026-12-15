@@ -9,7 +9,7 @@ from sqlmodel import Session
 from tests.factories import make_info
 from tests.fake_docker import FakeDocker
 from wt.alerts.attribute import ContainerMetricsWindow
-from wt.alerts.detect import VmPoint
+from wt.alerts.detect import VmPoint, eval_vm_disk
 from wt.alerts.monitor import _load_snapshot  # pyright: ignore[reportPrivateUsage]
 from wt.alerts.presets import PRESET_RULES
 from wt.clock import FakeClock
@@ -149,12 +149,19 @@ async def test_the_snapshot_of_vm_containers_and_alerts(
     )
     assert snapshot.vm_mem_percent == 37.5
     assert snapshot.container_cpu_cores == {
-        "web": [cpu / 100 * CORES for cpu in (1.0, 2.0, 5.0, 10.0, 15.0)],
+        # None: the gaps after the rows of 70 and 30 minutes ago.
+        "web": [
+            None if cpu is None else cpu / 100 * CORES
+            for cpu in (1.0, None, 2.0, None, 5.0, 10.0, 15.0)
+        ],
         "db": [20.0 / 100 * CORES],
         "idle": [],
     }
     assert snapshot.container_mem_pct == {
-        "web": [mem * MIB / GIB * 100 for mem in (50, 100, 200, 300, 400)],
+        "web": [
+            None if mem is None else mem * MIB / GIB * 100
+            for mem in (50, None, 100, None, 200, 300, 400)
+        ],
         "db": [None],
         "idle": [],
     }
@@ -204,7 +211,8 @@ async def test_a_container_with_only_old_rows_uses_its_last_row(
     snapshot = _load_snapshot(db_engine, inventory, now, CORES, RULES)
 
     assert snapshot.container_cpu_cores == {
-        "old": [4.0 / 100 * CORES, 8.0 / 100 * CORES]
+        # None: the gap between the rows, and the gap after the last row.
+        "old": [4.0 / 100 * CORES, None, 8.0 / 100 * CORES, None]
     }
     assert snapshot.windows == [
         ContainerMetricsWindow(
@@ -217,3 +225,64 @@ async def test_a_container_with_only_old_rows_uses_its_last_row(
             disk_io_bps=150.0,
         )
     ]
+
+
+async def test_a_gap_in_the_rows_is_a_none_in_the_series(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    """An alert window must not join rows from before and after a stop of WT or of the
+    container. One missed minute is not a gap (a 60 s poll can miss a minute).
+    """
+    docker = FakeDocker()
+    docker.add(make_info("web"))
+    docker.add(make_info("late"))
+    inventory = Inventory(db_engine)
+    await inventory.sync_all(docker)
+    now = clock.now().replace(second=0, microsecond=0)
+    minute = timedelta(minutes=1)
+    with Session(db_engine) as session:
+        web, late = (_container_id(session, n) for n in ("web", "late"))
+        # VM: WT did not run from 7 to 4 minutes ago. Then it missed one minute.
+        for minutes_ago in (9, 8, 3, 1):
+            session.add(_vm(now - minutes_ago * minute, 1))
+        for minutes_ago in (9, 8, 3, 1):
+            session.add(_sample(web, now - minutes_ago * minute, 5.0, 100 * MIB, GIB))
+        # late: its last row is from before a stop. It runs again, with no row yet.
+        session.add(_sample(late, now - 9 * minute, 5.0, 100 * MIB, GIB))
+        session.commit()
+
+    snapshot = _load_snapshot(db_engine, inventory, now, CORES, RULES)
+
+    point = VmPoint(10.0, 25.0, 0.8 / CORES, 20.0, 25.0)
+    gap = VmPoint(None, None, None, None, None)
+    assert snapshot.vm_points == [point, point, gap, point, point]
+    cores = 5.0 / 100 * CORES
+    assert snapshot.container_cpu_cores == {
+        "late": [cores, None],
+        "web": [cores, cores, None, cores, cores],
+    }
+    pct = 100 * MIB / GIB * 100
+    assert snapshot.container_mem_pct == {
+        "late": [pct, None],
+        "web": [pct, pct, None, pct, pct],
+    }
+
+
+async def test_a_last_vm_row_before_the_minute_that_ended_is_a_gap(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    inventory = Inventory(db_engine)
+    now = clock.now().replace(second=0, microsecond=0)
+    with Session(db_engine) as session:
+        session.add(_vm(now - timedelta(minutes=3), 1))
+        session.commit()
+
+    snapshot = _load_snapshot(db_engine, inventory, now, CORES, RULES)
+
+    assert snapshot.vm_points == [
+        VmPoint(10.0, 25.0, 0.8 / CORES, 20.0, 25.0),
+        VmPoint(None, None, None, None, None),
+    ]
+    # The disk check has no current value, so it does not open or close an alert.
+    disk = eval_vm_disk(snapshot.vm_points, RULES)
+    assert (disk.triggered, disk.recovered) == (None, False)

@@ -19,6 +19,7 @@ from wt.alerts.attribute import (
     deduplicate_findings,
 )
 from wt.alerts.detect import (
+    GAP_POINT,
     SignalEval,
     SignalFinding,
     VmPoint,
@@ -126,6 +127,30 @@ def _last_resolved(session: Session, now: datetime) -> dict[str, datetime]:
     return {key: resolved for key, resolved in rows if resolved is not None}
 
 
+# Rows further apart than this have a gap: WT or the container did not run. One missed
+# minute is not a gap: a poll at a 60 s interval can miss a minute. In the series, a gap is
+# None (GAP_POINT for the VM), so no alert window joins the rows before and after it.
+MAX_ROW_GAP = timedelta(minutes=2)
+
+
+def _is_gap(earlier: datetime, later: datetime) -> bool:
+    return later - earlier > MAX_ROW_GAP
+
+
+def _vm_points(rows: Sequence[VmSample], cores: int, minute: datetime) -> list[VmPoint]:
+    """The VM points, with GAP_POINT for each gap. `minute`: the start of the current
+    minute (a last row before the minute that ended is a gap too).
+    """
+    points: list[VmPoint] = []
+    for index, row in enumerate(rows):
+        if index > 0 and _is_gap(rows[index - 1].time, row.time):
+            points.append(GAP_POINT)
+        points.append(_vm_point(row, cores))
+    if rows and _is_gap(rows[-1].time, minute):
+        points.append(GAP_POINT)
+    return points
+
+
 def _vm_point(row: VmSample, cores: int) -> VmPoint:
     return VmPoint(
         cpu_percent=row.cpu_percent,
@@ -231,6 +256,10 @@ def _load_snapshot(
             disk_write,
         ) in sample_rows:
             point = (sample_time, cpu_pct, mem_used, mem_limit, disk_read, disk_write)
+            last = last_by_id.get(cid)
+            if last is not None and _is_gap(last[0], sample_time):
+                cpu_by_id[cid].append(None)
+                mem_by_id[cid].append(None)
             cpu_by_id[cid].append(cores_used(cpu_pct, cores) if cores > 0 else None)
             mem_by_id[cid].append(
                 _pct(mem_used, mem_limit) if 0 < mem_limit < vm_mem_total else None
@@ -244,9 +273,13 @@ def _load_snapshot(
     cpu_cores: dict[str, list[float | None]] = {}
     mem_pct: dict[str, list[float | None]] = {}
     windows: list[ContainerMetricsWindow] = []
+    minute = now.replace(second=0, microsecond=0)
     for cid, (name, app) in running.items():
         cpu_cores[name] = cpu_by_id[cid]
         mem_pct[name] = mem_by_id[cid]
+        if cid in last_by_id and _is_gap(last_by_id[cid][0], minute):
+            cpu_cores[name].append(None)
+            mem_pct[name].append(None)
         if cid in last_by_id:
             # With no recent row, the window uses the last row (see _container_window).
             rows = recent_by_id[cid] or [last_by_id[cid]]
@@ -255,7 +288,7 @@ def _load_snapshot(
             )
 
     return _Snapshot(
-        vm_points=[_vm_point(row, cores) for row in vm_rows],
+        vm_points=_vm_points(vm_rows, cores, minute),
         vm_cpu=latest_vm.cpu_percent if latest_vm is not None else None,
         vm_mem_used=vm_mem_used,
         vm_mem_total=vm_mem_total,

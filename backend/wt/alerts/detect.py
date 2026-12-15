@@ -42,13 +42,19 @@ class Baseline:
 
 @dataclass(frozen=True)
 class VmPoint:
-    """One 1-minute VM sample converted to percentages and load-per-core."""
+    """One 1-minute VM sample converted to percentages and load-per-core.
+
+    All None: a gap in the rows (GAP_POINT). No alert window goes across it.
+    """
 
     cpu_percent: float | None
-    mem_percent: float
+    mem_percent: float | None
     load_ratio: float | None
-    disk_percent: float
+    disk_percent: float | None
     swap_percent: float | None
+
+
+GAP_POINT = VmPoint(None, None, None, None, None)
 
 
 def alert_key(kind: AlertKind, container: str | None = None) -> str:
@@ -248,9 +254,9 @@ def eval_vm_memory(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
 
 def eval_vm_disk(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
     """Evaluate VM disk space % against hard cap (1-minute immediate check)."""
-    if not points:
+    latest = points[-1].disk_percent if points else None
+    if latest is None:
         return SignalEval(triggered=None, recovered=False)
-    latest = points[-1].disk_percent
     if latest >= rules.vm_disk_cap:
         severity = (
             Severity.CRITICAL if latest >= DISK_CRITICAL_PERCENT else Severity.NORMAL
