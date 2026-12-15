@@ -213,3 +213,20 @@ test("push and notificationclick listeners wire to registration and clients", as
   expect(sw.openWindow).toHaveBeenCalledWith("https://wt.test/apps");
   expect(sw.openWindow).toHaveBeenCalledWith("https://wt.test/");
 });
+
+test("openNotificationTarget opens a new window when the open client cannot navigate", async () => {
+  // navigate() rejects for a window that this service worker does not control.
+  const { openNotificationTarget } = loadPushSw();
+  const navigate = vi.fn().mockRejectedValue(new TypeError("not controlled"));
+  const focus = vi.fn().mockResolvedValue(undefined);
+  const openWindow = vi.fn().mockResolvedValue(undefined);
+
+  await openNotificationTarget(
+    { matchAll: vi.fn().mockResolvedValue([{ url: "https://wt.test/apps", navigate, focus }]), openWindow },
+    "https://wt.test/",
+    "/containers/web",
+  );
+
+  expect(openWindow).toHaveBeenCalledWith("https://wt.test/containers/web");
+  expect(focus).not.toHaveBeenCalled();
+});

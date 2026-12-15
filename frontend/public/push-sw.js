@@ -39,7 +39,14 @@ async function openNotificationTarget(clientsApi, scopeUrl, rawPath) {
   for (const client of list) {
     if (new URL(client.url).origin === origin) {
       if ("navigate" in client && typeof client.navigate === "function") {
-        await client.navigate(target);
+        try {
+          await client.navigate(target);
+        } catch {
+          // navigate() fails for a window that this service worker does not control
+          // (for example after a hard reload). Open the target in a new window.
+          await clientsApi.openWindow(target);
+          return;
+        }
       }
       await client.focus();
       return;
