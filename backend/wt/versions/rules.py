@@ -38,19 +38,13 @@ def _parse_tag(tag: str) -> tuple[tuple[str, int, str], tuple[int, ...]] | None:
     return (prefix, len(parts), suffix), _strip_zeros(parts)
 
 
-def same_flavor(tag: str, running: str) -> bool:
-    """True if `tag` and `running` are version tags of the same kind.
-
-    The same kind has the same "v", the same number of parts and the same suffix. So
-    "16.4-alpine" matches "16.5-alpine", not "16.5" or "17". A commit hash suffix matches
-    any commit hash. WT uses it for Docker Hub, where one repo has many tag kinds.
-    """
-    flavor = _flavor(tag)
-    return flavor is not None and flavor == _flavor(running)
-
-
 def _flavor(tag: str) -> tuple[str, int, str] | None:
-    """("v" or "", number of parts, suffix). None if `tag` is not a version tag."""
+    """("v" or "", number of parts, suffix). None if `tag` is not a version tag.
+
+    Tags of the same kind have the same flavor: "16.4-alpine" matches "16.5-alpine", not
+    "16.5" or "17". A commit hash suffix matches any commit hash. WT uses it for Docker
+    Hub, where one repo has many tag kinds.
+    """
     parsed = _parse_tag(tag)
     return None if parsed is None else parsed[0]
 
@@ -85,11 +79,6 @@ def filter_flavor(tags: list[str], running: str) -> tuple[str | None, list[str]]
         if best_tag is None or parsed[1] > best_key:
             best_tag, best_key = tag, parsed[1]
     return best_tag, matched
-
-
-def latest_version(tags: list[str], running: str) -> str | None:
-    """The highest tag of the same kind as `running`. None if there is none."""
-    return filter_flavor(tags, running)[0]
 
 
 def is_update(running: str, latest: str) -> bool:

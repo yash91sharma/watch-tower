@@ -9,7 +9,6 @@ Docker Hub: one row per repo and tag kind (see cache_key). The row keeps the tag
 that kind, with no release notes.
 """
 
-import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, cast
 
@@ -103,25 +102,6 @@ async def update_tags_cache(
     else:
         cache.releases = [Release(tag, "").to_dict() for tag in matched]
         cache.latest_tag, cache.error = latest, None
-
-
-async def refresh_repo(engine: Engine, github: GitHub, repo: str) -> None:
-    """Fetch the latest release of `repo` and update its cache row."""
-    cache = (await asyncio.to_thread(load_caches, engine, [repo]))[repo]
-    await refresh_one_cache(cache, lambda c: update_repo_cache(c, github, repo))
-    await asyncio.to_thread(save_caches, engine, [cache])
-
-
-async def refresh_tags(
-    engine: Engine, hub: DockerHub, key: str, repo: str, running: str
-) -> None:
-    """Fetch the Docker Hub tags of `repo` and update the cache row `key`.
-
-    The row keeps the tags of the same kind as `running`, and the highest one.
-    """
-    cache = (await asyncio.to_thread(load_caches, engine, [key]))[key]
-    await refresh_one_cache(cache, lambda c: update_tags_cache(c, hub, repo, running))
-    await asyncio.to_thread(save_caches, engine, [cache])
 
 
 async def refresh_one_cache(

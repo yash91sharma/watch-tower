@@ -1,10 +1,12 @@
 """Tests for wt.alerts.presets."""
 
-from wt.alerts.presets import ALERT_PRESET_KEYS, ALERT_PRESETS, preset_rules
+from typing import get_args
+
+from wt.alerts.presets import ALERT_PRESETS, AlertPreset, preset_rules
 
 
 def test_presets_cover_all_keys() -> None:
-    assert tuple(item.key for item in ALERT_PRESETS) == ALERT_PRESET_KEYS
+    assert tuple(item.key for item in ALERT_PRESETS) == get_args(AlertPreset)
     assert all(item.label and item.description for item in ALERT_PRESETS)
 
 

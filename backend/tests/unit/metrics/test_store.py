@@ -9,10 +9,22 @@ from sqlmodel import Session, col, select
 from wt.db import LOCAL_HOST_ID, cleanup
 from wt.db.models import Container, ContainerSample, MetricTier, VmSample
 from wt.metrics.calc import ContainerValues
-from wt.metrics.store import container_average, roll_up, select_samples, vm_average
+from wt.metrics.store import (
+    container_average,
+    roll_up_session,
+    select_samples,
+    vm_average,
+)
 from wt.metrics.vm import VmValues
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def roll_up(engine: Engine, now: datetime) -> None:
+    """The rollup that is due at `now`, in its own transaction (as the sampler does)."""
+    with Session(engine) as session:
+        roll_up_session(session, now)
+        session.commit()
 
 
 def container_row(engine: Engine) -> int:

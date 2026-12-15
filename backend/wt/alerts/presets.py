@@ -1,12 +1,11 @@
 """Alert sensitivity presets: hard caps, statistical baselines and sustained windows."""
 
 from dataclasses import dataclass
-from typing import Literal, get_args
+from typing import Literal
 
 from pydantic import BaseModel
 
 AlertPreset = Literal["off", "low", "medium", "high"]
-ALERT_PRESET_KEYS: tuple[AlertPreset, ...] = get_args(AlertPreset)
 
 
 @dataclass(frozen=True)

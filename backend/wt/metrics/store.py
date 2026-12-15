@@ -4,7 +4,7 @@
 (the sampler) or from the rows of a shorter tier (the rollup). The average skips null
 values. Totals and limits take the last value.
 
-The sampler calls `roll_up` after it saves a minute. At each 15-min boundary, WT saves
+The sampler calls `roll_up_session` when it saves a minute. At each 15-min boundary, WT saves
 the average of the minutes of each quarter of the last hour. At each hour, it also saves
 the average of the quarters of each hour of the last 6 hours. Thus a short stop of WT
 loses no step, and a second rollup of a step gives the same row (merge on the key).
@@ -14,7 +14,6 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from statistics import fmean
 
-from sqlalchemy import Engine
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
@@ -113,15 +112,6 @@ def upsert_samples[T: (ContainerSample, VmSample)](
         if name not in pk
     }
     session.exec(stmt.on_conflict_do_update(index_elements=list(pk), set_=update_cols))
-
-
-def roll_up(engine: Engine, now: datetime) -> None:
-    """Save the rollup rows that are due at `now` (the start of the new minute)."""
-    if now.minute % 15:
-        return
-    with Session(engine) as session:
-        roll_up_session(session, now)
-        session.commit()
 
 
 def roll_up_session(session: Session, now: datetime) -> None:

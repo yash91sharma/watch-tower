@@ -2,7 +2,11 @@
 
 import pytest
 
-from wt.versions.rules import is_version_tag, latest_version, same_flavor
+from wt.versions.rules import filter_flavor, is_version_tag
+
+
+def latest_version(tags: list[str], running: str) -> str | None:
+    return filter_flavor(tags, running)[0]
 
 
 @pytest.mark.parametrize(
@@ -74,7 +78,7 @@ def test_tags_that_are_not_versions(tag: str | None) -> None:
     ],
 )
 def test_same_flavor(tag: str, running: str, same: bool) -> None:
-    assert same_flavor(tag, running) is same
+    assert (filter_flavor([tag], running)[1] == [tag]) is same
 
 
 def test_latest_version_is_the_highest_tag_of_the_same_flavor() -> None:
