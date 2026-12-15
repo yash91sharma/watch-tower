@@ -66,7 +66,13 @@ function Details({ container }: { container: ContainerDetail }) {
         config={container.health_config}
         uptime={container.uptime}
       />
-      <ReleaseSource name={container.name} source={container.release_source} confirmed={container.source_confirmed} />
+      {/* The key closes an open form: the form never saves into an other container. */}
+      <ReleaseSource
+        key={`source-${container.name}`}
+        name={container.name}
+        source={container.release_source}
+        confirmed={container.source_confirmed}
+      />
       <UpdateBlock update={container.update} status={container.status} />
       <Section title="Events (last 7 days)">
         {container.events.length === 0 ? (

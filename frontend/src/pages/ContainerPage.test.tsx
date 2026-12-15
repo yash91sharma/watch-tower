@@ -163,3 +163,26 @@ test("a switch to an other container never shows the charts of the old container
   slow.release();
   expect(await screen.findByRole("heading", { name: "CPU of db" })).toBeInTheDocument();
 });
+
+test("a switch to an other container closes the release source form", async () => {
+  const user = userEvent.setup();
+  server.use(
+    http.get("*/api/containers/:name", ({ params }) =>
+      HttpResponse.json(containerDetail({ name: String(params.name), release_source: `owner/${String(params.name)}` })),
+    ),
+  );
+  // db is in the cache. The form of web must not stay open on db.
+  const { router } = renderRoute("/containers/db");
+  expect(await screen.findByRole("heading", { level: 1, name: "db" })).toBeInTheDocument();
+  await act(() => router.navigate("/containers/web"));
+  const web = within(await screen.findByRole("region", { name: "Release source" }));
+  await user.click(web.getByRole("button", { name: "Edit" }));
+  expect(web.getByRole("textbox", { name: "GitHub or Docker Hub URL" })).toHaveValue("owner/web");
+
+  await act(() => router.navigate("/containers/db"));
+
+  expect(await screen.findByRole("heading", { level: 1, name: "db" })).toBeInTheDocument();
+  const db = within(screen.getByRole("region", { name: "Release source" }));
+  expect(db.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(db.getByText("owner/db")).toBeInTheDocument();
+});
