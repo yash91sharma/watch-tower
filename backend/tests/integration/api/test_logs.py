@@ -318,3 +318,31 @@ async def test_download_logs_handles_empty_and_multi_chunk_output(
     large = await user_client.get("/api/containers/web/logs.txt")
     assert large.status_code == 200
     assert large.text.count("\n") == 100
+
+
+async def test_a_container_that_docker_no_longer_has_gives_an_error_event(
+    fake: FakeDocker, user_client: httpx.AsyncClient
+) -> None:
+    # The inventory has web, but Docker removed it before the destroy event came.
+    fake.remove("id-web")
+
+    response = await user_client.get("/api/containers/web/logs?follow=false")
+
+    assert response.status_code == 200
+    assert response.text.startswith("event: error\ndata: ")
+    assert fake.closed is True
+
+
+async def test_download_gives_an_error_before_the_file_starts(
+    fake: FakeDocker, user_client: httpx.AsyncClient
+) -> None:
+    fake.remove("id-web")
+    gone = await user_client.get("/api/containers/web/logs.txt")
+    fake.fail = True
+    down = await user_client.get("/api/containers/web/logs.txt")
+
+    assert gone.status_code == 404
+    assert gone.json()["detail"] == "No container 'web'"
+    assert down.status_code == 503
+    assert "Docker is not there" in down.json()["detail"]
+    assert fake.closed is True

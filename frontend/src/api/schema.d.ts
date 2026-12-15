@@ -701,6 +701,9 @@ export interface paths {
         /**
          * Download Logs
          * @description The full log as a text file, no follow. Line: <time> <stream> <text>.
+         *
+         *     WT checks the container in Docker first: after the 200 header, an error can only
+         *     break the file.
          */
         get: operations["download_logs_api_containers__name__logs_txt_get"];
         put?: never;

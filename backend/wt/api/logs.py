@@ -27,7 +27,7 @@ from wt.bus import Topic
 from wt.context import AppContext
 from wt.docker.inventory import LiveContainer
 from wt.docker.logs import LogLine
-from wt.docker.types import DockerUnavailableError
+from wt.docker.types import ContainerNotFoundError, DockerUnavailableError
 
 # The same tag as the other container routes.
 router = APIRouter(prefix="/containers", tags=["containers"])
@@ -110,7 +110,10 @@ async def container_logs(
                                     line = next_line.result()
                                 except StopAsyncIteration:
                                     return
-                                except DockerUnavailableError as error:
+                                except (
+                                    DockerUnavailableError,
+                                    ContainerNotFoundError,
+                                ) as error:
                                     yield (
                                         f"event: error\ndata: {json.dumps(str(error))}\n\n"
                                     ).encode()
@@ -140,8 +143,21 @@ async def container_logs(
 
 @router.get("/{name}/logs.txt", response_class=StreamingResponse)
 async def download_logs(name: str, ctx: Ctx) -> StreamingResponse:
-    """The full log as a text file, no follow. Line: <time> <stream> <text>."""
+    """The full log as a text file, no follow. Line: <time> <stream> <text>.
+
+    WT checks the container in Docker first: after the 200 header, an error can only
+    break the file.
+    """
     live = await asyncio.to_thread(_live, ctx, name)
+    docker = ctx.docker_factory()
+    try:
+        await docker.inspect(live.docker_id)
+    except ContainerNotFoundError:
+        raise HTTPException(404, f"No container {name!r}") from None
+    except DockerUnavailableError as error:
+        raise HTTPException(503, str(error)) from None
+    finally:
+        await docker.close()
 
     async def text() -> AsyncGenerator[str]:
         buf: list[str] = []

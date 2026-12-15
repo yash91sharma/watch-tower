@@ -2502,7 +2502,7 @@
           "containers"
         ],
         "summary": "Download Logs",
-        "description": "The full log as a text file, no follow. Line: <time> <stream> <text>.",
+        "description": "The full log as a text file, no follow. Line: <time> <stream> <text>.\n\nWT checks the container in Docker first: after the 200 header, an error can only\nbreak the file.",
         "operationId": "download_logs_api_containers__name__logs_txt_get",
         "parameters": [
           {
