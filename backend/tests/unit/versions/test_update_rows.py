@@ -280,7 +280,8 @@ async def test_old_rows_are_not_current(
         respx.post(f"{LLM}/v1/chat/completions").mock(return_value=llm_reply())
         await runner.run()
 
-    assert [row.to_version for row in updates(db_engine)] == ["1.1", "1.2"]
+    # The row of 1.1 is gone: WT keeps only the latest version.
+    assert [row.to_version for row in updates(db_engine)] == ["1.2"]
     current_row = current(db_engine)
     assert current_row is not None
     assert current_row.to_version == "1.2"

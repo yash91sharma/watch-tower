@@ -1,5 +1,7 @@
 """Update rows: one row per container and new version, with the release notes.
 
+WT keeps only the row of the latest version: a saved new version deletes the older rows.
+
 The check run plans the rows that need new notes, gets the summary, and saves them. The
 API and the update notifications read the current row of a container.
 """
@@ -147,7 +149,10 @@ def plan_updates(
 def save_updates(
     engine: Engine, items: Iterable[tuple[UpdatePlan, SummaryResult]]
 ) -> None:
-    """Add or update rows in one transaction. Changed rows keep notified_at."""
+    """Add or update rows in one transaction. Changed rows keep notified_at.
+
+    The other rows of each saved container are for older versions: WT deletes them.
+    """
     batch = list(items)
     with Session(engine) as session:
         existing_map = {
@@ -160,6 +165,10 @@ def save_updates(
                 )
             ).all()
         }
+        latest = {plan.container_id: plan.to_version for plan, _ in batch}
+        for (container_id, to_version), old in existing_map.items():
+            if latest[container_id] != to_version:
+                session.delete(old)
         for plan, summary in batch:
             row = existing_map.get((plan.container_id, plan.to_version))
             if row is None:
