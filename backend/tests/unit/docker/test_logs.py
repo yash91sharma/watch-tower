@@ -9,7 +9,7 @@ from hypothesis import strategies as st
 
 from tests.factories import make_info
 from tests.fake_docker import FakeDocker
-from wt.docker.logs import LogDecoder, LogLine, parse_log_line
+from wt.docker.logs import MAX_LINE_BYTES, LogDecoder, LogLine, parse_log_line
 
 T1 = "2026-01-01T00:00:01.123456789Z"
 TIME1 = datetime(2026, 1, 1, 0, 0, 1, 123456, tzinfo=UTC)
@@ -157,3 +157,14 @@ def test_any_chunk_split_gives_the_same_lines(
     lines += split.flush()
 
     assert lines == expected
+
+
+def test_a_long_text_with_no_newline_is_sent_in_parts() -> None:
+    # For example a progress bar with "\r" and no "\n": the decoder must not keep it all.
+    decoder = LogDecoder(tty=True)
+    part = b"x" * MAX_LINE_BYTES
+
+    assert decoder.feed(part[:-1]) == []
+    assert decoder.feed(b"xy") == [LogLine(None, "stdout", "x" * MAX_LINE_BYTES)]
+    assert decoder.feed(b"z\n") == [LogLine(None, "stdout", "yz")]
+    assert decoder.flush() == []

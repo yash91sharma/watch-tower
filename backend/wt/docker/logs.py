@@ -32,6 +32,9 @@ def parse_log_line(raw: str, stream: Stream) -> LogLine:
 
 # The size of a frame header in the log stream.
 _HEADER = 8
+# The most bytes of a text with no newline that the decoder keeps. A longer text (for
+# example a progress bar with "\r") becomes lines of this size.
+MAX_LINE_BYTES = 1024 * 1024
 
 
 class LogDecoder:
@@ -78,8 +81,13 @@ class LogDecoder:
     def _lines(self, stream: Stream, data: bytes) -> list[LogLine]:
         if self._partial[stream]:
             data = self._partial[stream] + data
-        *complete, self._partial[stream] = data.split(b"\n")
-        return [_line(raw, stream) for raw in complete]
+        *complete, rest = data.split(b"\n")
+        lines = [_line(raw, stream) for raw in complete]
+        while len(rest) >= MAX_LINE_BYTES:
+            lines.append(_line(rest[:MAX_LINE_BYTES], stream))
+            rest = rest[MAX_LINE_BYTES:]
+        self._partial[stream] = rest
+        return lines
 
 
 def _line(raw: bytes, stream: Stream) -> LogLine:
