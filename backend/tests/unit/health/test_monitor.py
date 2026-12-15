@@ -1,6 +1,8 @@
 """Tests for wt.health.monitor (clock)."""
 
 import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from datetime import timedelta
 
 import pytest
@@ -38,6 +40,17 @@ def event_rows(engine: Engine) -> list[tuple[str, EventKind]]:
             select(Container.name, Event.kind).join(Container).order_by(col(Event.id))
         )
         return [(name, EventKind(kind)) for name, kind in session.exec(statement)]
+
+
+@asynccontextmanager
+async def sending(monitor: HealthMonitor) -> AsyncGenerator[None]:
+    """Run the notification sender of `monitor` (in WT, run_health runs it)."""
+    task = asyncio.create_task(monitor.send_notifications())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 async def restart(monitor: HealthMonitor, clock: FakeClock) -> None:
@@ -105,6 +118,23 @@ async def test_on_sync_sets_the_baseline_and_skips_excluded(
     assert event_rows(db_engine) == [("web", EventKind.RECOVERED_HEALTH)]
 
 
+async def test_a_container_excluded_at_sync_is_watched_after_a_recreate(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    # The events worker sends no events of excluded containers. So an event after the
+    # sync comes from a recreate with no wt.enable=false label.
+    add_container(db_engine, "secret")
+    monitor = HealthMonitor(db_engine, Settings())
+    monitor.on_sync([make_info("secret", docker_id="id-2", excluded=True)])
+
+    await monitor.on_event(DockerEvent("start", "id-3", "secret", clock.now(), None))
+    await monitor.on_event(
+        DockerEvent("health_status", "id-3", "secret", clock.now(), "unhealthy")
+    )
+
+    assert event_rows(db_engine) == [("secret", EventKind.BECAME_UNHEALTHY)]
+
+
 async def test_new_settings_change_n(db_engine: Engine, clock: FakeClock) -> None:
     add_container(db_engine)
     monitor = HealthMonitor(db_engine, Settings())
@@ -167,14 +197,71 @@ async def test_on_change_gets_each_change(db_engine: Engine, clock: FakeClock) -
 
     monitor = HealthMonitor(db_engine, Settings(), on_change=on_change)
 
-    await monitor.on_event(
-        DockerEvent("health_status", "id-1", "web", clock.now(), "unhealthy")
-    )
-    await monitor.on_event(
-        DockerEvent("health_status", "id-1", "web", clock.now(), "unhealthy")
-    )
+    async with sending(monitor):
+        await monitor.on_event(
+            DockerEvent("health_status", "id-1", "web", clock.now(), "unhealthy")
+        )
+        await monitor.on_event(
+            DockerEvent("health_status", "id-1", "web", clock.now(), "unhealthy")
+        )
+        await wait_until(lambda: len(changes) > 0)
 
     assert changes == [("web", EventKind.BECAME_UNHEALTHY)]
+
+
+async def test_a_slow_notification_does_not_stop_the_events(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    add_container(db_engine)
+    release = asyncio.Event()
+    changes = Changes()
+
+    async def slow(name: str, kind: EventKind, detail: str | None) -> None:
+        await release.wait()
+        await changes(name, kind, detail)
+
+    monitor = HealthMonitor(db_engine, Settings(), on_change=slow)
+
+    async with sending(monitor):
+        async with asyncio.timeout(1):
+            await monitor.on_event(
+                DockerEvent("health_status", "id-1", "web", clock.now(), "unhealthy")
+            )
+            await monitor.on_event(
+                DockerEvent("health_status", "id-1", "web", clock.now(), "healthy")
+            )
+        assert changes.calls == []
+        release.set()
+        await wait_until(lambda: len(changes.calls) == 2)
+
+    assert event_rows(db_engine) == [
+        ("web", EventKind.BECAME_UNHEALTHY),
+        ("web", EventKind.RECOVERED_HEALTH),
+    ]
+    # One at a time, in order.
+    assert [kind for _, kind, _ in changes.calls] == [
+        EventKind.BECAME_UNHEALTHY,
+        EventKind.RECOVERED_HEALTH,
+    ]
+
+
+async def test_the_worker_sends_the_notifications(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    add_container(db_engine)
+    changes = Changes()
+    monitor = HealthMonitor(db_engine, Settings(), on_change=changes)
+    task = asyncio.create_task(run_health(monitor, db_engine, Bus()))
+    try:
+        await monitor.on_event(
+            DockerEvent("health_status", "id-1", "web", clock.now(), "unhealthy")
+        )
+        await wait_until(lambda: len(changes.calls) > 0)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    assert changes.calls == [("web", EventKind.BECAME_UNHEALTHY, None)]
 
 
 class BrokenMonitor(HealthMonitor):
@@ -203,13 +290,21 @@ async def test_a_failed_on_change_is_logged_and_the_event_is_saved(
 
     monitor = HealthMonitor(db_engine, Settings(), on_change=broken)
 
-    await monitor.on_event(
-        DockerEvent("health_status", "id-1", "web", clock.now(), "unhealthy")
-    )
+    async with sending(monitor):
+        await monitor.on_event(
+            DockerEvent("health_status", "id-1", "web", clock.now(), "unhealthy")
+        )
+        await monitor.on_event(
+            DockerEvent("health_status", "id-1", "web", clock.now(), "healthy")
+        )
+        # The sender continues after an error.
+        await wait_until(lambda: caplog.text.count("notify failed") == 2)
 
-    assert event_rows(db_engine) == [("web", EventKind.BECAME_UNHEALTHY)]
+    assert event_rows(db_engine) == [
+        ("web", EventKind.BECAME_UNHEALTHY),
+        ("web", EventKind.RECOVERED_HEALTH),
+    ]
     assert "The notification for web stopped with an error" in caplog.text
-    assert "notify failed" in caplog.text
 
 
 # Crash alert.
@@ -244,13 +339,15 @@ async def test_a_crash_with_no_restart_gives_crashed_then_runs_again(
     add_container(db_engine)
     changes = Changes()
     monitor = HealthMonitor(db_engine, Settings(), on_change=changes)
-    await crash(monitor, clock)
+    async with sending(monitor):
+        await crash(monitor, clock)
 
-    clock.advance(timedelta(minutes=4).total_seconds())
-    await monitor.tick()
-    clock.advance(timedelta(minutes=1).total_seconds())
-    await monitor.tick()
-    await monitor.on_event(DockerEvent("start", "id-1", "web", clock.now(), None))
+        clock.advance(timedelta(minutes=4).total_seconds())
+        await monitor.tick()
+        clock.advance(timedelta(minutes=1).total_seconds())
+        await monitor.tick()
+        await monitor.on_event(DockerEvent("start", "id-1", "web", clock.now(), None))
+        await wait_until(lambda: len(changes.calls) == 2)
 
     assert event_rows(db_engine) == [
         ("web", EventKind.CRASHED),
@@ -361,11 +458,13 @@ async def test_n_failures_give_down_then_a_success_gives_up(
     monitor, fake, changes = await uptime_monitor(db_engine, clock)
     fake.ok = False
 
-    await advance_and_tick(monitor, clock, START_GRACE)
-    await advance_and_tick(monitor, clock, RETRY_DELAY)
-    await advance_and_tick(monitor, clock, RETRY_DELAY)
-    fake.ok = True
-    await advance_and_tick(monitor, clock, DOWN_INTERVAL)
+    async with sending(monitor):
+        await advance_and_tick(monitor, clock, START_GRACE)
+        await advance_and_tick(monitor, clock, RETRY_DELAY)
+        await advance_and_tick(monitor, clock, RETRY_DELAY)
+        fake.ok = True
+        await advance_and_tick(monitor, clock, DOWN_INTERVAL)
+        await wait_until(lambda: len(changes.calls) == 2)
 
     assert len(fake.urls) == 4
     assert changes.calls == [
@@ -448,7 +547,9 @@ async def test_check_now_probes_at_once_and_counts(
     )
     fake.ok = False
 
-    status = await monitor.check_now("web")
+    async with sending(monitor):
+        status = await monitor.check_now("web")
+        await wait_until(lambda: len(changes.calls) > 0)
 
     assert status is not None
     assert status.state == "down"

@@ -1,8 +1,8 @@
 """The built frontend: static files and the SPA fallback.
 
 There is no catch-all route. When no route matches (404), a GET or HEAD outside /api gets
-the file from the static dir, or index.html (the React app reads the path). All other
-404s get the JSON error.
+the file from the static dir, or index.html (the React app reads the path). A missing file
+in assets/ and all other 404s get the JSON error.
 """
 
 import asyncio
@@ -77,6 +77,9 @@ def _file_response(
         and (cand_stat := _stat_file(candidate)) is not None
     ):
         file, file_stat = candidate, cand_stat
+    elif relative == "assets" or relative.startswith("assets/"):
+        # A missing build file: no index.html, which the browser cannot use as JS or CSS.
+        return None
     immutable = file.is_relative_to(root / "assets")
     headers = {"Cache-Control": IMMUTABLE if immutable else "no-cache"}
     compressed = file.with_name(f"{file.name}.gz")

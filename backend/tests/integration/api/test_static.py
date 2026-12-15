@@ -83,6 +83,19 @@ async def test_unknown_api_path_gives_json_404(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("path", ["/assets/index-old999.js", "/assets"])
+async def test_a_missing_asset_gives_json_404_not_index_html(
+    site: httpx.AsyncClient, path: str
+) -> None:
+    # An open tab of an old build asks for an old hashed file. HTML in place of
+    # JavaScript gives a MIME error that does not tell what went wrong.
+    response = await site.get(path)
+
+    assert response.status_code == 404
+    assert response.json()["error"] == "Not Found"
+
+
+@pytest.mark.anyio
 async def test_a_file_outside_the_static_dir_is_not_served(
     site: httpx.AsyncClient,
 ) -> None:

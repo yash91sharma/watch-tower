@@ -95,8 +95,9 @@ class FakeDocker:
             lines = lines[-tail:] if tail else []
         for line in lines:
             yield line
-        if follow:
-            # No new lines come. Wait until the reader stops.
+        if follow and info.state == "running":
+            # As Docker: the follow stream of a container that does not run ends at
+            # once. Else no new lines come: wait until the reader stops.
             await asyncio.Event().wait()
 
     async def close(self) -> None:

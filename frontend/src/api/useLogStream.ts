@@ -24,24 +24,31 @@ export function useLogStream(name: string, tail: number): { lines: LogLine[]; er
     let pending: LogLine[] = [];
     let frame: number | null = null;
     let nextId = 0;
+    // True from a (re)connect until its first batch: that batch replaces the old lines.
+    let replace = false;
 
     function flush() {
       const batch = pending;
       pending = [];
       frame = null;
+      if (batch.length === 0) return;
+      // The first batch of each stream replaces: so the lines of another container or tail size go too.
+      const keep = !replace;
+      replace = false;
       setState((current) => ({
         key: streamKey,
-        lines: appendLines(current.key === streamKey ? current.lines : [], batch),
+        lines: appendLines(keep ? current.lines : [], batch),
         error: null,
       }));
     }
 
     function connect() {
       conn = connectSse(url, {
-        // Reconnect sends the tail again: start with an empty buffer so there are no duplicate lines.
+        // A reconnect sends the tail again. Keep the old lines until the new tail comes, then replace
+        // them: no duplicate lines, and no empty log between the two streams.
         onOpen: () => {
           pending = [];
-          setState({ key: streamKey, lines: [], error: null });
+          replace = true;
         },
         onEvent: (event, data) => {
           if (event === "error") {

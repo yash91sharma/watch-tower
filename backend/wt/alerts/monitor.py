@@ -184,7 +184,6 @@ def _container_window(
         name=name,
         app_label=app,
         cpu_percent=mean(r[1] for r in recent),
-        cpu_baseline=None,
         mem_bytes=recent[-1][2],
         mem_growth_bytes=max(rows[-1][2] - growth_first, 0),
         disk_io_bps=io_total / len(recent),

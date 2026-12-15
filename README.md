@@ -45,7 +45,7 @@ Every browser tab and PWA window gets its own session. WT requires two proofs on
  - Leaving the app idle or in the background for 5 minutes expires the session on the server and locks the app.
  - Continuous active use keeps the tab unlocked with no prompts, up to a 12-hour maximum session lifetime.
  - Switching away from the app shows an opaque privacy cover so the OS app switcher does not capture live data.
- - Sensitive security changes (adding or removing a passkey, creating an MCP token, or turning on MCP log access) require a confirmation if the last login or confirmation was more than 5 minutes ago. Revoking an MCP token works at once with no confirmation.
+ - Sensitive security changes (adding or removing a passkey, creating an MCP token, or turning MCP log access on or off) require a confirmation if the last login or confirmation was more than 5 minutes ago. Revoking an MCP token works at once with no confirmation.
 
 ## Traefik
 

@@ -29,13 +29,11 @@ def add_notification(
 
 def record_notification(
     engine: Engine, *, kind: NotificationKind, message: Message
-) -> Notification:
+) -> None:
     """Persist one sent notification in SQLite."""
     with Session(engine) as session:
-        row = add_notification(session, kind=kind, message=message)
+        add_notification(session, kind=kind, message=message)
         session.commit()
-        session.refresh(row)
-    return row
 
 
 def count_unread_notifications(session: Session) -> int:
@@ -49,19 +47,29 @@ def count_unread_notifications(session: Session) -> int:
     )
 
 
-def list_notifications(engine: Engine) -> tuple[int, list[Notification]]:
-    """Return `(unread_count, newest MAX_LIST_ITEMS notifications)`."""
+def list_notifications(
+    engine: Engine,
+    *,
+    kind: NotificationKind | None = None,
+    unread_only: bool = False,
+    limit: int = MAX_LIST_ITEMS,
+) -> tuple[int, list[Notification]]:
+    """Return `(unread_count, newest notifications)`.
+
+    The filters (`kind`, `unread_only`) and `limit` apply to the rows. The unread count
+    is for all rows.
+    """
+    statement = select(Notification)
+    if kind is not None:
+        statement = statement.where(col(Notification.kind) == kind)
+    if unread_only:
+        statement = statement.where(col(Notification.read_at).is_(None))
+    statement = statement.order_by(
+        col(Notification.created_at).desc(), col(Notification.id).desc()
+    ).limit(limit)
     with Session(engine) as session:
         unread = count_unread_notifications(session)
-        rows = list(
-            session.exec(
-                select(Notification)
-                .order_by(
-                    col(Notification.created_at).desc(), col(Notification.id).desc()
-                )
-                .limit(MAX_LIST_ITEMS)
-            ).all()
-        )
+        rows = list(session.exec(statement).all())
     return unread, rows
 
 

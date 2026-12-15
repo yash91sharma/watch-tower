@@ -44,7 +44,6 @@ def _container(
         name=name,
         app_label=app,
         cpu_percent=cpu,
-        cpu_baseline=2.0,
         mem_bytes=mem,
         mem_growth_bytes=mem_growth,
         disk_io_bps=disk_io,

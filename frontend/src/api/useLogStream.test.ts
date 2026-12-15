@@ -64,7 +64,7 @@ test("new lines are added once per animation frame", async () => {
   expect(result.current.lines[2]?.stream).toBe("stderr");
 });
 
-test("a reconnect clears the buffer, so the tail gives no duplicate lines", async () => {
+test("a reconnect keeps the old lines until the new tail comes, then replaces them", async () => {
   const { result } = renderHook(() => useLogStream("web", 500));
   await waitFor(() => {
     expect(FakeSse.instances).toHaveLength(1);
@@ -85,6 +85,8 @@ test("a reconnect clears the buffer, so the tail gives no duplicate lines", asyn
   await waitFor(() => {
     expect(FakeSse.instances).toHaveLength(2);
   });
+  // No empty log between the two streams.
+  expect(texts(result.current.lines)).toEqual(["a", "b"]);
   send("a");
   send("b");
   send("c");
@@ -94,6 +96,71 @@ test("a reconnect clears the buffer, so the tail gives no duplicate lines", asyn
   runFrames();
 
   expect(texts(result.current.lines)).toEqual(["a", "b", "c"]);
+});
+
+test("lines in a waiting frame at a reconnect are not added, and the next batches append", async () => {
+  const { result } = renderHook(() => useLogStream("web", 500));
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(1);
+  });
+  send("a");
+  await waitFor(() => {
+    expect(frames).toHaveLength(1);
+  });
+  runFrames();
+  send("lost");
+  await waitFor(() => {
+    expect(frames).toHaveLength(1);
+  });
+
+  // The new stream sends the tail again, which has the lost line.
+  act(() => {
+    FakeSse.last.disconnect();
+  });
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(2);
+  });
+  runFrames();
+  expect(texts(result.current.lines)).toEqual(["a"]);
+
+  send("a");
+  send("lost");
+  await waitFor(() => {
+    expect(frames).toHaveLength(1);
+  });
+  runFrames();
+  send("new");
+  await waitFor(() => {
+    expect(frames).toHaveLength(1);
+  });
+  runFrames();
+  expect(texts(result.current.lines)).toEqual(["a", "lost", "new"]);
+});
+
+test("an error event as the first event of another container gives no old lines", async () => {
+  const { result, rerender } = renderHook(({ name }) => useLogStream(name, 500), { initialProps: { name: "web" } });
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(1);
+  });
+  send("old line");
+  await waitFor(() => {
+    expect(frames).toHaveLength(1);
+  });
+  runFrames();
+
+  rerender({ name: "db" });
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(2);
+  });
+  act(() => {
+    FakeSse.last.emit("error", "Docker is not connected");
+  });
+
+  await waitFor(() => {
+    expect(result.current.error).toBe("Docker is not connected");
+  });
+  expect(result.current.lines).toEqual([]);
 });
 
 test("an error event from WT gives the error text", async () => {

@@ -24,7 +24,6 @@ class ContainerMetricsWindow:
     name: str
     app_label: str
     cpu_percent: float | None
-    cpu_baseline: float | None
     mem_bytes: int
     mem_growth_bytes: int
     disk_io_bps: float

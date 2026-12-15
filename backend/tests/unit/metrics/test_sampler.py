@@ -1,6 +1,7 @@
 """Tests for wt.metrics.sampler (poll the VM and the containers, save each minute)."""
 
 import asyncio
+import logging
 from pathlib import Path
 
 import pytest
@@ -382,6 +383,45 @@ async def test_a_slow_check_does_not_stop_the_polls(
 
     await sampler.stop()
     assert cancelled.is_set()
+
+
+async def test_no_new_check_starts_while_the_last_one_runs(
+    db_engine: Engine,
+    docker: FakeDocker,
+    vm_root: Path,
+    tmp_path: Path,
+    clock: FakeClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="wt.metrics.sampler")
+    release = asyncio.Event()
+    calls: list[int] = []
+
+    async def slow(cores: int) -> None:
+        calls.append(cores)
+        await release.wait()
+
+    inventory = Inventory(db_engine)
+    sampler = Sampler(
+        db_engine, inventory, Bus(), tmp_path, vm_root, on_minute_saved=slow
+    )
+    await sampler.poll(docker)
+    clock.advance(60)
+    await sampler.poll(docker)
+    await wait_until(lambda: len(calls) == 1)
+    clock.advance(60)
+    await sampler.poll(docker)
+
+    assert len(calls) == 1
+    assert "The last check still runs" in caplog.text
+
+    # When the check ends, the next saved minute starts a new check.
+    release.set()
+    async with asyncio.timeout(5):
+        while len(calls) < 2:
+            clock.advance(60)
+            await sampler.poll(docker)
+    await sampler.stop()
 
 
 async def test_cores_are_the_vm_cores_else_the_cores_that_the_containers_see(

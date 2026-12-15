@@ -4,8 +4,8 @@ In memory: the last counters (for the next delta) and the current values, which 
 shows. Each poll also adds its values to the current minute. At the first poll of a new
 minute, WT saves the average of the last minute as `1m` rows and does the rollup that is due
 (wt.metrics.store). Then it starts the check (the alerts) in its own task, so a slow check
-does not stop the polls. After each poll WT publishes `metrics {kind: current}`, after each
-save `metrics {kind: history}`.
+does not stop the polls. While a check runs, WT starts no new check. After each poll WT
+publishes `metrics {kind: current}`, after each save `metrics {kind: history}`.
 """
 
 import asyncio
@@ -109,7 +109,10 @@ class Sampler:
             await asyncio.to_thread(_save, self._engine, self._minute, start)
             self._bus.publish(Topic.METRICS, {"kind": "history"})
             self._minute = None
-            if self._on_minute_saved is not None:
+            if self._check is not None and not self._check.done():
+                # One check at a time: then stop() stops all checks.
+                log.debug("The last check still runs. No new check for this minute.")
+            elif self._on_minute_saved is not None:
                 self._check = asyncio.create_task(
                     self._run_check(self._on_minute_saved, self.cores)
                 )

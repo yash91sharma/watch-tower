@@ -134,15 +134,8 @@ def vm_out(sampler: Sampler) -> VmOut | None:
     vm = sampler.vm
     if vm is None:
         return None
-    rx: float | None = None
-    tx: float | None = None
-    containers_mem = 0
-    for item in sampler.containers.values():
-        containers_mem += item.mem_used
-        if item.net_rx_bps is not None:
-            rx = item.net_rx_bps if rx is None else rx + item.net_rx_bps
-        if item.net_tx_bps is not None:
-            tx = item.net_tx_bps if tx is None else tx + item.net_tx_bps
+    rx, tx = sampler.vm_network()
+    containers_mem = sum(item.mem_used for item in sampler.containers.values())
     return VmOut(
         cpu_percent=vm.cpu_percent,
         cpu_label=cpu_label(vm.cpu_percent, cores_used(vm.cpu_percent, vm.cores)),

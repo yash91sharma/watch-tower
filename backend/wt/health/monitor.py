@@ -4,6 +4,10 @@ The Docker workers call it directly (not through the bus, which can drop items):
 `on_sync` after each connect, `on_event` for each event. The health worker calls `tick`
 each 30 s: it finds the restart loops that ended and the crashes with no restart, and
 runs the uptime checks that are due. It reloads the settings on `settings`.
+
+The monitor saves each change at once. It puts the notification in a queue, and the
+health worker sends the queued notifications one at a time, in order. Thus a slow push
+relay does not stop the Docker events or the ticks.
 """
 
 import asyncio
@@ -48,10 +52,11 @@ class HealthMonitor:
         # The uptime check of each container with a URL, by name.
         self._uptime: dict[str, UptimeCheck] = {}
         self._probe = probe or make_probe(None)
-        self._excluded: set[str] = set()
         self.settings = settings
         # Called for each change, after it is saved (health notification).
         self._on_change = on_change
+        # The changes that send_notifications did not send yet: (name, change, detail).
+        self._outbox: asyncio.Queue[tuple[str, EventKind, str | None]] = asyncio.Queue()
 
     @property
     def _window(self) -> timedelta:
@@ -59,14 +64,10 @@ class HealthMonitor:
 
     def on_sync(self, infos: list[ContainerInfo]) -> None:
         """Set the baseline after a connect. No change."""
-        self._excluded = {info.name for info in infos if is_excluded(info.labels)}
-        self._state.baseline(
-            [info for info in infos if info.name not in self._excluded]
-        )
+        self._state.baseline([info for info in infos if not is_excluded(info.labels)])
 
     async def on_event(self, event: DockerEvent) -> None:
-        if event.name in self._excluded:
-            return
+        """Apply one event. The events worker sends no events of excluded containers."""
         if event.action == "start" and (check := self._uptime.get(event.name)):
             check.resume(event.time)
         changes = self._state.handle(event, self.settings.restart_count, self._window)
@@ -139,10 +140,21 @@ class HealthMonitor:
         log.info("Container %s: %s", name, kind.value)
         await asyncio.to_thread(_save_event, self._engine, name, kind, time)
         if self._on_change is not None:
+            self._outbox.put_nowait((name, kind, detail))
+
+    async def send_notifications(self) -> None:
+        """Send the queued changes to `on_change`, one at a time, in order. Run until WT
+        stops it (task cancel). Return at once with no `on_change`.
+        """
+        on_change = self._on_change
+        if on_change is None:
+            return
+        while True:
+            name, kind, detail = await self._outbox.get()
             try:
-                await self._on_change(name, kind, detail)
+                await on_change(name, kind, detail)
             except Exception:
-                # A failed notification must not stop the Docker events or the ticks.
+                # A failed notification must not stop the next ones.
                 log.exception("The notification for %s stopped with an error", name)
 
 
@@ -159,7 +171,9 @@ def _save_event(engine: Engine, name: str, kind: EventKind, time: datetime) -> N
 
 
 async def run_health(monitor: HealthMonitor, engine: Engine, bus: Bus) -> None:
-    """Tick each 30 s. Reload N and M when the settings change."""
+    """Tick each 30 s, send the queued notifications, and reload N and M when the
+    settings change.
+    """
 
     async def tick_loop() -> None:
         while True:
@@ -172,4 +186,5 @@ async def run_health(monitor: HealthMonitor, engine: Engine, bus: Bus) -> None:
     # A TaskGroup: when one task fails, it stops the other task too.
     async with asyncio.TaskGroup() as group:
         group.create_task(tick_loop())
+        group.create_task(monitor.send_notifications())
         group.create_task(watch_settings(engine, bus, apply))

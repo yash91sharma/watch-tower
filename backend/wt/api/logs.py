@@ -34,6 +34,7 @@ router = APIRouter(prefix="/containers", tags=["containers"])
 
 MAX_TAIL = 10_000
 MAX_LOG_STREAMS = 10
+TOO_MANY_STREAMS = "Too many log streams"
 _DOWNLOAD_CHUNK_BYTES = 16_384
 
 
@@ -50,12 +51,23 @@ async def _log_lines(
 ) -> AsyncGenerator[LogLine]:
     """The log lines of a container. Use it with aclosing: when the client goes, WT closes
     the Docker stream, then the Docker client.
+
+    Docker ends the follow stream of a container that does not run at once. Then WT
+    waits until the container changes (for example it starts), so that the client does
+    not connect again each few seconds to get the same lines.
     """
     docker = ctx.docker_factory()
     try:
-        async with aclosing(docker.logs(live.docker_id, tail, since, follow)) as lines:
-            async for line in lines:
-                yield line
+        # Subscribe before the Docker call, so that no change is lost.
+        with ctx.bus.subscribe([Topic.CONTAINER]) as changes:
+            async with aclosing(
+                docker.logs(live.docker_id, tail, since, follow)
+            ) as lines:
+                async for line in lines:
+                    yield line
+            if follow and live.state != "running":
+                while (await changes.get()).data.get("name") != live.name:
+                    pass
     finally:
         await docker.close()
 
@@ -81,12 +93,16 @@ async def container_logs(
     """
     live = await asyncio.to_thread(_live, ctx, name)
     if len(ctx.active_log_streams) >= MAX_LOG_STREAMS:
-        raise HTTPException(429, "Too many log streams")
+        raise HTTPException(429, TOO_MANY_STREAMS)
     browser_hash, token_hash = session_hashes(request, wt_browser)
 
     async def events() -> AsyncGenerator[bytes]:
         # The generator takes the slot. If the client goes before the generator starts,
         # there is no slot to free.
+        if len(ctx.active_log_streams) >= MAX_LOG_STREAMS:
+            # Other streams took the last slots after the check above.
+            yield f"event: error\ndata: {json.dumps(TOO_MANY_STREAMS)}\n\n".encode()
+            return
         slot = object()
         ctx.active_log_streams.add(slot)
         try:

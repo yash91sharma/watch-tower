@@ -2,18 +2,21 @@
 
 import asyncio
 import json
+from collections.abc import AsyncGenerator
 from dataclasses import replace
 from datetime import UTC, datetime
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
 
 from tests.factories import make_info
 from tests.fake_docker import FakeDocker
 from tests.integration.api.asgi_stream import lose_client, open_stream
 from tests.wait import wait_until
 from wt.auth import sessions
+from wt.bus import Topic
 from wt.clock import FakeClock
 from wt.context import AppContext
 from wt.docker.logs import LogLine, Stream
@@ -177,6 +180,38 @@ async def test_docker_error_gives_an_error_event(
     assert fake.closed is True
 
 
+async def test_a_stopped_container_stream_stays_open_until_the_container_changes(
+    app: FastAPI, fake: FakeDocker
+) -> None:
+    # Docker ends the follow stream of a stopped container at once. If WT ends the SSE
+    # too, the page connects again every 3 s and gets the same tail each time.
+    ctx: AppContext = app.state.ctx
+    stopped = make_info(state="exited")
+    fake.add(stopped)
+    await ctx.inventory.update(stopped)
+    browser = sessions.new_browser_token()
+    tab, _ = sessions.create_session(ctx.engine, browser)
+
+    async with open_stream(
+        app,
+        "/api/containers/web/logs",
+        f"{sessions.BROWSER_COOKIE}={browser}",
+        f"Bearer {tab}",
+    ) as stream:
+        for second in range(4):
+            assert f"line {second}" in await stream.next_chunk()
+        ctx.bus.publish(Topic.CONTAINER, {"name": "other"})
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(stream.closed.wait(), 0.2)
+
+        # The container changed (for example it started): end the stream, so that the
+        # page connects again and gets the new log.
+        ctx.bus.publish(Topic.CONTAINER, {"name": "web"})
+        await asyncio.wait_for(stream.closed.wait(), 2)
+
+    assert fake.closed is True
+
+
 async def test_logout_closes_only_the_revoked_log_stream(
     app: FastAPI, fake: FakeDocker, client: httpx.AsyncClient
 ) -> None:
@@ -282,6 +317,34 @@ async def test_too_many_log_streams_gives_429(
         ctx.active_log_streams.clear()
 
     assert response.status_code == 429
+
+
+async def test_streams_that_take_the_last_slots_first_give_an_error_event(
+    app: FastAPI,
+    fake: FakeDocker,
+    user_client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wt.api import logs
+    from wt.api.logs import MAX_LOG_STREAMS
+
+    ctx: AppContext = app.state.ctx
+    others = [object() for _ in range(MAX_LOG_STREAMS)]
+    real_sse_response = logs.sse_response
+
+    def fill_then_respond(body: AsyncGenerator[bytes]) -> StreamingResponse:
+        # Other requests take all slots after the first check of this request.
+        ctx.active_log_streams.update(others)
+        return real_sse_response(body)
+
+    monkeypatch.setattr(logs, "sse_response", fill_then_respond)
+    try:
+        response = await user_client.get("/api/containers/web/logs?follow=false")
+        assert len(ctx.active_log_streams) == MAX_LOG_STREAMS
+    finally:
+        ctx.active_log_streams.clear()
+
+    assert response.text == 'event: error\ndata: "Too many log streams"\n\n'
 
 
 async def test_clients_lost_before_the_stream_starts_free_their_slots(

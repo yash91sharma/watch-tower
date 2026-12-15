@@ -9,7 +9,7 @@ import pytest
 import respx
 from fakes.push.crypto import make_subscriber
 from sqlalchemy import Engine
-from sqlmodel import Session
+from sqlmodel import Session, col, update
 
 from wt.bus import Bus, Topic
 from wt.clock import FakeClock
@@ -18,6 +18,7 @@ from wt.db import LOCAL_HOST_ID
 from wt.db.models import (
     Container,
     EventKind,
+    Notification,
     NotificationKind,
     RepoCache,
     Severity,
@@ -25,6 +26,8 @@ from wt.db.models import (
 )
 from wt.notify.dispatch import notify_health, notify_resource_alert, notify_updates
 from wt.notify.history import (
+    MAX_LIST_ITEMS,
+    add_notification,
     clear_notifications,
     delete_notification,
     list_notifications,
@@ -36,30 +39,29 @@ from wt.notify.push import save_subscription
 
 
 def test_record_list_read_delete_and_clear(db_engine: Engine, clock: FakeClock) -> None:
-    first = record_notification(
+    record_notification(
         db_engine,
         kind=NotificationKind.ALERT,
         message=Message(title="CPU high", body="90%", path="/", priority="high"),
     )
     clock.advance(timedelta(minutes=1).total_seconds())
-    second = record_notification(
+    record_notification(
         db_engine,
         kind=NotificationKind.UPDATE,
         message=Message(title="Update web", body="1.0 -> 1.1", path="/containers/web"),
     )
-    assert first.id is not None
-    assert second.id is not None
-
     unread, items = list_notifications(db_engine)
     assert unread == 2
     assert [item.title for item in items] == ["Update web", "CPU high"]
+    first_id = items[1].id
+    assert first_id is not None
 
     mark_all_read(db_engine)
     unread_after, _ = list_notifications(db_engine)
     assert unread_after == 0
 
-    assert delete_notification(db_engine, first.id) is True
-    assert delete_notification(db_engine, first.id) is False
+    assert delete_notification(db_engine, first_id) is True
+    assert delete_notification(db_engine, first_id) is False
     _, remaining = list_notifications(db_engine)
     assert [item.title for item in remaining] == ["Update web"]
 
@@ -123,3 +125,36 @@ async def test_dispatch_publishes_notification_topic_and_logs_failures(
         assert (
             await asyncio.wait_for(sub.get(), timeout=1)
         ).topic is Topic.NOTIFICATION
+
+
+def test_the_filters_and_the_limit_apply_to_all_rows(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    with Session(db_engine) as session:
+        add_notification(
+            session,
+            kind=NotificationKind.ALERT,
+            message=Message(title="Old alert", body="", path="/"),
+        )
+        for i in range(MAX_LIST_ITEMS):
+            clock.advance(1)
+            add_notification(
+                session,
+                kind=NotificationKind.UPDATE,
+                message=Message(title=f"Update {i}", body="", path="/"),
+            )
+        session.exec(
+            update(Notification)
+            .where(col(Notification.kind) == NotificationKind.UPDATE)
+            .values(read_at=clock.now())
+        )
+        session.commit()
+
+    unread, alerts = list_notifications(db_engine, kind=NotificationKind.ALERT)
+    _, unread_rows = list_notifications(db_engine, unread_only=True)
+    _, newest = list_notifications(db_engine, limit=2)
+
+    assert unread == 1
+    assert [row.title for row in alerts] == ["Old alert"]
+    assert [row.title for row in unread_rows] == ["Old alert"]
+    assert [row.title for row in newest] == ["Update 99", "Update 98"]

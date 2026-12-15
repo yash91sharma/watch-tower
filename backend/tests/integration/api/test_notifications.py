@@ -32,7 +32,7 @@ async def test_list_mark_read_delete_and_clear_publish_sse(
     assert empty.status_code == 200
     assert empty.json() == {"unread_count": 0, "items": []}
 
-    first = record_notification(
+    record_notification(
         ctx.engine,
         kind=NotificationKind.ALERT,
         message=Message(
@@ -43,7 +43,7 @@ async def test_list_mark_read_delete_and_clear_publish_sse(
         ),
     )
     clock.advance(timedelta(minutes=2).total_seconds())
-    second = record_notification(
+    record_notification(
         ctx.engine,
         kind=NotificationKind.UPDATE,
         message=Message(
@@ -52,13 +52,11 @@ async def test_list_mark_read_delete_and_clear_publish_sse(
             path="/containers/web",
         ),
     )
-    assert first.id is not None
-    assert second.id is not None
-
     listed = (await user_client.get("/api/notifications")).json()
     assert listed["unread_count"] == 2
     assert [item["kind_label"] for item in listed["items"]] == ["Update", "Alert"]
     assert [item["read"] for item in listed["items"]] == [False, False]
+    first_id = listed["items"][1]["id"]
 
     with ctx.bus.subscribe([Topic.NOTIFICATION]) as sub:
         res_read = await user_client.post("/api/notifications/read")
@@ -72,13 +70,13 @@ async def test_list_mark_read_delete_and_clear_publish_sse(
     assert all(item["read"] is True for item in after_read["items"])
 
     with ctx.bus.subscribe([Topic.NOTIFICATION]) as sub:
-        res_del = await user_client.delete(f"/api/notifications/{first.id}")
+        res_del = await user_client.delete(f"/api/notifications/{first_id}")
         assert res_del.status_code == 204
         assert (
             await asyncio.wait_for(sub.get(), timeout=1)
         ).topic is Topic.NOTIFICATION
     assert (
-        await user_client.delete(f"/api/notifications/{first.id}")
+        await user_client.delete(f"/api/notifications/{first_id}")
     ).status_code == 404
 
     with ctx.bus.subscribe([Topic.NOTIFICATION]) as sub:

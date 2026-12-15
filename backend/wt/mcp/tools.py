@@ -479,14 +479,12 @@ def _list_alerts_sync(ctx: AppContext, args: ListAlertsArgs) -> dict[str, Any]:
 def _list_notifications_sync(
     ctx: AppContext, args: ListNotificationsArgs
 ) -> dict[str, Any]:
-    unread, rows = list_notifications(ctx.engine)
-    target_kind = NotificationKind(args.kind) if args.kind != "all" else None
-    filtered = [
-        row
-        for row in rows
-        if (target_kind is None or row.kind is target_kind)
-        and (not args.unread_only or row.read_at is None)
-    ][: args.limit]
+    unread, filtered = list_notifications(
+        ctx.engine,
+        kind=NotificationKind(args.kind) if args.kind != "all" else None,
+        unread_only=args.unread_only,
+        limit=args.limit,
+    )
     return {
         "unread_count": unread,
         "count": len(filtered),
