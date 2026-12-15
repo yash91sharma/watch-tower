@@ -1,7 +1,7 @@
 // Authenticated file download using fetch() + Blob URL so the per-tab Bearer token is sent.
 import { useState } from "react";
 
-import { ApiError, triggerUnauthorized } from "@/api/client";
+import { ApiError, statusMessage, triggerUnauthorized } from "@/api/client";
 import { authHeaders } from "@/lib/sessionLock";
 
 function filenameFromHeader(header: string | null, fallback: string): string {
@@ -21,7 +21,10 @@ export async function downloadFile(url: string, fallbackName: string): Promise<v
     return;
   }
   if (!response.ok) {
-    throw new ApiError(response.status, response.statusText);
+    // WT errors: {error, detail}. Other errors (for example from the proxy) have no JSON.
+    const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+    const detail = typeof body?.detail === "string" ? body.detail : statusMessage(response);
+    throw new ApiError(response.status, detail);
   }
   const filename = filenameFromHeader(response.headers.get("content-disposition"), fallbackName);
   const blobUrl = URL.createObjectURL(await response.blob());

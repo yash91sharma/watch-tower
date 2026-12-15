@@ -179,3 +179,10 @@ test("a query tries again after a network or server error, not after a 4xx", () 
   expect(shouldRetry(2, new ApiError(500, "Error"))).toBe(true);
   expect(shouldRetry(3, new ApiError(500, "Error"))).toBe(false);
 });
+
+test("unwrap of an error with no WT body and no status text (HTTP/2) gives the status", () => {
+  // msw always sets a status text. A plain Response has none, as over HTTP/2.
+  const response = new Response("Bad Gateway", { status: 502 });
+
+  expect(() => unwrap({ error: "Bad Gateway", response })).toThrow(expect.objectContaining({ status: 502, message: "HTTP 502" }));
+});

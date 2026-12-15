@@ -88,6 +88,11 @@ interface Result<T> {
   response: Response;
 }
 
+/** The error text of a response with no WT detail. HTTP/2 has no status text. */
+export function statusMessage(response: Response): string {
+  return response.statusText || `HTTP ${String(response.status)}`;
+}
+
 /** The data of a result (undefined for a 204), or an ApiError. For TanStack Query functions. */
 export function unwrap<T>(result: Result<T>): T {
   const { response } = result;
@@ -99,9 +104,9 @@ export function unwrap<T>(result: Result<T>): T {
   const retryAfter = header === null ? null : Number(header);
   if (Array.isArray(body?.detail)) {
     const fields = body.detail as FieldError[];
-    throw new ApiError(response.status, body.error ?? response.statusText, { fields, retryAfter });
+    throw new ApiError(response.status, body.error ?? statusMessage(response), { fields, retryAfter });
   }
-  const detail = typeof body?.detail === "string" ? body.detail : response.statusText;
+  const detail = typeof body?.detail === "string" ? body.detail : statusMessage(response);
   const reauthRequired = response.status === 403 && response.headers.get("X-WT-Reauth-Required") === "true";
   throw new ApiError(response.status, detail, { retryAfter, reauthRequired });
 }

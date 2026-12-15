@@ -121,3 +121,18 @@ test("useDownload shows the pending state, keeps the error and clears it on the 
   });
   expect(result.current.error).toBeNull();
 });
+
+test("downloadFile gives the WT error detail, else the status (HTTP/2 has no status text)", async () => {
+  server.use(http.get("*/api/config/export", () => HttpResponse.json({ error: "Not Found", detail: "No container 'web'" }, { status: 404 })));
+  await expect(downloadFile("/api/config/export", "wt.json")).rejects.toMatchObject({
+    status: 404,
+    message: "No container 'web'",
+  });
+
+  // msw always sets a status text. A plain Response has none, as over HTTP/2.
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("Bad Gateway", { status: 502 }));
+  await expect(downloadFile("/api/config/export", "wt.json")).rejects.toMatchObject({
+    status: 502,
+    message: "HTTP 502",
+  });
+});
