@@ -492,7 +492,8 @@ export interface paths {
         };
         /**
          * Export Config
-         * @description The config as a JSON file download.
+         * @description The config as a JSON file download. It has the containers that Docker has now
+         *     and the gone containers with admin values.
          */
         get: operations["export_config_api_config_export_get"];
         put?: never;

@@ -1759,7 +1759,7 @@
           "config"
         ],
         "summary": "Export Config",
-        "description": "The config as a JSON file download.",
+        "description": "The config as a JSON file download. It has the containers that Docker has now\nand the gone containers with admin values.",
         "operationId": "export_config_api_config_export_get",
         "parameters": [
           {

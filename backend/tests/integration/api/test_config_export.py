@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from pydantic import SecretStr
 from sqlmodel import Session
 
+from tests.factories import make_info
 from wt.clock import FakeClock
 from wt.config import Settings, save_settings
 from wt.context import AppContext
@@ -49,6 +50,8 @@ async def test_export_has_settings_and_container_values(
     app: FastAPI, user_client: httpx.AsyncClient, clock: FakeClock
 ) -> None:
     add_data(app.state.ctx)
+    # "db" has no admin values. It is in the file because Docker has it now.
+    await app.state.ctx.inventory.update(make_info("db", "postgres:16"))
 
     response = await user_client.get("/api/config/export")
 
@@ -74,7 +77,12 @@ async def test_export_has_settings_and_container_values(
         "crash_wait_minutes": None,
     }
     assert body["containers"] == [
-        {"name": "db", "release_source": None, "source_confirmed": False, **no_health},
+        {
+            "name": "db",
+            "release_source": "dockerhub:library/postgres",
+            "source_confirmed": False,
+            **no_health,
+        },
         {
             "name": "web",
             "release_source": "nginx/nginx",
@@ -107,3 +115,21 @@ async def test_export_has_no_secret(
     assert "s3cret" not in response.text
     assert "token" not in response.text
     assert "api_key" not in response.text
+
+
+@pytest.mark.anyio
+async def test_export_skips_a_gone_container_with_no_admin_values(
+    app: FastAPI, user_client: httpx.AsyncClient, clock: FakeClock
+) -> None:
+    ctx: AppContext = app.state.ctx
+    with Session(ctx.engine) as session:
+        # Gone (for example a "docker run --rm" container): WT detects its values again.
+        session.add(Container(host_id=LOCAL_HOST_ID, name="once", release_source="a/b"))
+        # Gone, but with admin values: they stay in the file.
+        session.add(Container(host_id=LOCAL_HOST_ID, name="src", source_confirmed=True))
+        session.add(Container(host_id=LOCAL_HOST_ID, name="alert", crash_alert=False))
+        session.commit()
+
+    body = (await user_client.get("/api/config/export")).json()
+
+    assert [item["name"] for item in body["containers"]] == ["alert", "src"]

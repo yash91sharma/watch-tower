@@ -76,7 +76,9 @@ class ConfigFile(BaseModel):
 
 @router.get("/export")
 def export_config(ctx: Ctx, response: Response) -> ConfigFile:
-    """The config as a JSON file download."""
+    """The config as a JSON file download. It has the containers that Docker has now
+    and the gone containers with admin values.
+    """
     with Session(ctx.engine) as session:
         settings = read_settings(session)
         rows = local_containers(session)
@@ -95,7 +97,17 @@ def export_config(ctx: Ctx, response: Response) -> ConfigFile:
                 }
             )
             for row in rows
+            if ctx.inventory.get(row.name) is not None or _has_admin_values(row)
         ],
+    )
+
+
+def _has_admin_values(row: Container) -> bool:
+    """True if the admin set a value. A gone container with none is not in the file:
+    WT detects its values again when it comes back.
+    """
+    return row.source_confirmed or any(
+        getattr(row, key) is not None for key in HealthConfigIn.model_fields
     )
 
 
