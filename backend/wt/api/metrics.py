@@ -13,6 +13,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel
 from sqlmodel import Session
 
+from wt import clock
 from wt.alerts.monitor import active_alerts
 from wt.api.deps import Ctx, get_live
 from wt.db.models import AlertKind, AlertTrigger, ResourceAlert, Severity
@@ -39,6 +40,7 @@ from wt.metrics.labels import (
     used_of_label,
 )
 from wt.metrics.sampler import Sampler
+from wt.metrics.traffic import ErrorsOut, errors_history, traffic_history
 
 router = APIRouter(prefix="/metrics", tags=["metrics"])
 
@@ -296,4 +298,27 @@ def get_container_history(name: str, range_key: RangeQuery, ctx: Ctx) -> History
     """
     with Session(ctx.engine) as session:
         row, _ = get_live(session, ctx.inventory, name)
-        return container_history(session, row.id, range_key)
+        assert row.id is not None  # noqa: S101
+        return container_history(session, row.id, name, range_key)
+
+
+@router.get("/containers/{name}/traffic")
+def get_container_traffic(name: str, range_key: RangeQuery, ctx: Ctx) -> HistoryOut:
+    """The Traffic charts of a container (from the Traefik access log). No charts when
+    the app has no requests in the range. 404 if the container is not in Docker now.
+    """
+    with Session(ctx.engine) as session:
+        row, _ = get_live(session, ctx.inventory, name)
+        assert row.id is not None  # noqa: S101
+        return traffic_history(session, row.id, name, range_key)
+
+
+@router.get("/containers/{name}/errors")
+def get_container_errors(name: str, range_key: RangeQuery, ctx: Ctx) -> ErrorsOut:
+    """The chart of the error and warning lines and the top 20 error types of a
+    container. 404 if the container is not in Docker now.
+    """
+    with Session(ctx.engine) as session:
+        row, _ = get_live(session, ctx.inventory, name)
+        assert row.id is not None  # noqa: S101
+        return errors_history(session, row.id, name, range_key, clock.now())

@@ -2885,6 +2885,176 @@
         }
       }
     },
+    "/api/metrics/containers/{name}/traffic": {
+      "get": {
+        "tags": [
+          "metrics"
+        ],
+        "summary": "Get Container Traffic",
+        "description": "The Traffic charts of a container (from the Traefik access log). No charts when\nthe app has no requests in the range. 404 if the container is not in Docker now.",
+        "operationId": "get_container_traffic_api_metrics_containers__name__traffic_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1h",
+                "6h",
+                "24h",
+                "7d",
+                "30d"
+              ],
+              "type": "string",
+              "title": "Range"
+            }
+          },
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/metrics/containers/{name}/errors": {
+      "get": {
+        "tags": [
+          "metrics"
+        ],
+        "summary": "Get Container Errors",
+        "description": "The chart of the error and warning lines and the top 20 error types of a\ncontainer. 404 if the container is not in Docker now.",
+        "operationId": "get_container_errors_api_metrics_containers__name__errors_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1h",
+                "6h",
+                "24h",
+                "7d",
+                "30d"
+              ],
+              "type": "string",
+              "title": "Range"
+            }
+          },
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/notifications": {
       "get": {
         "tags": [
@@ -3518,7 +3688,9 @@
               "percent",
               "bytes",
               "bytes_per_second",
-              "load"
+              "load",
+              "per_minute",
+              "ms"
             ],
             "title": "Unit"
           },
@@ -4160,6 +4332,79 @@
         ],
         "title": "ErrorBody"
       },
+      "ErrorSource": {
+        "type": "string",
+        "enum": [
+          "log",
+          "request"
+        ],
+        "title": "ErrorSource",
+        "description": "Where WT found an error type."
+      },
+      "ErrorTypeOut": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ErrorSource"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "first_seen": {
+            "type": "string",
+            "format": "date-time",
+            "title": "First Seen"
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Seen"
+          },
+          "new": {
+            "type": "boolean",
+            "title": "New"
+          },
+          "logs_path": {
+            "type": "string",
+            "title": "Logs Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "source",
+          "count",
+          "first_seen",
+          "last_seen",
+          "new",
+          "logs_path"
+        ],
+        "title": "ErrorTypeOut"
+      },
+      "ErrorsOut": {
+        "properties": {
+          "history": {
+            "$ref": "#/components/schemas/HistoryOut"
+          },
+          "top": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorTypeOut"
+            },
+            "type": "array",
+            "title": "Top"
+          }
+        },
+        "type": "object",
+        "required": [
+          "history",
+          "top"
+        ],
+        "title": "ErrorsOut"
+      },
       "EventKind": {
         "type": "string",
         "enum": [
@@ -4520,6 +4765,14 @@
               }
             ],
             "title": "Empty Label"
+          },
+          "markers": {
+            "items": {
+              "$ref": "#/components/schemas/MarkerOut"
+            },
+            "type": "array",
+            "title": "Markers",
+            "default": []
           }
         },
         "type": "object",
@@ -4738,6 +4991,42 @@
           "totp_code"
         ],
         "title": "LoginIn"
+      },
+      "MarkerOut": {
+        "properties": {
+          "time": {
+            "type": "integer",
+            "title": "Time"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "update",
+              "crash",
+              "down",
+              "restart_loop",
+              "alert"
+            ],
+            "title": "Kind"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "worse": {
+            "type": "boolean",
+            "title": "Worse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "time",
+          "kind",
+          "label",
+          "worse"
+        ],
+        "title": "MarkerOut",
+        "description": "A dashed line on the charts of a container."
       },
       "McpTokenCreateIn": {
         "properties": {

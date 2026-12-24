@@ -9,13 +9,20 @@ from sqlmodel import Session, col, select
 
 from wt import clock
 from wt.db import LOCAL_HOST_ID
-from wt.db.models import ContainerSample, MetricTier, VmSample
+from wt.db.models import (
+    ContainerSample,
+    Event,
+    EventKind,
+    MetricTier,
+    ResourceAlert,
+    VmSample,
+)
 from wt.docker.inventory import Inventory
 from wt.metrics.store import TIER_STEPS, select_samples
 
 RangeKey = Literal["1h", "6h", "24h", "7d", "30d"]
 # The UI formats the axis ticks from the unit.
-Unit = Literal["percent", "bytes", "bytes_per_second", "load"]
+Unit = Literal["percent", "bytes", "bytes_per_second", "load", "per_minute", "ms"]
 
 
 class RangeOut(BaseModel):
@@ -67,6 +74,31 @@ class ChartOut(BaseModel):
     note: str | None = None
 
 
+MarkerKind = Literal["update", "crash", "down", "restart_loop", "alert"]
+_EVENT_MARKERS: dict[EventKind, MarkerKind] = {
+    EventKind.VERSION_CHANGED: "update",
+    EventKind.CRASHED: "crash",
+    EventKind.DOWN: "down",
+    EventKind.RESTART_LOOP: "restart_loop",
+}
+_MARKER_LABELS: dict[MarkerKind, str] = {
+    "crash": "Crashed",
+    "down": "Down",
+    "restart_loop": "Restart loop",
+}
+
+
+class MarkerOut(BaseModel):
+    """A dashed line on the charts of a container."""
+
+    # Unix seconds.
+    time: int
+    kind: MarkerKind
+    label: str
+    # True: an update that made the app worse (a red marker).
+    worse: bool
+
+
 class HistoryOut(BaseModel):
     range: RangeKey
     # The start of each slot (Unix seconds), oldest first.
@@ -74,6 +106,8 @@ class HistoryOut(BaseModel):
     charts: list[ChartOut]
     # The text for the charts when the range has no values. Null: it has values.
     empty_label: str | None
+    # The container charts: the updates, crashes, down, restart loops and alerts.
+    markers: list[MarkerOut] = []
 
 
 # The empty_label of a range with no values, by tier.
@@ -111,6 +145,55 @@ class TimeSlots:
 
     def index(self, time: datetime) -> int:
         return (time - self.start) // self.step
+
+
+def container_markers(
+    session: Session, container_id: int, name: str, slots: TimeSlots
+) -> list[MarkerOut]:
+    """The updates, crashes, down, restart loops and alerts of a container in the range,
+    oldest first.
+    """
+    markers: list[tuple[datetime, MarkerOut]] = []
+    events = session.exec(
+        select(Event).where(
+            Event.container_id == container_id,
+            col(Event.kind).in_(_EVENT_MARKERS),
+            col(Event.time) >= slots.start,
+            col(Event.time) < slots.end,
+        )
+    )
+    for event in events:
+        kind = _EVENT_MARKERS[event.kind]
+        if kind == "update":
+            label = " ".join(part for part in ("Updated", event.detail) if part)
+            if event.impact_label:
+                label += f". {event.impact_label}"
+        else:
+            label = _MARKER_LABELS[kind]
+        marker = MarkerOut(
+            time=int(event.time.timestamp()),
+            kind=kind,
+            label=label,
+            worse=bool(event.impact_worse),
+        )
+        markers.append((event.time, marker))
+    alerts = session.exec(
+        select(ResourceAlert).where(
+            ResourceAlert.container_name == name,
+            col(ResourceAlert.started_at) >= slots.start,
+            col(ResourceAlert.started_at) < slots.end,
+        )
+    )
+    for alert in alerts:
+        marker = MarkerOut(
+            time=int(alert.started_at.timestamp()),
+            kind="alert",
+            label=alert.title,
+            worse=False,
+        )
+        markers.append((alert.started_at, marker))
+    markers.sort(key=lambda item: item[0])
+    return [marker for _, marker in markers]
 
 
 def sparklines(session: Session, inventory: Inventory) -> SparklinesOut:
@@ -161,7 +244,7 @@ def vm_history(session: Session, range_key: RangeKey) -> HistoryOut:
 
 
 def container_history(
-    session: Session, container_id: int | None, range_key: RangeKey
+    session: Session, container_id: int, name: str, range_key: RangeKey
 ) -> HistoryOut:
     """The container charts of a range: CPU, memory, network and disk I/O."""
     slots = TimeSlots(range_key)
@@ -174,7 +257,13 @@ def container_history(
     cpu, memory, network, disk_io = _shared_charts(
         slots.count, indices, rows, rows[-1].mem_limit if rows else None
     )
-    return build_history(range_key, slots, bool(rows), [cpu, memory, network, disk_io])
+    return build_history(
+        range_key,
+        slots,
+        bool(rows),
+        [cpu, memory, network, disk_io],
+        container_markers(session, container_id, name, slots),
+    )
 
 
 def _fill_series[T: (VmSample, ContainerSample)](
@@ -273,11 +362,16 @@ def load_chart(
 
 
 def build_history(
-    range_key: RangeKey, slots: TimeSlots, has_rows: bool, charts: list[ChartOut]
+    range_key: RangeKey,
+    slots: TimeSlots,
+    has_rows: bool,
+    charts: list[ChartOut],
+    markers: list[MarkerOut] | None = None,
 ) -> HistoryOut:
     return HistoryOut(
         range=range_key,
         times=slots.times(),
         charts=charts,
         empty_label=None if has_rows else _EMPTY_LABELS[slots.tier],
+        markers=markers or [],
     )

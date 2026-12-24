@@ -227,6 +227,7 @@ export function history(fields: Partial<History> = {}): History {
       },
     ],
     empty_label: null,
+    markers: [],
     ...fields,
   };
 }

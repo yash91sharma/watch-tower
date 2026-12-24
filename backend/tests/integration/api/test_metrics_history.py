@@ -104,7 +104,8 @@ async def test_vm_history_of_1h_has_60_minute_slots(
 
     body = await get(user_client, "/api/metrics/vm/history?range=1h")
 
-    assert set(body) == {"range", "times", "charts", "empty_label"}
+    assert set(body) == {"range", "times", "charts", "empty_label", "markers"}
+    assert body["markers"] == []
     assert body["range"] == "1h"
     assert len(body["times"]) == 60
     assert body["times"][0] == int((end - timedelta(minutes=60)).timestamp())

@@ -797,6 +797,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/metrics/containers/{name}/traffic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Container Traffic
+         * @description The Traffic charts of a container (from the Traefik access log). No charts when
+         *     the app has no requests in the range. 404 if the container is not in Docker now.
+         */
+        get: operations["get_container_traffic_api_metrics_containers__name__traffic_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/metrics/containers/{name}/errors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Container Errors
+         * @description The chart of the error and warning lines and the top 20 error types of a
+         *     container. 404 if the container is not in Docker now.
+         */
+        get: operations["get_container_errors_api_metrics_containers__name__errors_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/notifications": {
         parameters: {
             query?: never;
@@ -1021,7 +1063,7 @@ export interface components {
              * Unit
              * @enum {string}
              */
-            unit: "percent" | "bytes" | "bytes_per_second" | "load";
+            unit: "percent" | "bytes" | "bytes_per_second" | "load" | "per_minute" | "ms";
             /** Max */
             max: number | null;
             /** Series */
@@ -1210,6 +1252,40 @@ export interface components {
             detail: string | components["schemas"]["FieldError"][];
         };
         /**
+         * ErrorSource
+         * @description Where WT found an error type.
+         * @enum {string}
+         */
+        ErrorSource: "log" | "request";
+        /** ErrorTypeOut */
+        ErrorTypeOut: {
+            /** Text */
+            text: string;
+            source: components["schemas"]["ErrorSource"];
+            /** Count */
+            count: number;
+            /**
+             * First Seen
+             * Format: date-time
+             */
+            first_seen: string;
+            /**
+             * Last Seen
+             * Format: date-time
+             */
+            last_seen: string;
+            /** New */
+            new: boolean;
+            /** Logs Path */
+            logs_path: string;
+        };
+        /** ErrorsOut */
+        ErrorsOut: {
+            history: components["schemas"]["HistoryOut"];
+            /** Top */
+            top: components["schemas"]["ErrorTypeOut"][];
+        };
+        /**
          * EventKind
          * @description A health state change of a container, or a new image version.
          * @enum {string}
@@ -1319,6 +1395,11 @@ export interface components {
             charts: components["schemas"]["ChartOut"][];
             /** Empty Label */
             empty_label: string | null;
+            /**
+             * Markers
+             * @default []
+             */
+            markers: components["schemas"]["MarkerOut"][];
         };
         /** ImportResult */
         ImportResult: {
@@ -1395,6 +1476,23 @@ export interface components {
             password: string;
             /** Totp Code */
             totp_code: string;
+        };
+        /**
+         * MarkerOut
+         * @description A dashed line on the charts of a container.
+         */
+        MarkerOut: {
+            /** Time */
+            time: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "update" | "crash" | "down" | "restart_loop" | "alert";
+            /** Label */
+            label: string;
+            /** Worse */
+            worse: boolean;
         };
         /** McpTokenCreateIn */
         McpTokenCreateIn: {
@@ -3803,6 +3901,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HistoryOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_container_traffic_api_metrics_containers__name__traffic_get: {
+        parameters: {
+            query: {
+                range: "1h" | "6h" | "24h" | "7d" | "30d";
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_container_errors_api_metrics_containers__name__errors_get: {
+        parameters: {
+            query: {
+                range: "1h" | "6h" | "24h" | "7d" | "30d";
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorsOut"];
                 };
             };
             /** @description Validation error */
