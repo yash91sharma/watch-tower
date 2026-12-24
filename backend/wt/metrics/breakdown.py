@@ -50,29 +50,33 @@ class BreakdownSlice(BaseModel):
 
 
 class BreakdownOut(BaseModel):
-    """Live per-app breakdown for CPU, Memory and Disk I/O."""
+    """Live per-app breakdown for CPU, Memory and Disk I/O, and the requests and errors
+    (server errors and error lines) of the last hour.
+    """
 
     cpu: list[BreakdownSlice]
     memory: list[BreakdownSlice]
     disk_io: list[BreakdownSlice]
+    requests: list[BreakdownSlice] = []
+    errors: list[BreakdownSlice] = []
 
 
 @dataclass(frozen=True)
-class _AppMetric:
+class AppMetric:
     key: str
     label: str
     value: float
     path: str
 
 
-def _collect_app_metrics(
-    groups: Sequence[LiveGroup], sampler: Sampler
-) -> tuple[list[_AppMetric], list[_AppMetric], list[_AppMetric]]:
-    """Aggregate live CPU, Memory, and Disk I/O totals per app in one pass."""
-    cpu_items: list[_AppMetric] = []
-    mem_items: list[_AppMetric] = []
-    io_items: list[_AppMetric] = []
-    entries = [
+AppEntry = tuple[str, str, str, list[str]]
+
+
+def app_entries(groups: Sequence[LiveGroup]) -> list[AppEntry]:
+    """The apps: (key, label, path, container names). A Compose project is 1 app. Each
+    container with no project is an app.
+    """
+    return [
         (
             f"app:{group.project}",
             group.label,
@@ -93,7 +97,16 @@ def _collect_app_metrics(
             else [m[1] for m in group.members]
         )
     ]
-    for key, label, path, names in entries:
+
+
+def _collect_app_metrics(
+    groups: Sequence[LiveGroup], sampler: Sampler
+) -> tuple[list[AppMetric], list[AppMetric], list[AppMetric]]:
+    """Aggregate live CPU, Memory, and Disk I/O totals per app in one pass."""
+    cpu_items: list[AppMetric] = []
+    mem_items: list[AppMetric] = []
+    io_items: list[AppMetric] = []
+    for key, label, path, names in app_entries(groups):
         cpu_sum = mem_sum = io_sum = 0.0
         for name in names:
             item = sampler.containers.get(name)
@@ -108,14 +121,14 @@ def _collect_app_metrics(
             (io_items, io_sum),
         ):
             if val > 0:
-                target.append(_AppMetric(key=key, label=label, value=val, path=path))
+                target.append(AppMetric(key=key, label=label, value=val, path=path))
     for items in (cpu_items, mem_items, io_items):
         items.sort(key=lambda item: (-item.value, item.label))
     return cpu_items, mem_items, io_items
 
 
-def _build_slices(
-    apps: Sequence[_AppMetric],
+def build_slices(
+    apps: Sequence[AppMetric],
     vm_total: float | None,
     format_value: Callable[[float], str],
 ) -> list[BreakdownSlice]:
@@ -158,17 +171,17 @@ def build_breakdown(
     vm_io = None if vm is None else disk_io_bps(vm.disk_read_bps, vm.disk_write_bps)
 
     return BreakdownOut(
-        cpu=_build_slices(
+        cpu=build_slices(
             cpu_items,
             vm.cpu_percent if vm is not None else None,
             lambda val: cpu_label(val, cores_used(val, cores)),
         ),
-        memory=_build_slices(
+        memory=build_slices(
             mem_items,
             float(vm.mem_used) if vm is not None else None,
             lambda val: bytes_label(round(val)),
         ),
-        disk_io=_build_slices(io_items, vm_io, rate_label),
+        disk_io=build_slices(io_items, vm_io, rate_label),
     )
 
 

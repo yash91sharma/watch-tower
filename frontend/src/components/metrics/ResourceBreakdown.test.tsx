@@ -22,6 +22,8 @@ describe("ResourceBreakdown", () => {
               { key: "container:db", label: "db", value_label: "2.0 GiB", share_percent: 100, kind: "app", path: "/containers/db" },
             ],
             disk_io: [],
+            requests: [],
+            errors: [],
           }}
         />
       </MemoryRouter>,

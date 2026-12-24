@@ -30,6 +30,7 @@ from wt.db.models import (
 )
 from wt.docker.inventory import LiveContainer
 from wt.health.uptime import UptimeCheck, UptimeState
+from wt.metrics.traffic_overview import TrafficOut, container_traffic
 from wt.versions.cache import cache_key, status_cache, status_caches
 from wt.versions.rules import Status, container_status
 from wt.versions.source import parse_source, release_source
@@ -105,6 +106,8 @@ class ContainerOut(BaseModel):
     severity: Severity | None
     release_source: str | None
     source_confirmed: bool
+    # The Traffic column (the last hour). None: no requests and no open traffic alert.
+    traffic: TrafficOut | None = None
 
 
 # The highest update of a group: "critical" if a container has a critical update, else
@@ -209,6 +212,7 @@ def list_containers(ctx: Ctx) -> list[GroupOut]:
         caches = status_caches(session)
         rows = [row for group in groups for row, _ in group.members]
         updates = current_updates(session, rows, caches)
+        traffic = container_traffic(session, rows)
         result: list[GroupOut] = []
         for group in groups:
             containers = [
@@ -218,7 +222,7 @@ def list_containers(ctx: Ctx) -> list[GroupOut]:
                     caches,
                     updates.get(row.name),
                     ctx.health.uptime_status(row.name),
-                )
+                ).model_copy(update={"traffic": traffic.get(row.name)})
                 for row, live in group.members
             ]
             result.append(

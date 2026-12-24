@@ -121,6 +121,7 @@ async def test_fields_per_status(
         "severity": "critical",
         "release_source": "nginx/nginx",
         "source_confirmed": False,
+        "traffic": None,
     }
     assert (
         items["api"]["status"],

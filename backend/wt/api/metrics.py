@@ -41,6 +41,11 @@ from wt.metrics.labels import (
 )
 from wt.metrics.sampler import Sampler
 from wt.metrics.traffic import ErrorsOut, errors_history, traffic_history
+from wt.metrics.traffic_overview import (
+    TrafficOverviewOut,
+    traffic_breakdown,
+    traffic_overview,
+)
 
 router = APIRouter(prefix="/metrics", tags=["metrics"])
 
@@ -126,6 +131,8 @@ class OverviewOut(BaseModel):
     ranges: list[RangeOut]
     active_alerts: list[ResourceAlertOut]
     breakdown: BreakdownOut
+    # The Traffic (24 h) tiles. None: no requests and no error lines in 24 hours.
+    traffic: TrafficOverviewOut | None
 
 
 def _percent(part: int, whole: int) -> float | None:
@@ -249,7 +256,12 @@ def get_overview(ctx: Ctx, sort: OverviewSort = "name") -> OverviewOut:
     with Session(ctx.engine) as session:
         groups = ctx.inventory.live_groups(session)
         alerts = active_alerts(session)
+        now = clock.now()
+        traffic = traffic_overview(session, groups, now)
+        requests, errors = traffic_breakdown(session, groups, now)
     cores = sampler.cores
+    breakdown = build_breakdown(groups, sampler, cores)
+    breakdown.requests, breakdown.errors = requests, errors
     apps = running = count = 0
     for group in groups:
         apps += 1 if group.project is not None else len(group.members)
@@ -267,7 +279,8 @@ def get_overview(ctx: Ctx, sort: OverviewSort = "name") -> OverviewOut:
         groups=[usage for _, usage in built],
         ranges=RANGES,
         active_alerts=[_alert_out(row) for row in alerts],
-        breakdown=build_breakdown(groups, sampler, cores),
+        breakdown=breakdown,
+        traffic=traffic,
     )
 
 

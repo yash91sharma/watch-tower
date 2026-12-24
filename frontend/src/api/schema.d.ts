@@ -1022,7 +1022,8 @@ export interface components {
         };
         /**
          * BreakdownOut
-         * @description Live per-app breakdown for CPU, Memory and Disk I/O.
+         * @description Live per-app breakdown for CPU, Memory and Disk I/O, and the requests and errors
+         *     (server errors and error lines) of the last hour.
          */
         BreakdownOut: {
             /** Cpu */
@@ -1031,6 +1032,16 @@ export interface components {
             memory: components["schemas"]["BreakdownSlice"][];
             /** Disk Io */
             disk_io: components["schemas"]["BreakdownSlice"][];
+            /**
+             * Requests
+             * @default []
+             */
+            requests: components["schemas"]["BreakdownSlice"][];
+            /**
+             * Errors
+             * @default []
+             */
+            errors: components["schemas"]["BreakdownSlice"][];
         };
         /**
          * BreakdownSlice
@@ -1157,6 +1168,7 @@ export interface components {
             release_source: string | null;
             /** Source Confirmed */
             source_confirmed: boolean;
+            traffic?: components["schemas"]["TrafficOut"] | null;
             update: components["schemas"]["UpdateOut"] | null;
             /** Events */
             events: components["schemas"]["EventOut"][];
@@ -1200,6 +1212,7 @@ export interface components {
             release_source: string | null;
             /** Source Confirmed */
             source_confirmed: boolean;
+            traffic?: components["schemas"]["TrafficOut"] | null;
         };
         /**
          * ContainerUsage
@@ -1608,6 +1621,7 @@ export interface components {
             /** Active Alerts */
             active_alerts: components["schemas"]["ResourceAlertOut"][];
             breakdown: components["schemas"]["BreakdownOut"];
+            traffic: components["schemas"]["TrafficOverviewOut"] | null;
         };
         /** PasskeyAuthenticatorSelectionOut */
         PasskeyAuthenticatorSelectionOut: {
@@ -2042,6 +2056,42 @@ export interface components {
          * @enum {string}
          */
         SummaryStatus: "none" | "ok" | "failed";
+        /** TileOut */
+        TileOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Value Label */
+            value_label: string;
+            /** App Label */
+            app_label: string | null;
+            /** Path */
+            path: string | null;
+        };
+        /**
+         * TrafficOut
+         * @description The Traffic column of a container in the Apps table.
+         */
+        TrafficOut: {
+            /** Label */
+            label: string;
+            /** Short Label */
+            short_label: string;
+            /** Alert */
+            alert: boolean;
+            /** Requests */
+            requests: (number | null)[];
+        };
+        /** TrafficOverviewOut */
+        TrafficOverviewOut: {
+            /** Title */
+            title: string;
+            /** Tiles */
+            tiles: components["schemas"]["TileOut"][];
+            /** Least Used Label */
+            least_used_label: string | null;
+        };
         /** UpdateOut */
         UpdateOut: {
             /** From Version */

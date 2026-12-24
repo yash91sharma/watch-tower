@@ -3611,6 +3611,22 @@
             },
             "type": "array",
             "title": "Disk Io"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/BreakdownSlice"
+            },
+            "type": "array",
+            "title": "Requests",
+            "default": []
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/BreakdownSlice"
+            },
+            "type": "array",
+            "title": "Errors",
+            "default": []
           }
         },
         "type": "object",
@@ -3620,7 +3636,7 @@
           "disk_io"
         ],
         "title": "BreakdownOut",
-        "description": "Live per-app breakdown for CPU, Memory and Disk I/O."
+        "description": "Live per-app breakdown for CPU, Memory and Disk I/O, and the requests and errors\n(server errors and error lines) of the last hour."
       },
       "BreakdownSlice": {
         "properties": {
@@ -4017,6 +4033,16 @@
             "type": "boolean",
             "title": "Source Confirmed"
           },
+          "traffic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrafficOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "update": {
             "anyOf": [
               {
@@ -4183,6 +4209,16 @@
           "source_confirmed": {
             "type": "boolean",
             "title": "Source Confirmed"
+          },
+          "traffic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrafficOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -5303,6 +5339,16 @@
           },
           "breakdown": {
             "$ref": "#/components/schemas/BreakdownOut"
+          },
+          "traffic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrafficOverviewOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -5312,7 +5358,8 @@
           "groups",
           "ranges",
           "active_alerts",
-          "breakdown"
+          "breakdown",
+          "traffic"
         ],
         "title": "OverviewOut"
       },
@@ -6422,6 +6469,125 @@
         ],
         "title": "SummaryStatus",
         "description": "How WT got the update summary."
+      },
+      "TileOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value_label": {
+            "type": "string",
+            "title": "Value Label"
+          },
+          "app_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Label"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "value_label",
+          "app_label",
+          "path"
+        ],
+        "title": "TileOut"
+      },
+      "TrafficOut": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "short_label": {
+            "type": "string",
+            "title": "Short Label"
+          },
+          "alert": {
+            "type": "boolean",
+            "title": "Alert"
+          },
+          "requests": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Requests"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "short_label",
+          "alert",
+          "requests"
+        ],
+        "title": "TrafficOut",
+        "description": "The Traffic column of a container in the Apps table."
+      },
+      "TrafficOverviewOut": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "tiles": {
+            "items": {
+              "$ref": "#/components/schemas/TileOut"
+            },
+            "type": "array",
+            "title": "Tiles"
+          },
+          "least_used_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Least Used Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "tiles",
+          "least_used_label"
+        ],
+        "title": "TrafficOverviewOut"
       },
       "UpdateOut": {
         "properties": {

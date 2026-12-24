@@ -199,7 +199,10 @@ export function overview(fields: Partial<Overview> = {}): Overview {
       cpu: [{ key: "app:site", label: "site", value_label: "9.1% (1.0 core)", share_percent: 100, kind: "app", path: "/apps?group=site" }],
       memory: [{ key: "app:site", label: "site", value_label: "1.0 GiB", share_percent: 100, kind: "app", path: "/apps?group=site" }],
       disk_io: [],
+      requests: [],
+      errors: [],
     },
+    traffic: null,
     ...fields,
   };
 }

@@ -82,10 +82,18 @@ async def test_before_the_first_poll_there_are_no_values(
         "ranges",
         "active_alerts",
         "breakdown",
+        "traffic",
     }
     assert body["vm"] is None
     assert body["active_alerts"] == []
-    assert body["breakdown"] == {"cpu": [], "memory": [], "disk_io": []}
+    assert body["traffic"] is None
+    assert body["breakdown"] == {
+        "cpu": [],
+        "memory": [],
+        "disk_io": [],
+        "requests": [],
+        "errors": [],
+    }
     web = body["groups"][1]["containers"][1]
     assert web["name"] == "web"
     assert web["cpu_label"] == "-"
