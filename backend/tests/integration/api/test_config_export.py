@@ -37,6 +37,8 @@ def add_data(ctx: AppContext) -> None:
                 source_confirmed=True,
                 uptime_url="http://web:8080/health",
                 crash_wait_minutes=10,
+                alert_errors=False,
+                alert_p95_ms=800,
             )
         )
         session.add(
@@ -75,6 +77,15 @@ async def test_export_has_settings_and_container_values(
         "uptime_failures": None,
         "crash_alert": None,
         "crash_wait_minutes": None,
+        "alert_errors": None,
+        "alert_slow": None,
+        "alert_log_errors": None,
+        "alert_auth": None,
+        "alert_error_percent": None,
+        "alert_min_requests": None,
+        "alert_p95_ms": None,
+        "alert_error_lines": None,
+        "alert_failed_logins": None,
     }
     assert body["containers"] == [
         {
@@ -90,6 +101,8 @@ async def test_export_has_settings_and_container_values(
             **no_health,
             "uptime_url": "http://web:8080/health",
             "crash_wait_minutes": 10,
+            "alert_errors": False,
+            "alert_p95_ms": 800,
         },
     ]
 
@@ -128,8 +141,9 @@ async def test_export_skips_a_gone_container_with_no_admin_values(
         # Gone, but with admin values: they stay in the file.
         session.add(Container(host_id=LOCAL_HOST_ID, name="src", source_confirmed=True))
         session.add(Container(host_id=LOCAL_HOST_ID, name="alert", crash_alert=False))
+        session.add(Container(host_id=LOCAL_HOST_ID, name="slow", alert_p95_ms=900))
         session.commit()
 
     body = (await user_client.get("/api/config/export")).json()
 
-    assert [item["name"] for item in body["containers"]] == ["alert", "src"]
+    assert [item["name"] for item in body["containers"]] == ["alert", "slow", "src"]

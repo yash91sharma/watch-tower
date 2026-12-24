@@ -38,8 +38,8 @@ test("the page shows the events of the last 7 days, newest first", async () => {
   answer(
     containerDetail({
       events: [
-        { kind: "recovered_health", label: "Healthy again", time: recovered },
-        { kind: "became_unhealthy", label: "Unhealthy", time: unhealthy },
+        { kind: "recovered_health", label: "Healthy again", time: recovered, impact_worse: false },
+        { kind: "became_unhealthy", label: "Unhealthy", time: unhealthy, impact_worse: false },
       ],
     }),
   );

@@ -169,3 +169,33 @@ async def test_docker_hub_update_links_to_the_tag_and_says_no_notes(
     assert body["update"]["release_notes"] == (
         "Docker Hub has no release notes. See the image page for the changes."
     )
+
+
+async def test_an_update_event_has_the_versions_and_the_result(
+    ctx: AppContext, user_client: httpx.AsyncClient, clock: FakeClock
+) -> None:
+    with Session(ctx.engine) as session:
+        row = session.exec(select(Container).where(Container.name == "web")).one()
+        assert row.id is not None
+        session.add(
+            Event(
+                container_id=row.id,
+                kind=EventKind.VERSION_CHANGED,
+                time=clock.now() - timedelta(hours=3),
+                detail="1.25 → 1.26",
+                impact_label="Errors 0.2% → 4.1%",
+                impact_worse=True,
+            )
+        )
+        session.commit()
+
+    events = (await user_client.get("/api/containers/web")).json()["events"]
+
+    assert events[0] == {
+        "kind": "version_changed",
+        "label": "New version 1.25 → 1.26",
+        "time": (clock.now() - timedelta(hours=3)).isoformat().replace("+00:00", "Z"),
+        "impact_label": "Errors 0.2% → 4.1%",
+        "impact_worse": True,
+    }
+    assert (events[1]["impact_label"], events[1]["impact_worse"]) == (None, False)

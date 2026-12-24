@@ -669,6 +669,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/containers/{name}/alert-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Alert Config
+         * @description Save the alert settings. The alert monitor uses them at its next minute.
+         */
+        put: operations["put_alert_config_api_containers__name__alert_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/containers/{name}/logs": {
         parameters: {
             query?: never;
@@ -925,6 +945,71 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * AlertConfigIn
+         * @description The alert settings of one app. None: on, or the number of the Settings preset. A
+         *     number also replaces the "normal" rule of its alert.
+         */
+        AlertConfigIn: {
+            /** Alert Errors */
+            alert_errors?: boolean | null;
+            /** Alert Slow */
+            alert_slow?: boolean | null;
+            /** Alert Log Errors */
+            alert_log_errors?: boolean | null;
+            /** Alert Auth */
+            alert_auth?: boolean | null;
+            /** Alert Error Percent */
+            alert_error_percent?: number | null;
+            /** Alert Min Requests */
+            alert_min_requests?: number | null;
+            /** Alert P95 Ms */
+            alert_p95_ms?: number | null;
+            /** Alert Error Lines */
+            alert_error_lines?: number | null;
+            /** Alert Failed Logins */
+            alert_failed_logins?: number | null;
+        };
+        /** AlertConfigOut */
+        AlertConfigOut: {
+            /** Alert Errors */
+            alert_errors?: boolean | null;
+            /** Alert Slow */
+            alert_slow?: boolean | null;
+            /** Alert Log Errors */
+            alert_log_errors?: boolean | null;
+            /** Alert Auth */
+            alert_auth?: boolean | null;
+            /** Alert Error Percent */
+            alert_error_percent?: number | null;
+            /** Alert Min Requests */
+            alert_min_requests?: number | null;
+            /** Alert P95 Ms */
+            alert_p95_ms?: number | null;
+            /** Alert Error Lines */
+            alert_error_lines?: number | null;
+            /** Alert Failed Logins */
+            alert_failed_logins?: number | null;
+            defaults: components["schemas"]["AlertDefaultsOut"];
+            /** Note */
+            note: string | null;
+        };
+        /**
+         * AlertDefaultsOut
+         * @description The placeholder text of each number input, from the Settings preset.
+         */
+        AlertDefaultsOut: {
+            /** Error Percent */
+            error_percent: string;
+            /** Min Requests */
+            min_requests: string;
+            /** P95 Ms */
+            p95_ms: string;
+            /** Error Lines */
+            error_lines: string;
+            /** Failed Logins */
+            failed_logins: string;
+        };
+        /**
          * AlertKind
          * @description A resource anomaly or limit alert, or a traffic or log alert of an app.
          * @enum {string}
@@ -1119,7 +1204,8 @@ export interface components {
         };
         /**
          * ContainerConfig
-         * @description The admin values of one container. Old files have no health fields (None).
+         * @description The admin values of one container. Old files have no health or alert fields
+         *     (None).
          */
         ContainerConfig: {
             /** Name */
@@ -1138,6 +1224,24 @@ export interface components {
             crash_alert?: boolean | null;
             /** Crash Wait Minutes */
             crash_wait_minutes?: number | null;
+            /** Alert Errors */
+            alert_errors?: boolean | null;
+            /** Alert Slow */
+            alert_slow?: boolean | null;
+            /** Alert Log Errors */
+            alert_log_errors?: boolean | null;
+            /** Alert Auth */
+            alert_auth?: boolean | null;
+            /** Alert Error Percent */
+            alert_error_percent?: number | null;
+            /** Alert Min Requests */
+            alert_min_requests?: number | null;
+            /** Alert P95 Ms */
+            alert_p95_ms?: number | null;
+            /** Alert Error Lines */
+            alert_error_lines?: number | null;
+            /** Alert Failed Logins */
+            alert_failed_logins?: number | null;
         };
         /** ContainerDetail */
         ContainerDetail: {
@@ -1174,6 +1278,7 @@ export interface components {
             events: components["schemas"]["EventOut"][];
             health_config: components["schemas"]["HealthConfigOut"];
             uptime: components["schemas"]["UptimeOut"] | null;
+            alert_config: components["schemas"]["AlertConfigOut"];
         };
         /**
          * ContainerEvent
@@ -1314,6 +1419,13 @@ export interface components {
              * Format: date-time
              */
             time: string;
+            /** Impact Label */
+            impact_label?: string | null;
+            /**
+             * Impact Worse
+             * @default false
+             */
+            impact_worse: boolean;
         };
         /** FieldError */
         FieldError: {
@@ -3695,6 +3807,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UptimeOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_alert_config_api_containers__name__alert_config_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertConfigIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertConfigOut"];
                 };
             };
             /** @description Validation error */

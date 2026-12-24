@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlmodel import Session, col, select
 
 from wt import clock
+from wt.api.alert_config import AlertConfigOut, alert_config_out
 from wt.api.deps import Ctx, get_container, get_live
 from wt.api.health_config import (
     UPTIME_LABELS,
@@ -266,20 +267,33 @@ EVENT_LABELS = {
 }
 
 
+def event_label(event: Event) -> str:
+    """The event text, with the versions of an update: "New version 1.8.2 → 1.9.0"."""
+    label = EVENT_LABELS[event.kind]
+    return f"{label} {event.detail}" if event.detail else label
+
+
 class EventOut(BaseModel):
     kind: EventKind
     label: str
     time: datetime
+    # The result of an update, 60 minutes after it, for example "Errors 0.2% → 4.1%".
+    # None: no result yet, or another kind.
+    impact_label: str | None = None
+    # True: the update made the app worse (a red label and marker).
+    impact_worse: bool = False
 
 
 class ContainerDetail(ContainerOut):
     update: UpdateOut | None
-    # The health changes of the last 7 days, newest first.
+    # The health changes and the updates of the last 30 days, newest first.
     events: list[EventOut]
     # The health check overrides, with the options for the UI.
     health_config: HealthConfigOut
     # The uptime check. None: no URL.
     uptime: UptimeOut | None
+    # The traffic and log alert settings.
+    alert_config: AlertConfigOut
 
 
 @router.get("/{name}")
@@ -296,6 +310,7 @@ def get_container_detail(name: str, ctx: Ctx) -> ContainerDetail:
             .where(Event.container_id == row.id, col(Event.time) >= since)
             .order_by(col(Event.time).desc())
         )
+        settings = load_settings(ctx.engine)
         return ContainerDetail.model_validate(
             {
                 **_container_fields(row, live, cache, update, uptime),
@@ -312,11 +327,16 @@ def get_container_detail(name: str, ctx: Ctx) -> ContainerDetail:
                 else None,
                 "events": [
                     EventOut(
-                        kind=event.kind, label=EVENT_LABELS[event.kind], time=event.time
+                        kind=event.kind,
+                        label=event_label(event),
+                        time=event.time,
+                        impact_label=event.impact_label,
+                        impact_worse=bool(event.impact_worse),
                     )
                     for event in events
                 ],
-                "health_config": health_config_out(row, load_settings(ctx.engine)),
+                "health_config": health_config_out(row, settings),
                 "uptime": uptime_out(uptime),
+                "alert_config": alert_config_out(row, settings),
             }
         )

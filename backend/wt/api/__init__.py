@@ -7,6 +7,7 @@ routes go on the `protected` router, which needs a session.
 from fastapi import APIRouter, Depends
 
 from wt.api import (
+    alert_config,
     auth,
     checks,
     config_file,
@@ -45,6 +46,7 @@ protected.include_router(config_file.router)
 protected.include_router(checks.router)
 protected.include_router(containers.router)
 protected.include_router(health_config.router)
+protected.include_router(alert_config.router)
 protected.include_router(logs.router)
 protected.include_router(metrics.router)
 protected.include_router(notifications.router)

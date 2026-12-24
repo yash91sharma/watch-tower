@@ -22,13 +22,26 @@ NO_HEALTH: dict[str, Any] = {
     "uptime_failures": None,
     "crash_alert": None,
     "crash_wait_minutes": None,
+    "alert_errors": None,
+    "alert_slow": None,
+    "alert_log_errors": None,
+    "alert_auth": None,
+    "alert_error_percent": None,
+    "alert_min_requests": None,
+    "alert_p95_ms": None,
+    "alert_error_lines": None,
+    "alert_failed_logins": None,
 }
 WEB_HEALTH: dict[str, Any] = {
+    **NO_HEALTH,
     "uptime_url": "http://web:8080/health?full=1",
     "uptime_interval_minutes": 30,
     "uptime_failures": 2,
     "crash_alert": False,
     "crash_wait_minutes": 10,
+    "alert_auth": False,
+    "alert_error_percent": 2.5,
+    "alert_failed_logins": 30,
 }
 CONFIG: dict[str, Any] = {
     "format_version": 1,

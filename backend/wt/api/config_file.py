@@ -16,12 +16,16 @@ from pydantic import (
 from sqlmodel import Session
 
 from wt import clock
+from wt.api.alert_config import AlertConfigIn
 from wt.api.deps import Ctx
 from wt.api.errors import FieldError, field_errors, validation_error
 from wt.api.health_config import HealthConfigIn, uptime_url_error
 from wt.api.settings import llm_url_error
 from wt.bus import Topic
 from wt.config import (
+    AlertCount,
+    AlertErrorPercent,
+    AlertP95Ms,
     CrashWaitMinutes,
     Settings,
     UptimeFailures,
@@ -44,7 +48,9 @@ Repo = Annotated[str, StringConstraints(pattern=SOURCE_PATTERN)]
 
 
 class ContainerConfig(BaseModel):
-    """The admin values of one container. Old files have no health fields (None)."""
+    """The admin values of one container. Old files have no health or alert fields
+    (None).
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -57,6 +63,20 @@ class ContainerConfig(BaseModel):
     uptime_failures: UptimeFailures | None = None
     crash_alert: bool | None = None
     crash_wait_minutes: CrashWaitMinutes | None = None
+    # The traffic and log alert settings (see AlertConfigIn).
+    alert_errors: bool | None = None
+    alert_slow: bool | None = None
+    alert_log_errors: bool | None = None
+    alert_auth: bool | None = None
+    alert_error_percent: AlertErrorPercent | None = None
+    alert_min_requests: AlertCount | None = None
+    alert_p95_ms: AlertP95Ms | None = None
+    alert_error_lines: AlertCount | None = None
+    alert_failed_logins: AlertCount | None = None
+
+
+# The health and alert settings of a container: the same names in the row and the file.
+_APP_FIELDS = (*HealthConfigIn.model_fields, *AlertConfigIn.model_fields)
 
 
 class ConfigFile(BaseModel):
@@ -93,7 +113,7 @@ def export_config(ctx: Ctx, response: Response) -> ConfigFile:
                     "name": row.name,
                     "release_source": row.release_source,
                     "source_confirmed": row.source_confirmed,
-                    **{key: getattr(row, key) for key in HealthConfigIn.model_fields},
+                    **{key: getattr(row, key) for key in _APP_FIELDS},
                 }
             )
             for row in rows
@@ -107,7 +127,7 @@ def _has_admin_values(row: Container) -> bool:
     WT detects its values again when it comes back.
     """
     return row.source_confirmed or any(
-        getattr(row, key) is not None for key in HealthConfigIn.model_fields
+        getattr(row, key) is not None for key in _APP_FIELDS
     )
 
 
@@ -187,11 +207,8 @@ def import_config(
             )
             row.release_source = item.release_source
             row.source_confirmed = item.source_confirmed
-            row.uptime_url = item.uptime_url
-            row.uptime_interval_minutes = item.uptime_interval_minutes
-            row.uptime_failures = item.uptime_failures
-            row.crash_alert = item.crash_alert
-            row.crash_wait_minutes = item.crash_wait_minutes
+            for key in _APP_FIELDS:
+                setattr(row, key, getattr(item, key))
             session.add(row)
         session.commit()
     ctx.bus.publish(Topic.SETTINGS)

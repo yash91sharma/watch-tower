@@ -2388,6 +2388,85 @@
         }
       }
     },
+    "/api/containers/{name}/alert-config": {
+      "put": {
+        "tags": [
+          "containers"
+        ],
+        "summary": "Put Alert Config",
+        "description": "Save the alert settings. The alert monitor uses them at its next minute.",
+        "operationId": "put_alert_config_api_containers__name__alert_config_put",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertConfigIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertConfigOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/containers/{name}/logs": {
       "get": {
         "tags": [
@@ -3361,6 +3440,291 @@
   },
   "components": {
     "schemas": {
+      "AlertConfigIn": {
+        "properties": {
+          "alert_errors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Errors"
+          },
+          "alert_slow": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Slow"
+          },
+          "alert_log_errors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Log Errors"
+          },
+          "alert_auth": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Auth"
+          },
+          "alert_error_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Error Percent"
+          },
+          "alert_min_requests": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Min Requests"
+          },
+          "alert_p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 600000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert P95 Ms"
+          },
+          "alert_error_lines": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Error Lines"
+          },
+          "alert_failed_logins": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Failed Logins"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AlertConfigIn",
+        "description": "The alert settings of one app. None: on, or the number of the Settings preset. A\nnumber also replaces the \"normal\" rule of its alert."
+      },
+      "AlertConfigOut": {
+        "properties": {
+          "alert_errors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Errors"
+          },
+          "alert_slow": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Slow"
+          },
+          "alert_log_errors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Log Errors"
+          },
+          "alert_auth": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Auth"
+          },
+          "alert_error_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Error Percent"
+          },
+          "alert_min_requests": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Min Requests"
+          },
+          "alert_p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 600000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert P95 Ms"
+          },
+          "alert_error_lines": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Error Lines"
+          },
+          "alert_failed_logins": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Failed Logins"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/AlertDefaultsOut"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "defaults",
+          "note"
+        ],
+        "title": "AlertConfigOut"
+      },
+      "AlertDefaultsOut": {
+        "properties": {
+          "error_percent": {
+            "type": "string",
+            "title": "Error Percent"
+          },
+          "min_requests": {
+            "type": "string",
+            "title": "Min Requests"
+          },
+          "p95_ms": {
+            "type": "string",
+            "title": "P95 Ms"
+          },
+          "error_lines": {
+            "type": "string",
+            "title": "Error Lines"
+          },
+          "failed_logins": {
+            "type": "string",
+            "title": "Failed Logins"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error_percent",
+          "min_requests",
+          "p95_ms",
+          "error_lines",
+          "failed_logins"
+        ],
+        "title": "AlertDefaultsOut",
+        "description": "The placeholder text of each number input, from the Settings preset."
+      },
       "AlertKind": {
         "type": "string",
         "enum": [
@@ -3921,6 +4285,115 @@
               }
             ],
             "title": "Crash Wait Minutes"
+          },
+          "alert_errors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Errors"
+          },
+          "alert_slow": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Slow"
+          },
+          "alert_log_errors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Log Errors"
+          },
+          "alert_auth": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Auth"
+          },
+          "alert_error_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Error Percent"
+          },
+          "alert_min_requests": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Min Requests"
+          },
+          "alert_p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 600000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert P95 Ms"
+          },
+          "alert_error_lines": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Error Lines"
+          },
+          "alert_failed_logins": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Failed Logins"
           }
         },
         "additionalProperties": false,
@@ -3931,7 +4404,7 @@
           "source_confirmed"
         ],
         "title": "ContainerConfig",
-        "description": "The admin values of one container. Old files have no health fields (None)."
+        "description": "The admin values of one container. Old files have no health or alert fields\n(None)."
       },
       "ContainerDetail": {
         "properties": {
@@ -4072,6 +4545,9 @@
                 "type": "null"
               }
             ]
+          },
+          "alert_config": {
+            "$ref": "#/components/schemas/AlertConfigOut"
           }
         },
         "type": "object",
@@ -4092,7 +4568,8 @@
           "update",
           "events",
           "health_config",
-          "uptime"
+          "uptime",
+          "alert_config"
         ],
         "title": "ContainerDetail"
       },
@@ -4470,6 +4947,22 @@
             "type": "string",
             "format": "date-time",
             "title": "Time"
+          },
+          "impact_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Impact Label"
+          },
+          "impact_worse": {
+            "type": "boolean",
+            "title": "Impact Worse",
+            "default": false
           }
         },
         "type": "object",

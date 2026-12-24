@@ -63,9 +63,32 @@ export function healthConfig(fields: Partial<HealthConfig> = {}): HealthConfig {
   };
 }
 
+/** The alert settings of an app: no overrides, the Medium preset. */
+export function alertConfig(): ContainerDetail["alert_config"] {
+  return {
+    alert_errors: null,
+    alert_slow: null,
+    alert_log_errors: null,
+    alert_auth: null,
+    alert_error_percent: null,
+    alert_min_requests: null,
+    alert_p95_ms: null,
+    alert_error_lines: null,
+    alert_failed_logins: null,
+    defaults: {
+      error_percent: "Default (10%)",
+      min_requests: "Default (20)",
+      p95_ms: "Default (3× normal, at least 1.0 s)",
+      error_lines: "Default (20, and 5× normal)",
+      failed_logins: "Default (50, and 5× normal)",
+    },
+    note: null,
+  };
+}
+
 /** The container detail: no update, no events and no uptime check. */
 export function containerDetail(fields: Partial<ContainerDetail> = {}): ContainerDetail {
-  return { ...container(), update: null, events: [], health_config: healthConfig(), uptime: null, ...fields };
+  return { ...container(), update: null, events: [], health_config: healthConfig(), uptime: null, alert_config: alertConfig(), ...fields };
 }
 
 /** The settings: defaults, only the push token set. */

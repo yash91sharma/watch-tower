@@ -191,6 +191,10 @@ UptimeInterval = Annotated[UptimeIntervalValue, BeforeValidator(_text_to_int)]
 # The ranges of the other health check values. The container overrides use them too.
 UptimeFailures = Annotated[int, Field(ge=1, le=10)]
 CrashWaitMinutes = Annotated[int, Field(ge=1, le=1440)]
+# The ranges of the traffic and log alert values of an app (10 minutes).
+AlertErrorPercent = Annotated[float, Field(gt=0, le=100)]
+AlertCount = Annotated[int, Field(ge=1, le=1_000_000)]
+AlertP95Ms = Annotated[int, Field(ge=1, le=600_000)]
 
 
 def _uptime_url(value: str) -> str:
