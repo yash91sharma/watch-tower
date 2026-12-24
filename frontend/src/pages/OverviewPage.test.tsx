@@ -308,3 +308,32 @@ test("on a touch screen, the sort select is large enough to tap", async () => {
 
   expect(await screen.findByLabelText("Sort apps by")).toHaveClass("pointer-coarse:h-10");
 });
+
+test("the Traffic section shows the tiles with the worst app, and the least used apps", async () => {
+  const traffic = {
+    title: "Traffic (24 h)",
+    tiles: [
+      { key: "requests", label: "Requests", value_label: "8,100", app_label: "photos: 8,000", path: "/apps?group=photos" },
+      { key: "slowest", label: "Slowest app (p95)", value_label: "-", app_label: null, path: null },
+    ],
+    least_used_label: "Least used in 30 days: docs (3 requests), wiki (40)",
+  };
+  server.use(http.get("*/api/metrics/overview", () => HttpResponse.json(overview({ traffic }))));
+  renderRoute("/");
+
+  const section = await screen.findByRole("region", { name: "Traffic (24 h)" });
+  const requests = within(section).getByRole("group", { name: "Requests" });
+  expect(within(requests).getByText("8,100")).toBeInTheDocument();
+  expect(within(requests).getByRole("link", { name: "photos: 8,000" })).toHaveAttribute("href", "/apps?group=photos");
+  const slowest = within(section).getByRole("group", { name: "Slowest app (p95)" });
+  expect(within(slowest).getByText("-")).toBeInTheDocument();
+  expect(within(slowest).queryByRole("link")).not.toBeInTheDocument();
+  expect(within(section).getByText("Least used in 30 days: docs (3 requests), wiki (40)")).toBeInTheDocument();
+});
+
+test("with no traffic the page has no Traffic section", async () => {
+  renderRoute("/");
+
+  await screen.findByRole("region", { name: "Docker VM" });
+  expect(screen.queryByRole("region", { name: "Traffic (24 h)" })).not.toBeInTheDocument();
+});

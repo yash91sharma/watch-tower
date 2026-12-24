@@ -39,6 +39,7 @@ export type Severity = Schemas["Severity"];
 export type Status = Schemas["Status"];
 export type Update = Schemas["UpdateOut"];
 export type Overview = Schemas["OverviewOut"];
+export type TrafficOverview = Schemas["TrafficOverviewOut"];
 export type VmOut = Schemas["VmOut"];
 export type GroupUsage = Schemas["GroupUsage"];
 export type ContainerUsage = Schemas["ContainerUsage"];

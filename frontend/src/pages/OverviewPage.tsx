@@ -1,4 +1,4 @@
-// Overview (the home page): active alerts, Docker VM tiles, Top-5 app breakdown,
+// Overview (the home page): active alerts, Docker VM tiles, Top-5 app breakdown, the Traffic tiles,
 // VM history charts (Total or By app) and the sortable app list.
 // The backend gives all values, labels, rankings and sorting.
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -6,7 +6,15 @@ import { ArrowUpRight } from "lucide-react";
 import { Link } from "react-router";
 
 import { sortedOverviewQuery, sparklinesQuery, vmHistoryQuery } from "@/api/queries";
-import type { GroupUsage, HistoryView, Overview, OverviewSort, Sparkline as SparklineData, VmOut } from "@/api/types";
+import type {
+  GroupUsage,
+  HistoryView,
+  Overview,
+  OverviewSort,
+  Sparkline as SparklineData,
+  TrafficOverview,
+  VmOut,
+} from "@/api/types";
 import { ActiveAlertsBanner } from "@/components/metrics/ActiveAlertsBanner";
 import { AppGroup } from "@/components/containers/AppGroup";
 import { StateLabel } from "@/components/containers/badges";
@@ -96,6 +104,7 @@ function OverviewBody({
           onViewChange={onViewChange}
         />
       </Section>
+      {overview.traffic && <TrafficSection traffic={overview.traffic} />}
       <AppList overview={overview} sort={sort} sorting={sorting} onSortChange={onSortChange} />
     </>
   );
@@ -121,6 +130,28 @@ function VmTiles({ vm }: { vm: VmOut }) {
       <Tile title="Load (1, 5, 15 min)" value={vm.load_label} />
       <Tile title="Uptime" value={vm.uptime_label} />
     </div>
+  );
+}
+
+/** The Traffic (24 h) tiles. Each tile links to its worst app. */
+function TrafficSection({ traffic }: { traffic: TrafficOverview }) {
+  return (
+    <Section title={traffic.title}>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {traffic.tiles.map((tile) => (
+          <div key={tile.key} role="group" aria-label={tile.label} className="space-y-1 rounded-xl border bg-card p-3 shadow-xs">
+            <p className="text-xs text-muted-foreground">{tile.label}</p>
+            <p className="text-sm font-medium">{tile.value_label}</p>
+            {tile.app_label && tile.path && (
+              <Link to={tile.path} className="block truncate text-xs underline underline-offset-4">
+                {tile.app_label}
+              </Link>
+            )}
+          </div>
+        ))}
+      </div>
+      {traffic.least_used_label && <p className="text-xs text-muted-foreground">{traffic.least_used_label}</p>}
+    </Section>
   );
 }
 

@@ -1,4 +1,5 @@
-// Live Top-5 app resource breakdown (+ Other + VM overhead) with CPU, Memory and Disk I/O tabs.
+// Live Top-5 app resource breakdown (+ Other + VM overhead) with CPU, Memory and Disk I/O tabs,
+// and the Requests and Errors tabs of the last hour.
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router";
 
@@ -9,7 +10,21 @@ const TABS: readonly { key: keyof Breakdown; label: string }[] = [
   { key: "cpu", label: "CPU" },
   { key: "memory", label: "Memory" },
   { key: "disk_io", label: "Disk I/O" },
+  { key: "requests", label: "Requests" },
+  { key: "errors", label: "Errors" },
 ];
+
+// `empty`: the text of a tab with no apps. `note`: a line above the list.
+const TAB_TEXT: Record<keyof Breakdown, { empty: string; note?: string }> = {
+  cpu: { empty: "No CPU usage values yet." },
+  memory: { empty: "No Memory usage values yet." },
+  disk_io: { empty: "No Disk I/O usage values yet." },
+  requests: { empty: "No requests in the last hour.", note: "The last hour." },
+  errors: {
+    empty: "No server errors or error lines in the last hour.",
+    note: "Server errors (5xx) and error lines in the last hour.",
+  },
+};
 
 function sliceColor(slice: BreakdownSlice, index: number): string {
   return `var(${seriesColorVar(slice.kind, index)})`;
@@ -68,7 +83,7 @@ export function ResourceBreakdown({ breakdown }: { breakdown: Breakdown }) {
         </div>
       </div>
       <div id={`${baseId}-panel-${active}`} role="tabpanel" aria-labelledby={`${baseId}-tab-${active}`} className="space-y-3">
-        <SliceList slices={breakdown[active]} metricLabel={TABS.find((tab) => tab.key === active)?.label ?? ""} />
+        <SliceList slices={breakdown[active]} label={TABS.find((tab) => tab.key === active)?.label ?? ""} text={TAB_TEXT[active]} />
       </div>
       <p className="text-xs text-muted-foreground">
         Load is VM-wide; CPU and Disk I/O show which apps drive it.
@@ -77,13 +92,22 @@ export function ResourceBreakdown({ breakdown }: { breakdown: Breakdown }) {
   );
 }
 
-function SliceList({ slices, metricLabel }: { slices: BreakdownSlice[]; metricLabel: string }) {
+function SliceList({
+  slices,
+  label,
+  text,
+}: {
+  slices: BreakdownSlice[];
+  label: string;
+  text: { empty: string; note?: string };
+}) {
   if (slices.length === 0) {
-    return <p className="text-xs text-muted-foreground">No {metricLabel} usage values yet.</p>;
+    return <p className="text-xs text-muted-foreground">{text.empty}</p>;
   }
   return (
     <>
-      <div role="img" aria-label={`${metricLabel} share by app`} className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted">
+      {text.note && <p className="text-xs text-muted-foreground">{text.note}</p>}
+      <div role="img" aria-label={`${label} share by app`} className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted">
         {slices.map((slice, index) => (
           <div
             key={slice.key}
