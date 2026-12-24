@@ -444,6 +444,8 @@ class _Opened:
     detail: str
     severity: Severity
     container_name: str | None
+    # The top error types of an error lines alert, for the LLM.
+    error_types: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -637,6 +639,7 @@ class AlertMonitor:
                     finding.detail,
                     finding.severity,
                     finding.container_name,
+                    finding.error_types,
                 )
             )
         return opened
@@ -652,7 +655,13 @@ class AlertMonitor:
         critical = ordered[0].severity is Severity.CRITICAL
         text = await push_text(
             [
-                AlertText(item.title, item.detail, item.message, item.container_name)
+                AlertText(
+                    item.title,
+                    item.detail,
+                    item.message,
+                    item.container_name,
+                    item.error_types,
+                )
                 for item in ordered
             ],
             self.settings,

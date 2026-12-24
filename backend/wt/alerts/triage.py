@@ -127,6 +127,8 @@ class AlertText:
     # The fixed text.
     message: str
     container_name: str | None
+    # For example: "disk full" (20 lines, new). Most lines first.
+    error_types: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -147,6 +149,8 @@ def build_push_messages(
             f"Values: {alert.detail}",
             f"Text: {alert.message}",
         ]
+        if alert.error_types:
+            parts.append(f"Top error types: {'; '.join(alert.error_types)}")
     for name, text in logs.items():
         parts.append(f"Recent logs of {name} (error lines first):\n{text}")
     return [

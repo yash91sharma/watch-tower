@@ -4,7 +4,7 @@ each running app.
 """
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from sqlalchemy import func
@@ -36,6 +36,8 @@ _QUARTER = timedelta(minutes=15)
 # An error type is "new" when WT first saw it in the last 24 hours, and WT has more than
 # 24 hours of data.
 NEW_TYPE_AGE = timedelta(hours=24)
+# The LLM gets this many error types of an app.
+TOP_ERROR_TYPES = 3
 
 
 @dataclass(frozen=True)
@@ -98,7 +100,8 @@ def load_traffic(
         ]
         history = quarters.get(container_id, [])
         has_day = bool(history) and history[0][0] <= now - NEW_TYPE_AGE
-        top = tops.get(container_id)
+        top = tops.get(container_id, [])
+        new = [has_day and item.first_seen > now - NEW_TYPE_AGE for item in top]
         apps.append(
             AppTraffic(
                 name=row.name,
@@ -110,10 +113,12 @@ def load_traffic(
                     len(history) * 15,
                 ),
                 extra=Extra(
-                    top_error=top.text if top else None,
-                    top_error_new=top is not None
-                    and has_day
-                    and top.first_seen > now - NEW_TYPE_AGE,
+                    top_error=top[0].text if top else None,
+                    top_error_new=bool(new) and new[0],
+                    error_types=tuple(
+                        _type_text(item, is_new)
+                        for item, is_new in zip(top, new, strict=True)
+                    ),
                 ),
             )
         )
@@ -147,8 +152,10 @@ def _rows(
 
 def _top_errors(
     session: Session, container_ids: list[int], end: datetime
-) -> dict[int, _TopError]:
-    """The log error type with the most lines in the hours of the last 10 minutes."""
+) -> dict[int, list[_TopError]]:
+    """The top 3 log error types of each container, most lines first (then by text).
+    WT counts the lines in the hours of the last 10 minutes.
+    """
     start = end - WINDOW
     query = (
         select(
@@ -166,12 +173,22 @@ def _top_errors(
         )
         .group_by(col(ErrorType.id))
     )
-    tops: dict[int, _TopError] = {}
+    tops: dict[int, list[_TopError]] = {}
     for container_id, text, first_seen, count in session.exec(query):
-        best = tops.get(container_id)
-        if best is None or (count, best.text) > (best.count, text):
-            tops[container_id] = _TopError(text, first_seen, count)
-    return tops
+        tops.setdefault(container_id, []).append(_TopError(text, first_seen, count))
+    return {
+        container_id: sorted(items, key=lambda item: (-item.count, item.text))[
+            :TOP_ERROR_TYPES
+        ]
+        for container_id, items in tops.items()
+    }
+
+
+def _type_text(item: _TopError, is_new: bool) -> str:
+    """For example: "disk full" (20 lines, new)."""
+    lines = "line" if item.count == 1 else "lines"
+    new = ", new" if is_new else ""
+    return f'"{item.text}" ({item.count} {lines}{new})'
 
 
 def with_failed_logins(extra: Extra, logins: list[FailedLogin]) -> Extra:
@@ -182,9 +199,4 @@ def with_failed_logins(extra: Extra, logins: list[FailedLogin]) -> Extra:
     request, _ = Counter(
         item.request for item in logins if item.client_ip == client
     ).most_common(1)[0]
-    return Extra(
-        top_error=extra.top_error,
-        top_error_new=extra.top_error_new,
-        top_client=client or None,
-        top_request=request or None,
-    )
+    return replace(extra, top_client=client or None, top_request=request or None)

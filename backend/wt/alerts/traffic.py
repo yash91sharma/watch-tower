@@ -161,6 +161,8 @@ class Extra:
     # The text of the error type with the most lines, and if it is new.
     top_error: str | None = None
     top_error_new: bool = False
+    # The top 3 error types, most first, for the LLM. For example: "disk full" (20 lines, new).
+    error_types: tuple[str, ...] = ()
     # The client IP address and the request with the most failed logins.
     top_client: str | None = None
     top_request: str | None = None
@@ -180,6 +182,8 @@ class TrafficFinding:
     message: str
     # The values, for the alert list and the LLM.
     detail: str
+    # The top error types of an error lines alert, for the LLM.
+    error_types: tuple[str, ...] = ()
 
     @property
     def alert_key(self) -> str:
@@ -375,6 +379,7 @@ def _count(
     recovered = all(value(item) < limit * _CLOSE_FACTOR for item in windows)
     if now < limit:
         return TrafficEval(None, recovered)
+    error_types: tuple[str, ...] = ()
     if kind is AlertKind.CONTAINER_AUTH:
         title = f"{name}: many failed logins"
         text = f"{now} responses with 401/403 in 10 min"
@@ -393,6 +398,7 @@ def _count(
             new = " (new)" if extra.top_error_new else ""
             text += f' Top: "{extra.top_error}"{new}.'
         detail = f"{now} error lines (limit {limit:.0f})"
+        error_types = extra.error_types
     finding = TrafficFinding(
         kind=kind,
         container_name=name,
@@ -402,5 +408,6 @@ def _count(
         title=title,
         message=text,
         detail=detail,
+        error_types=error_types,
     )
     return TrafficEval(finding, recovered)

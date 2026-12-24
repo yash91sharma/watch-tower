@@ -402,7 +402,36 @@ async def test_1_llm_call_gives_the_push_summary_and_the_line_of_each_alert(
     )
     monitor = monitor_for(db_engine, inventory, settings)
     add_minutes(db_engine, clock, "photos", 10, requests=12, status_5xx=6)
+    # 25 hours of data: WT can tell a new error type.
+    add_quarters(db_engine, clock, "wiki", 25, errors=1)
     add_minutes(db_engine, clock, "wiki", 10, errors=5)
+    old = clock.now() - timedelta(days=2)
+    with Session(db_engine) as session:
+        wiki = find_container(session, "wiki")
+        assert wiki is not None
+        assert wiki.id is not None
+        hour = clock.now().replace(minute=0, second=0, microsecond=0)
+        for text, first_seen, count in [
+            ("timeout after <num> s", old, 1),
+            ("disk full", clock.now() - timedelta(minutes=5), 20),
+            ("db locked", old, 9),
+            # The same count as number 3: the first text wins, and number 4 is not in
+            # the prompt.
+            ("zzz", old, 1),
+        ]:
+            item = ErrorType(
+                container_id=wiki.id,
+                source=ErrorSource.LOG,
+                key=text,
+                text=text,
+                first_seen=first_seen,
+                last_seen=clock.now() - timedelta(minutes=1),
+            )
+            session.add(item)
+            session.flush()
+            assert item.id is not None
+            session.add(ErrorTypeCount(error_type_id=item.id, time=hour, count=count))
+        session.commit()
     content = {
         "summary": "The database stopped: photos and wiki fail.",
         "lines": ["photos fails: no database.", "wiki writes db errors."],
@@ -418,6 +447,11 @@ async def test_1_llm_call_gives_the_push_summary_and_the_line_of_each_alert(
         await monitor.evaluate(4)
 
     assert route.call_count == 1
+    prompt = json.loads(route.calls.last.request.content)["messages"][1]["content"]
+    assert (
+        'Top error types: "disk full" (20 lines, new); "db locked" (9 lines); '
+        '"timeout after <num> s" (1 line)'
+    ) in prompt
     with Session(db_engine) as session:
         alerts = {alert.alert_key: alert for alert in active_alerts(session)}
     assert alerts["container:errors:photos"].message == "photos fails: no database."

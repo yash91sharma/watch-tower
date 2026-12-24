@@ -106,6 +106,22 @@ def test_build_push_messages_puts_the_data_in_the_user_message() -> None:
     assert "Alert 2: photos: requests fail" in user
     assert "Values: 5xx 34% of 120 requests (limit 10%)" in user
     assert "Recent logs of photos (error lines first):\nERROR: db down" in user
+    # No error types: no line for them.
+    assert "Top error types" not in user
+
+
+def test_build_push_messages_gives_the_top_error_types() -> None:
+    alert = AlertText(
+        title="wiki: many error lines",
+        detail="50 error lines (limit 20)",
+        message="50 error lines in 10 min.",
+        container_name="wiki",
+        error_types=('"disk full" (20 lines, new)', '"timeout" (3 lines)'),
+    )
+
+    user = build_push_messages([alert], {})[1]["content"]
+
+    assert 'Top error types: "disk full" (20 lines, new); "timeout" (3 lines)' in user
 
 
 async def test_push_text_asks_the_llm_1_time_for_all_alerts(
