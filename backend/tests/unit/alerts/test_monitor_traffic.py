@@ -12,7 +12,7 @@ import pytest
 import respx
 from fakes.push.crypto import make_subscriber
 from sqlalchemy import Engine
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from tests.factories import make_info
 from tests.fake_docker import FakeDocker
@@ -27,6 +27,8 @@ from wt.db.models import (
     ErrorSource,
     ErrorType,
     ErrorTypeCount,
+    Event,
+    EventKind,
     LogSample,
     MetricTier,
     Notification,
@@ -426,3 +428,54 @@ async def test_1_llm_call_gives_the_push_summary_and_the_line_of_each_alert(
         "2 alerts",
         "The database stopped: photos and wiki fail.",
     )
+
+
+async def test_the_update_check_saves_the_result_60_minutes_after_the_update(
+    db_engine: Engine, clock: FakeClock, inventory: Inventory
+) -> None:
+    monitor = monitor_for(
+        db_engine, inventory, Settings(alert_preset="off", traffic_alert_preset="off")
+    )
+    # 2 hours of rows: the update was 61 minutes ago. After it, 10% of requests fail.
+    add_minutes(db_engine, clock, "photos", 120, requests=10, status_2xx=10)
+    add_minutes(db_engine, clock, "photos", 61, requests=10, status_5xx=1)
+    with Session(db_engine) as session:
+        photos = find_container(session, "photos")
+        wiki = find_container(session, "wiki")
+        assert photos is not None
+        assert photos.id is not None
+        assert wiki is not None
+        assert wiki.id is not None
+        photos_id, wiki_id = photos.id, wiki.id
+        start = clock.now().replace(second=0, microsecond=0)
+        session.add(
+            Event(
+                container_id=photos.id,
+                kind=EventKind.VERSION_CHANGED,
+                time=start - timedelta(minutes=61),
+                detail="1.8.2 → 1.9.0",
+            )
+        )
+        # Too new: WT checks it later. And no rows: no result.
+        for minutes in (30, 70):
+            session.add(
+                Event(
+                    container_id=wiki.id,
+                    kind=EventKind.VERSION_CHANGED,
+                    time=start - timedelta(minutes=minutes),
+                )
+            )
+        session.commit()
+
+    await evaluate(monitor)
+
+    with Session(db_engine) as session:
+        results = [
+            (event.container_id, event.impact_label, event.impact_worse)
+            for event in session.exec(select(Event).order_by(col(Event.id)))
+        ]
+    assert results == [
+        (photos_id, "Errors 0.0% → 10.0%", True),
+        (wiki_id, None, None),
+        (wiki_id, None, None),
+    ]

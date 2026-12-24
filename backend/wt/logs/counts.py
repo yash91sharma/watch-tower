@@ -112,3 +112,8 @@ def percentile(durations: Sequence[int], q: float) -> float | None:
             return lower + (rank - seen) / count * (upper - lower)
         seen += count
     return float(DURATION_LIMITS_MS[-1])
+
+
+def format_ms(ms: float) -> str:
+    """A response time: "243 ms" or "2.4 s"."""
+    return f"{int(ms + 0.5)} ms" if ms < 999.5 else f"{ms / 1000:.1f} s"

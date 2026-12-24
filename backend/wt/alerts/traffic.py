@@ -14,7 +14,7 @@ from typing import Literal
 from wt.alerts.detect import alert_key
 from wt.alerts.presets import AlertPreset
 from wt.db.models import AlertKind, Container, Severity
-from wt.logs.counts import Counts, percentile
+from wt.logs.counts import Counts, format_ms, percentile
 
 TRAFFIC_KINDS = (
     AlertKind.CONTAINER_ERRORS,
@@ -161,11 +161,6 @@ class TrafficEval:
     triggered: TrafficFinding | None
     # True: an open alert of this kind closes.
     recovered: bool
-
-
-def format_ms(ms: float) -> str:
-    """A response time: "243 ms" or "2.4 s"."""
-    return f"{int(ms + 0.5)} ms" if ms < 999.5 else f"{ms / 1000:.1f} s"
 
 
 def alert_lines(lines: Sequence[str]) -> str:

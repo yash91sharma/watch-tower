@@ -50,6 +50,9 @@ from wt.db.models import (
     AlertKind,
     AlertTrigger,
     ContainerSample,
+    Event,
+    EventKind,
+    LogSample,
     MetricTier,
     ResourceAlert,
     Severity,
@@ -59,9 +62,11 @@ from wt.docker.inventory import Inventory
 from wt.docker.types import (
     DockerApi,
 )
+from wt.logs.counts import Counts, sample_counts
+from wt.logs.impact import impact
 from wt.logs.reader import FailedLogin
 from wt.metrics.calc import cores_used, disk_io_bps, mean
-from wt.metrics.store import select_samples
+from wt.metrics.store import HOUR, select_samples
 from wt.notify.dispatch import notify_resource_alert
 
 log = logging.getLogger(__name__)
@@ -376,6 +381,47 @@ def _mark_alerts_notified(engine: Engine, alert_ids: list[int], now: datetime) -
         session.commit()
 
 
+# WT checks an update 60 minutes after it. It does not check an update that is more than 2
+# hours old (for example after a stop of WT).
+IMPACT_DELAY = timedelta(minutes=60)
+_IMPACT_MAX_AGE = timedelta(hours=2)
+
+
+def _save_impacts(engine: Engine, now: datetime) -> None:
+    """Save the update check result of each new version of 60 minutes ago."""
+    with Session(engine) as session:
+        events = session.exec(
+            select(Event).where(
+                Event.kind == EventKind.VERSION_CHANGED,
+                col(Event.impact_label).is_(None),
+                col(Event.time) <= now - IMPACT_DELAY,
+                col(Event.time) >= now - _IMPACT_MAX_AGE,
+            )
+        ).all()
+        for event in events:
+            result = impact(
+                _hour_counts(session, event.container_id, event.time - HOUR),
+                _hour_counts(session, event.container_id, event.time),
+            )
+            if result is not None:
+                event.impact_label, event.impact_worse = result.label, result.worse
+                session.add(event)
+        session.commit()
+
+
+def _hour_counts(session: Session, container_id: int, start: datetime) -> Counts | None:
+    """The sum of the minute rows of the hour from `start`. None: no rows."""
+    rows = session.exec(
+        select(LogSample).where(
+            LogSample.container_id == container_id,
+            LogSample.tier == MetricTier.MINUTE,
+            col(LogSample.time) >= start,
+            col(LogSample.time) < start + HOUR,
+        )
+    ).all()
+    return Counts.total(sample_counts(row) for row in rows) if rows else None
+
+
 def _save_llm_lines(engine: Engine, alert_ids: list[int], lines: list[str]) -> None:
     """Save the LLM line of each alert (the bell shows it)."""
     with Session(engine) as session:
@@ -477,6 +523,7 @@ class AlertMonitor:
                 opened += await self._evaluate_traffic(traffic, now)
             if opened:
                 await self._notify(opened, now)
+            await asyncio.to_thread(_save_impacts, self._engine, now)
 
     async def _evaluate_resources(
         self, cores: int, rules: PresetRules, now: datetime

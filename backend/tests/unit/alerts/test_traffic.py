@@ -10,12 +10,11 @@ from wt.alerts.traffic import (
     TrafficFinding,
     alert_lines,
     evaluate_app,
-    format_ms,
     normal,
     traffic_rules,
 )
 from wt.db.models import AlertKind, Container, Severity
-from wt.logs.counts import Counts
+from wt.logs.counts import Counts, format_ms
 
 MEDIUM = TRAFFIC_RULES["medium"]
 ERRORS = AlertKind.CONTAINER_ERRORS
