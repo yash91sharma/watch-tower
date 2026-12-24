@@ -1,4 +1,4 @@
-// One container: state, health, resources, traffic, errors, health checks, release source, update,
+// One container: state, health, resources, traffic, errors, health checks, alerts, release source, update,
 // events of the last 30 days (with the result of each update), link to the logs.
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
@@ -8,6 +8,7 @@ import type { ContainerDetail } from "@/api/types";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
 import { DetailList } from "@/components/ui/DetailList";
 import { HealthBadge, StateLabel } from "@/components/containers/badges";
+import { AlertSettings } from "@/components/containers/AlertSettings";
 import { HealthChecks } from "@/components/containers/HealthChecks";
 import { HealthHelp } from "@/components/containers/HealthHelp";
 import { HistoryCharts } from "@/components/metrics/MetricChart";
@@ -69,6 +70,7 @@ function Details({ container }: { container: ContainerDetail }) {
         config={container.health_config}
         uptime={container.uptime}
       />
+      <AlertSettings key={`alerts-${container.name}`} name={container.name} config={container.alert_config} />
       {/* The key closes an open form: the form never saves into an other container. */}
       <ReleaseSource
         key={`source-${container.name}`}

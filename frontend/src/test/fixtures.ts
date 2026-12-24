@@ -1,5 +1,6 @@
 // Test data in the API shapes.
 import type {
+  AlertConfig,
   ContainerDetail,
   ContainerOut,
   ContainerUsage,
@@ -64,7 +65,7 @@ export function healthConfig(fields: Partial<HealthConfig> = {}): HealthConfig {
 }
 
 /** The alert settings of an app: no overrides, the Medium preset. */
-export function alertConfig(): ContainerDetail["alert_config"] {
+export function alertConfig(fields: Partial<AlertConfig> = {}): AlertConfig {
   return {
     alert_errors: null,
     alert_slow: null,
@@ -83,6 +84,7 @@ export function alertConfig(): ContainerDetail["alert_config"] {
       failed_logins: "Default (50, and 5× normal)",
     },
     note: null,
+    ...fields,
   };
 }
 
