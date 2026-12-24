@@ -23,9 +23,15 @@ PROXY_TCP_URL = f"tcp://{PROXY}:2375"
 PROXY_IMAGE = "lscr.io/linuxserver/socket-proxy:3.4.7-r0-ls104"
 APP_DIR = Path(__file__).parents[3] / "e2e" / "fakes" / "containers" / "app"
 APP_IMAGE = "wt_test/app"
+TRAEFIK_DIR = APP_DIR.parent / "traefik"
+TRAEFIK_IMAGE = "wt_test/traefik:1.0.0"
 VERSIONED_IMAGE = "wt_test/versioned:1.0.0"
 VERSIONED_SOURCE = "https://github.com/wt-test/versioned"
 PROJECT = "wt_test"
+# The log monitoring tests: a web app and Traefik in front of it.
+WEB = "wt_test_web"
+WEB_ALIAS = "wt-test-web.alias"
+TRAEFIK = "wt_test_traefik"
 SPEC_LABEL = "wt.test.spec"
 # Files in the test app container (see e2e/fakes/containers/app/app.sh).
 OK_FILE = "/tmp/ok"  # noqa: S108
@@ -44,6 +50,7 @@ class TestContainer:
     )
     tty: bool = False
     restart: str = "no"
+    aliases: tuple[str, ...] = ()
 
 
 CONTAINERS = [
@@ -59,6 +66,8 @@ CONTAINERS = [
         labels={"com.docker.compose.project": PROJECT, "wt.enable": "false"},
     ),
     TestContainer("wt_test_versioned", image=VERSIONED_IMAGE),
+    TestContainer(WEB, env={"MODE": "http"}, aliases=(WEB_ALIAS,)),
+    TestContainer(TRAEFIK, image=TRAEFIK_IMAGE),
 ]
 
 
@@ -94,6 +103,7 @@ def build_images() -> None:
         VERSIONED_IMAGE,
         str(APP_DIR),
     )
+    docker("build", "-q", "-t", TRAEFIK_IMAGE, str(TRAEFIK_DIR))
 
 
 def join_network() -> None:
@@ -152,6 +162,8 @@ def start_container(spec: TestContainer) -> str:
     args = ["--restart", spec.restart]
     if spec.tty:
         args.append("-t")
+    for alias in spec.aliases:
+        args += ["--network-alias", alias]
     for key, value in spec.env.items():
         args += ["-e", f"{key}={value}"]
     for key, value in spec.labels.items():

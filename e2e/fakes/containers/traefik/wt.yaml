@@ -1,0 +1,21 @@
+# ok.test: the test app (by its network alias). down.test: a port of the same app with
+# no server, so Traefik makes a 502.
+http:
+  routers:
+    ok:
+      rule: Host(`ok.test`)
+      entryPoints: [web]
+      service: ok
+    down:
+      rule: Host(`down.test`)
+      entryPoints: [web]
+      service: down
+  services:
+    ok:
+      loadBalancer:
+        servers:
+          - url: http://wt-test-web.alias:8080
+    down:
+      loadBalancer:
+        servers:
+          - url: http://wt_test_web:9
