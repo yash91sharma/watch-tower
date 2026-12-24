@@ -40,6 +40,8 @@ build demo/mqtt:2.0.20 demo/mqtt
 build demo/docs:2.13.5 demo/docs
 build demo/dns:v5.18.2 demo/dns
 build demo/backup:0.17.3 demo/backup
+# The image name ends with "traefik": WT reads its log as the access log.
+build demo/traefik:v3.3.5
 
 run photos-server photos demo/photos-server:1.8.2 -e MEM_MB=260 -e BUSY=1 --cpus=0.12 --health-cmd="$hc" --health-interval=10s --restart=unless-stopped
 run photos-ml photos demo/photos-ml:1.8.2 -e MEM_MB=380 -e BUSY=1 --cpus=0.25 -e LOG=json --health-cmd="$hc" --health-interval=10s --restart=unless-stopped
@@ -54,6 +56,8 @@ run mqtt home demo/mqtt:2.0.20 -e MEM_MB=12 -e LOG=worker --restart=unless-stopp
 run docs-app docs demo/docs:2.13.5 -e MEM_MB=160 --health-cmd="$hc" --health-interval=10s --restart=unless-stopped
 run docs-worker docs demo/docs:2.13.5 -e MEM_MB=70 -e LOG=worker --restart=unless-stopped
 run dns - demo/dns:v5.18.2 -e MEM_MB=30 --health-cmd="$hc" --health-interval=10s --restart=unless-stopped
+# The demo access log: JSON access lines for photos-server, media-server, docs-app and home-hub.
+run traefik - demo/traefik:v3.3.5 -e MEM_MB=40 -e LOG=traefik --restart=unless-stopped
 # Crashed: it exits with code 1 and does not start again.
 run backup - demo/backup:0.17.3 -e MEM_MB=10 -e LOG=worker -e EXIT=1
 

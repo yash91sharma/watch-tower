@@ -1,4 +1,5 @@
-"""Demo history for the README screenshots: 30 days of metrics and some notifications.
+"""Demo history for the README screenshots: 30 days of metrics and traffic, error types, an
+update with its result, and some notifications.
 
 run.sh runs it in the demo WT container after WT found the demo containers:
     docker exec -i wt_test_demo_wt python - < seed.py
@@ -21,13 +22,19 @@ from wt.db import LOCAL_HOST_ID, open_db
 from wt.db.models import (
     Container,
     ContainerSample,
+    ErrorSource,
+    ErrorType,
+    ErrorTypeCount,
+    Event,
     EventKind,
+    LogSample,
     MetricTier,
     Notification,
     NotificationKind,
     NotificationPriority,
     VmSample,
 )
+from wt.logs.error_types import error_text, request_text, type_key
 from wt.metrics.store import upsert_samples
 from wt.notify.messages import health_message
 
@@ -67,6 +74,7 @@ DEMOS = {
     "backup": Demo(
         0.15, 60, disk_read=20_000, disk_write=500, busy_hours=(3,), job=True
     ),
+    "traefik": Demo(0.004, 45, net_rx=60, net_tx=60),
 }
 
 # Fixed demo noise, not for security.
@@ -206,6 +214,156 @@ def seed_metrics(session: Session, ids: dict[str, int]) -> None:
         )
 
 
+@dataclass(frozen=True)
+class Web:
+    """The traffic of a demo app: requests per minute (at the day peak), the part of
+    the requests with a 5xx and with a 401, and the part in each response time range.
+    """
+
+    requests: float
+    errors: float = 0
+    logins: float = 0
+    durations: tuple[float, ...] = (0.85, 0.1, 0.04, 0.01, 0, 0, 0)
+
+
+MEDIUM = (0.6, 0.25, 0.1, 0.04, 0.01, 0, 0)
+SLOW = (0.3, 0.3, 0.25, 0.1, 0.04, 0.01, 0)
+# The same apps as the demo access log of apps.sh (LOG=traefik).
+WEB = {
+    "photos-server": Web(40, errors=0.01, durations=MEDIUM),
+    "media-server": Web(25, durations=MEDIUM),
+    "docs-app": Web(3),
+    "home-hub": Web(8, logins=0.04),
+}
+# The update of media-server 5 days ago made it slower (a red marker on the charts).
+MEDIA_UPDATE = timedelta(days=5)
+# The apps with the "web" log style: about 1 error line in 4 minutes (app.sh).
+LOG_APPS = (
+    "photos-server",
+    "media-server",
+    "docs-app",
+    "home-hub",
+    "media-requests",
+    "dns",
+)
+
+
+def traffic_row(
+    name: str,
+    container_id: int,
+    tier: MetricTier,
+    time: datetime,
+    minutes: int,
+    update: datetime,
+) -> LogSample:
+    """The counts of one step: the sum of its minutes."""
+    row = LogSample(container_id=container_id, tier=tier, time=time)
+    if name in LOG_APPS:
+        row.lines = 60 * minutes
+        row.warnings = 5 * minutes
+        row.errors = sum(rng.random() < 0.25 for _ in range(minutes))
+    web = WEB.get(name)
+    if web is None:
+        return row
+    requests = max(int(web.requests * day(time, depth=0.6) * noise(0.2) * minutes), 0)
+    shape = SLOW if name == "media-server" and time >= update else web.durations
+    row.requests = requests
+    row.status_5xx = row.gateway_errors = int(requests * web.errors * noise(0.5))
+    row.failed_logins = row.status_4xx = int(requests * web.logins * noise(0.5))
+    row.status_2xx = requests - row.status_5xx - row.status_4xx
+    row.durations = [int(requests * part) for part in shape]
+    row.durations[0] += requests - sum(row.durations)
+    return row
+
+
+def seed_traffic(session: Session, ids: dict[str, int]) -> None:
+    now = clock.now().replace(second=0, microsecond=0)
+    update = now - MEDIA_UPDATE
+    plans = [
+        (MetricTier.MINUTE, timedelta(hours=24), 1, now - timedelta(minutes=3)),
+        (
+            MetricTier.QUARTER,
+            timedelta(days=7),
+            15,
+            now.replace(minute=now.minute // 15 * 15),
+        ),
+        (MetricTier.HOUR, timedelta(days=30), 60, now.replace(minute=0)),
+    ]
+    names = [*LOG_APPS, "traefik"]
+    for tier, span, minutes, end in plans:
+        count = 0
+        for time in times(span, timedelta(minutes=minutes), end):
+            rows = [
+                traffic_row(name, ids[name], tier, time, minutes, update)
+                for name in names
+            ]
+            # The access log lines are the log lines of Traefik.
+            rows[-1].lines = sum(row.requests for row in rows)
+            for row in rows:
+                session.merge(row)
+            count += len(rows)
+        print(f"{tier.value}: {count} traffic rows")
+    session.add(
+        Event(
+            container_id=ids["media-server"],
+            kind=EventKind.VERSION_CHANGED,
+            time=update,
+            detail="10.9.10 → 10.9.11",
+            impact_label="p95 500 ms → 1.0 s",
+            impact_worse=True,
+        )
+    )
+    seed_error_types(session, ids, now)
+
+
+def seed_error_types(session: Session, ids: dict[str, int], now: datetime) -> None:
+    """The error types of the last 7 days, with the masked texts of the live lines."""
+    timeout = error_text("ERROR db query failed: timeout after 5000 ms (query id 42)")
+    items = [
+        (
+            "photos-server",
+            ErrorSource.REQUEST,
+            request_text("GET", "/api/items/42", 502),
+            7,
+            6,
+        ),
+        ("photos-server", ErrorSource.LOG, timeout, 7, 15),
+        ("media-server", ErrorSource.LOG, timeout, 7, 15),
+        # New: first seen after the last update.
+        (
+            "media-server",
+            ErrorSource.LOG,
+            error_text("ERROR transcode failed: ffmpeg exited with code 1"),
+            3,
+            4,
+        ),
+        ("docs-app", ErrorSource.LOG, timeout, 7, 15),
+    ]
+    hour = now.replace(minute=0)
+    for name, source, text, days, per_hour in items:
+        hours = [hour - timedelta(hours=back) for back in range(days * 24)]
+        item = ErrorType(
+            container_id=ids[name],
+            source=source,
+            key=type_key(text),
+            text=text,
+            first_seen=hours[-1],
+            last_seen=now - timedelta(minutes=4),
+        )
+        session.add(item)
+        session.flush()
+        assert item.id is not None  # noqa: S101
+        for time in hours:
+            session.add(
+                ErrorTypeCount(
+                    error_type_id=item.id,
+                    time=time,
+                    count=max(int(per_hour * noise(0.5)), 1),
+                )
+            )
+    print(f"{len(items)} error types")
+
+
 def seed_notifications(session: Session) -> None:
     now = clock.now()
     crashed = health_message(
@@ -293,6 +451,7 @@ def main() -> None:
                 f"WT has no row for: {', '.join(missing)}. Wait for the Docker sync."
             )
         seed_metrics(session, ids)
+        seed_traffic(session, ids)
         seed_notifications(session)
         session.commit()
 

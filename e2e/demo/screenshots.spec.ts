@@ -129,6 +129,12 @@ test("README screenshots", async ({ browser }) => {
   await expect(desktop.getByText(/face-detect/).first()).toBeVisible({ timeout: 30_000 });
   await desktop.waitForTimeout(DRAW_MS);
   await desktop.screenshot({ path: `${OUT}/logs.png` });
+  // The traffic of an app for 7 days: the red marker is the update that made it slower.
+  await open(desktop, "/containers/media-server", "media-server");
+  await desktop.getByLabel("Range").first().selectOption("7d");
+  await desktop.getByRole("heading", { name: "Traffic", exact: true }).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await desktop.waitForTimeout(DRAW_MS);
+  await desktop.screenshot({ path: `${OUT}/traffic.png` });
 
   // Each tab has its own session: the phone logs in too.
   const phone = await loggedInPage(browser, PHONE, (page) => logIn(page, admin));

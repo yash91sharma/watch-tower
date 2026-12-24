@@ -38,7 +38,7 @@ test("unhealthy and the recovery send one message each", async ({ page }) => {
 
   expect(await titles()).toEqual(["wt_test_e2e_unhealthy is unhealthy", "wt_test_e2e_unhealthy is healthy again"]);
   await page.reload();
-  const events = page.getByRole("region", { name: "Events (last 7 days)" });
+  const events = page.getByRole("region", { name: "Events (last 30 days)" });
   await expect(events.getByRole("listitem")).toHaveText([/Healthy again$/, /Unhealthy$/]);
 });
 

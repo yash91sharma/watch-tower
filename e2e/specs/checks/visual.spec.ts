@@ -86,7 +86,7 @@ test.describe("logged in", () => {
 
     test(`container page, ${colorScheme}`, async ({ page }) => {
       await open(page, "/containers/wt_test_e2e_healthy", "wt_test_e2e_healthy", colorScheme);
-      const events = page.getByRole("region", { name: "Events (last 7 days)" });
+      const events = page.getByRole("region", { name: "Events (last 30 days)" });
       const resources = page.getByRole("region", { name: "Resources" });
       await expect(resources.getByRole("heading", { name: "CPU" })).toBeVisible();
 

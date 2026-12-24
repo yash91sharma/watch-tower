@@ -9,7 +9,8 @@ Watch Tower (WT) watches the Docker containers on your home-lab server. It shows
 - **Health:** the state of each container, Docker healthchecks and uptime checks. Alerts when an app crashes, restarts in a loop or is down.
 - **Updates:** new versions from GitHub releases or Docker Hub tags. Release notes with "security" or a CVE make an update critical. An optional LLM writes a short summary.
 - **Resources:** CPU, memory, disk and network of the Docker VM and of each container, for up to 30 days. Alerts when the use is not normal.
-- **Logs:** live logs, with search and JSON format.
+- **Traffic:** the requests, server errors, response times and error log lines of each app, from the Traefik access log and the container logs. Alerts when they are not normal. The result of each update, for example `Errors 0.2% → 4.1%`.
+- **Logs:** live logs, with search, JSON format and colors for errors and warnings.
 - **Notifications:** encrypted Web Push to your phone. No cloud account is necessary. Your scripts can send notifications too.
 - **Login:** a passkey, or a password and a TOTP code.
 - **MCP:** read-only access for AI agents, for example Open WebUI.
@@ -17,7 +18,9 @@ Watch Tower (WT) watches the Docker containers on your home-lab server. It shows
 | | |
 | --- | --- |
 | ![Apps: groups, health and updates](docs/screenshots/apps.png) | ![Container: release notes of a critical update](docs/screenshots/container.png) |
-| ![Live logs](docs/screenshots/logs.png) | <img src="docs/screenshots/phone-overview.png" width="180" alt="Overview on a phone"> <img src="docs/screenshots/phone-container.png" width="180" alt="Container on a phone"> |
+| ![Traffic of an app for 7 days, with an update that made it slower](docs/screenshots/traffic.png) | ![Live logs](docs/screenshots/logs.png) |
+
+<img src="docs/screenshots/phone-overview.png" width="180" alt="Overview on a phone"> <img src="docs/screenshots/phone-container.png" width="180" alt="Container on a phone">
 
 ## Set up
 
@@ -60,6 +63,21 @@ Optional, on the Settings page:
 - **Passkey:** in **Passkeys**, click **Add passkey**.
 - **Phone notifications:** on Android, install WT as an app from the browser menu. In **Notifications**, click **Enable on this device**.
 - **LLM:** set the URL and the model of an OpenAI-compatible server (for example llama.cpp or LM Studio).
+
+## Traffic and log alerts
+
+WT reads the error lines of all containers. For the requests, it reads the Traefik access log. Turn it on in the Traefik static config, with the default fields:
+
+```yaml
+accessLog:
+  format: json
+```
+
+Traefik writes the access log on stdout. Do not exclude Traefik from WT (`wt.enable=false`). WT finds the app of each request from the backend URL (the container name, a network alias or the IP address). The Settings page shows the status, for example `Access log: found in traefik. 1,204 requests in the last hour.`
+
+Set the alerts in **Traffic and log alerts** on the Settings page (Off, Low, Medium or High). Change them for one app in **Alerts for this app** on the container page.
+
+WT saves only counts and error types. An error type is an error line with no numbers, IDs, IP addresses or secrets. WT deletes error types after 7 days. The client IP addresses of failed logins stay in memory for 15 minutes.
 
 ## Security
 
@@ -109,7 +127,7 @@ curl -fsS -X POST https://wt.example.com/api/push/send \
 1. On the Settings page, in **MCP**, create a token. Copy it, because WT shows it only 1 time.
 2. In your MCP client, add a Streamable HTTP server with the URL `https://wt.example.com/mcp` and the token as a Bearer token.
 
-The tools are read-only. Logs are off by default. To let a client read logs, turn on **Allow logs** for its token. WT removes secrets from the logs that it sends.
+The tools are read-only. Logs are off by default. To let a client read logs and error types, turn on **Allow logs** for its token. WT removes secrets from the logs that it sends.
 
 ## Maintenance
 

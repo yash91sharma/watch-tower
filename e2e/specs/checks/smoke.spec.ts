@@ -74,7 +74,7 @@ test.describe("logged in", () => {
     await expect(page.getByRole("heading", { level: 1, name: "wt_test_e2e_old_a" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Release source" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Update" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Events (last 7 days)" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Events (last 30 days)" })).toBeVisible();
   });
 
   test("the logs page shows live lines", async ({ page }) => {
