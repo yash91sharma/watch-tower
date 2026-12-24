@@ -35,7 +35,7 @@ COPY --from=frontend /frontend/dist ./wt/static
 # UV_COMPILE_BYTECODE compiles WT too, because the root filesystem is read-only at run time.
 RUN uv sync --frozen --no-dev --no-editable
 
-FROM python:3.15.2-slim-trixie
+FROM python:3.15.2-slim-trixie AS runtime
 ARG VERSION=0.0.0
 ARG REVISION=unknown
 # dev.orbstack.icon: OrbStack shows this URL as the icon of the WT container.
@@ -44,7 +44,8 @@ LABEL org.opencontainers.image.source="https://github.com/yash91sharma/watch-tow
       org.opencontainers.image.revision="${REVISION}" \
       dev.orbstack.icon="https://raw.githubusercontent.com/yash91sharma/watch-tower/main/frontend/public/pwa-512.png"
 # Install the Debian security fixes that the base image does not have yet (for example,
-# zlib1g CVE-2026-76844 and CVE-2026-85091).
+# zlib1g CVE-2026-76844 and CVE-2026-85091). A new REVISION runs this step again. The
+# image test builds this stage with no cache (--no-cache-filter runtime).
 # WT does not need pip or the ensurepip wheel at run time. Their vendored packages
 # (urllib3, msgpack) had CVEs. Keep `python -m pip uninstall`: it writes the .pyc files of
 # the stdlib modules that it uses (urllib, http, ssl). Then the HEALTHCHECK command uses

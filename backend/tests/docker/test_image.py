@@ -21,9 +21,12 @@ IMAGE = "wt_test/wt:local"
 @pytest.fixture(scope="module")
 def image() -> dict[str, Any]:
     """Build the image and give its config (docker image inspect)."""
+    # No cache for the final stage: apt-get upgrade gets the current Debian fixes.
     docker(
         "build",
         "--quiet",
+        "--no-cache-filter",
+        "runtime",
         "--build-arg",
         "VERSION=1.2.3",
         "--build-arg",
