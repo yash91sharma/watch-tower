@@ -92,9 +92,9 @@ test("a row shows the container fields", async () => {
   const row = (await screen.findByRole("link", { name: "app" })).closest("tr");
   if (!row) throw new Error("No row");
   const cells = within(row).getAllByRole("cell").map((cell) => cell.textContent);
-  // The overview has no values for "app": CPU and memory show "-".
+  // The overview has no values for "app": CPU and memory show "-". No traffic: "-".
   // The running and the latest version are in one column. One badge shows the update and its severity.
-  expect(cells).toEqual(["app", "running", "unhealthy", "-", "-", "2.1.0 → 2.3.0", "critical update"]);
+  expect(cells).toEqual(["app", "running", "unhealthy", "-", "-", "-", "2.1.0 → 2.3.0", "critical update"]);
   expect(within(row).getByText("critical update")).toHaveAttribute("data-variant", "destructive");
   expect(within(row).getByText("running")).toHaveAttribute("data-variant", "success");
   expect(within(row).getByRole("link", { name: "2.3.0" })).toHaveAttribute(
@@ -109,7 +109,7 @@ test("a container with no update shows only its running version", async () => {
 
   const row = (await screen.findByRole("link", { name: "app" })).closest("tr");
   if (!row) throw new Error("No row");
-  expect(within(row).getAllByRole("cell")[5]).toHaveTextContent(/^1\.27\.0$/);
+  expect(within(row).getAllByRole("cell")[6]).toHaveTextContent(/^1\.27\.0$/);
 });
 
 test("the row shows the labels from the API, and empty values show a dash", async () => {
@@ -136,7 +136,7 @@ test("the row shows the labels from the API, and empty values show a dash", asyn
   const row = (await screen.findByRole("link", { name: "db" })).closest("tr");
   if (!row) throw new Error("No row");
   const cells = within(row).getAllByRole("cell").map((cell) => cell.textContent);
-  expect(cells).toEqual(["db", "running", "no healthcheck", "-", "-", "-", "no check"]);
+  expect(cells).toEqual(["db", "running", "no healthcheck", "-", "-", "-", "-", "no check"]);
 });
 
 test("the page shows a loading text", async () => {
@@ -181,6 +181,7 @@ test("the table has clear column names", async () => {
     "Health",
     "CPU",
     "Memory",
+    "Traffic",
     "Version",
     "Update",
   ]);
@@ -204,7 +205,7 @@ test("on a phone, the table shows all columns and scrolls to the side with the n
   const headers = within(region).getAllByRole("columnheader");
   const cells = within(region).getAllByRole("cell");
   expect([...headers, ...cells].some((cell) => cell.className.includes("max-sm:hidden"))).toBe(false);
-  expect(cells).toHaveLength(7);
+  expect(cells).toHaveLength(8);
   // The cells do not wrap, so the table is wider than a phone and scrolls to the side.
   expect(within(region).getByRole("table").parentElement).toHaveClass("overflow-x-auto");
   // The name column stays at the left during the scroll. It has a fixed width on a phone.
@@ -370,4 +371,32 @@ test("on a touch screen, the group header is tall enough to tap and shows the ta
 
   const toggle = await screen.findByRole("button", { name: "web" });
   expect(toggle).toHaveClass("pointer-coarse:py-3", "active:bg-muted");
+});
+
+test("the Traffic cell shows the requests of the last hour, a red dot for an open alert, and a dash with no traffic", async () => {
+  const requests = [...Array<null>(59).fill(null), 12];
+  answer([
+    {
+      project: "site",
+      label: "site",
+      update: "none",
+      containers: [
+        container({ name: "web", traffic: { label: "12/min · 0.4%", short_label: "12/min", alert: true, requests } }),
+        container({ name: "db", traffic: null }),
+      ],
+    },
+  ]);
+  renderRoute("/apps");
+
+  const site = await screen.findByRole("region", { name: "site" });
+  const web = within(site).getByRole("link", { name: "web" }).closest("tr");
+  const db = within(site).getByRole("link", { name: "db" }).closest("tr");
+  if (!web || !db) throw new Error("no row");
+  // jsdom has no CSS: a phone shows only the short label.
+  expect(within(web).getByText("12/min · 0.4%")).toHaveClass("max-sm:hidden");
+  expect(within(web).getByText("12/min")).toHaveClass("sm:hidden");
+  expect(within(web).getByRole("img", { name: "Requests of web, last hour" })).toBeInTheDocument();
+  expect(within(web).getByText("Open traffic or log alert")).toBeInTheDocument();
+  const cells = within(db).getAllByRole("cell");
+  expect(cells[5]).toHaveTextContent(/^-$/);
 });

@@ -1,5 +1,5 @@
 // App details: the container list. Compose groups in API order, one row per container,
-// with the CPU and memory of each container and a Logs link (an icon next to the name).
+// with the CPU, memory and traffic of each container and a Logs link (an icon next to the name).
 // The Check now button of a group is in the group body: the header stays one clear tap target.
 // The admin can collapse a group, or expand or collapse all groups. The browser keeps the
 // collapsed groups in localStorage.
@@ -17,6 +17,7 @@ import { CheckNow } from "@/components/containers/CheckNow";
 import { ExpandCollapseAll } from "@/components/ui/ExpandCollapseAll";
 import { NoContainers } from "@/components/containers/NoContainers";
 import { QueryPending } from "@/components/ui/QueryPending";
+import { Sparkline } from "@/components/metrics/Sparkline";
 import { buttonClass } from "@/components/ui/button";
 import { type Usage, UsageCell, useUsage } from "@/components/metrics/Usage";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -117,6 +118,7 @@ function GroupTable({
             </TableHead>
             <TableHead>CPU</TableHead>
             <TableHead>Memory</TableHead>
+            <TableHead>Traffic</TableHead>
             <TableHead>Version</TableHead>
             <TableHead>Update</TableHead>
           </TableRow>
@@ -160,6 +162,9 @@ function GroupTable({
                 />
               </TableCell>
               <TableCell>
+                <TrafficCell item={item} />
+              </TableCell>
+              <TableCell>
                 <Version item={item} />
               </TableCell>
               <TableCell>
@@ -170,6 +175,29 @@ function GroupTable({
         </TableBody>
       </Table>
     </AppGroup>
+  );
+}
+
+/**
+ * The requests per minute and the server error % of the last hour (only the requests on a
+ * phone), with a sparkline of the requests. A red dot: an open traffic or log alert.
+ */
+function TrafficCell({ item }: { item: ContainerOut }) {
+  const traffic = item.traffic;
+  if (!traffic) return "-";
+  return (
+    <div className="flex flex-col items-start gap-1 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5">
+        {traffic.alert && (
+          <span className="size-2 shrink-0 rounded-full bg-destructive">
+            <span className="sr-only">Open traffic or log alert</span>
+          </span>
+        )}
+        <span className="max-sm:hidden">{traffic.label}</span>
+        <span className="sm:hidden">{traffic.short_label}</span>
+      </span>
+      <Sparkline values={traffic.requests} label={`Requests of ${item.name}, last hour`} />
+    </div>
   );
 }
 
