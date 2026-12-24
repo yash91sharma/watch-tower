@@ -38,6 +38,12 @@ class ContainerInfo:
     # healthy, unhealthy, starting, or none (no healthcheck).
     health: str
     tty: bool
+    # The id of the image ("sha256:..."). A new id is a new version.
+    image_id: str = ""
+    # The DNS names (container name, aliases) and IP addresses on all its networks. The
+    # backend URL of a Traefik route uses one of them.
+    names: frozenset[str] = frozenset()
+    ips: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -100,9 +106,11 @@ class DockerApi(Protocol):
         since: datetime | None,
         follow: bool,
         until: datetime | None = None,
+        tty: bool | None = None,
     ) -> AsyncGenerator[LogLine]:
         """Log lines, with timestamps. tail None: all lines. follow: wait for new lines.
         since and until: only the lines from `since` to `until` (both included).
+        tty: the TTY flag of the container, if the caller knows it (then no inspect).
         """
         ...
 
@@ -115,6 +123,16 @@ def container_info(data: Mapping[str, Any]) -> ContainerInfo:
     state: Mapping[str, Any] = data.get("State") or {}
     health: Mapping[str, Any] = state.get("Health") or {}
     raw_labels: Mapping[str, str] = config.get("Labels") or {}
+    settings: Mapping[str, Any] = data.get("NetworkSettings") or {}
+    networks: Mapping[str, Mapping[str, Any] | None] = settings.get("Networks") or {}
+    names: set[str] = set()
+    ips: set[str] = set()
+    for network in networks.values():
+        if network:
+            names.update(network.get("DNSNames") or ())
+            names.update(network.get("Aliases") or ())
+            if network.get("IPAddress"):
+                ips.add(str(network["IPAddress"]))
     return ContainerInfo(
         id=str(data["Id"]),
         name=container_name(str(data.get("Name", ""))),
@@ -123,6 +141,9 @@ def container_info(data: Mapping[str, Any]) -> ContainerInfo:
         state=str(state.get("Status", "")),
         health=str(health.get("Status", "none")),
         tty=bool(config.get("Tty", False)),
+        image_id=str(data.get("Image", "")),
+        names=frozenset(names),
+        ips=frozenset(ips),
     )
 
 

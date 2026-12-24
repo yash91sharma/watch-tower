@@ -150,6 +150,36 @@ def test_container_info_from_inspect() -> None:
     )
 
 
+def test_container_info_has_the_image_id_and_the_addresses() -> None:
+    data = {
+        **INSPECT,
+        "Image": "sha256:111",
+        "NetworkSettings": {
+            "Networks": {
+                "site": {
+                    "DNSNames": ["web", "abc123", "site-web-1"],
+                    "Aliases": ["www"],
+                    "IPAddress": "172.18.0.5",
+                },
+                "bridge": {"DNSNames": None, "Aliases": None, "IPAddress": ""},
+                "host": None,
+            }
+        },
+    }
+
+    info = container_info(data)
+
+    assert info.image_id == "sha256:111"
+    assert info.names == frozenset({"web", "abc123", "site-web-1", "www"})
+    assert info.ips == frozenset({"172.18.0.5"})
+
+
+def test_container_info_with_no_networks() -> None:
+    info = container_info(INSPECT)
+
+    assert (info.image_id, info.names, info.ips) == ("", frozenset(), frozenset())
+
+
 def test_container_with_no_healthcheck_and_no_labels() -> None:
     data = {
         **INSPECT,

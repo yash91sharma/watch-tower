@@ -150,3 +150,30 @@ async def test_until_gives_the_lines_up_to_that_time(client: DockerClient) -> No
     ]
 
     assert lines == [last[-2]]
+
+
+async def test_logs_with_a_known_tty_need_no_inspect(
+    client: DockerClient, docker_env: dict[str, str]
+) -> None:
+    """The reader knows the tty of each container: it does not inspect again."""
+    docker_id = docker_env["wt_test_healthy"]
+
+    lines = [
+        line
+        async for line in client.logs(
+            docker_id, tail=2, since=None, follow=False, tty=False
+        )
+    ]
+
+    assert len(lines) == 2
+    assert all(line.stream == "stdout" for line in lines)
+
+
+async def test_container_info_has_the_addresses_and_the_image_id(
+    client: DockerClient,
+) -> None:
+    info = await client.inspect(WEB)
+
+    assert {WEB, WEB_ALIAS} <= info.names
+    assert info.ips
+    assert info.image_id.startswith("sha256:")

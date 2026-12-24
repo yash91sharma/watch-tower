@@ -12,8 +12,9 @@ from dataclasses import dataclass
 from sqlalchemy import Engine
 from sqlmodel import Session
 
+from wt import clock
 from wt.db import LOCAL_HOST_ID, find_container, local_containers
-from wt.db.models import Container
+from wt.db.models import Container, Event, EventKind
 from wt.docker.parse import (
     SOURCE_LABEL,
     InvalidImageRefError,
@@ -172,14 +173,36 @@ def _upsert(session: Session, info: ContainerInfo, existing: Container | None) -
             "Container %s has an image reference that WT cannot read", info.name
         )
         repo, tag = None, None
+    if existing is not None and info.image_id:
+        _version_event(session, existing, info.image_id, tag)
     row = existing or Container(host_id=LOCAL_HOST_ID, name=info.name)
     row.docker_id = info.id
     row.compose_project = compose_project(info.labels)
     row.image, row.tag = repo, tag
     row.enabled = not is_excluded(info.labels)
+    row.image_id = info.image_id or row.image_id
     if not row.source_confirmed:
         # The label first. Else the Docker Hub repo of the image, if it is on Docker Hub.
         row.release_source = release_source(info.labels.get(SOURCE_LABEL)) or (
             dockerhub_source(repo) if repo else None
         )
     session.add(row)
+
+
+def _version_event(
+    session: Session, row: Container, image_id: str, tag: str | None
+) -> None:
+    """Save a version_changed event when the container runs a new image. Not for the
+    first image id that WT sees (for example after a WT update).
+    """
+    if row.image_id is None or row.image_id == image_id or row.id is None:
+        return
+    detail = f"{row.tag} → {tag}" if row.tag != tag else f"{tag}: new image"
+    session.add(
+        Event(
+            container_id=row.id,
+            kind=EventKind.VERSION_CHANGED,
+            time=clock.now(),
+            detail=detail,
+        )
+    )

@@ -9,8 +9,9 @@ from sqlmodel import Session, select
 
 from tests.factories import make_info
 from tests.fake_docker import FakeDocker
-from wt import clock
-from wt.db.models import Container
+from wt import clock as wt_clock
+from wt.clock import FakeClock
+from wt.db.models import Container, Event, EventKind
 from wt.docker.inventory import Inventory, LiveContainer
 from wt.docker.types import ContainerInfo, ContainerNotFoundError
 
@@ -111,6 +112,60 @@ async def test_recreate_keeps_the_confirmed_source(db_engine: Engine) -> None:
     assert len(rows(db_engine)) == 1
 
 
+async def test_a_new_image_saves_a_version_event(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    docker = FakeDocker()
+    docker.add(info("web", image_id="sha256:old"))
+    inventory = Inventory(db_engine)
+    await inventory.sync_all(docker)
+    # The same image again (a restart, a resync): no event.
+    await inventory.sync_all(docker)
+
+    docker.remove("id-web")
+    docker.add(
+        info("web", docker_id="new-id", image="nginx:1.28", image_id="sha256:new")
+    )
+    await inventory.sync_all(docker)
+
+    web = rows(db_engine)["web"]
+    with Session(db_engine) as session:
+        events = list(session.exec(select(Event)))
+    assert web.image_id == "sha256:new"
+    assert [(event.kind, event.detail) for event in events] == [
+        (EventKind.VERSION_CHANGED, "1.27 → 1.28")
+    ]
+    assert events[0].time == clock.now()
+
+
+async def test_a_new_image_with_the_same_tag_says_new_image(
+    db_engine: Engine,
+) -> None:
+    docker = FakeDocker()
+    docker.add(info("web", image="nginx:latest", image_id="sha256:old"))
+    inventory = Inventory(db_engine)
+    await inventory.sync_all(docker)
+
+    await inventory.update(info("web", image="nginx:latest", image_id="sha256:new"))
+
+    with Session(db_engine) as session:
+        event = session.exec(select(Event)).one()
+    assert event.detail == "latest: new image"
+
+
+async def test_no_version_event_for_the_first_image_id(db_engine: Engine) -> None:
+    docker = FakeDocker()
+    docker.add(info("web"))
+    inventory = Inventory(db_engine)
+    await inventory.sync_all(docker)
+    # A WT update: the row has no image id yet.
+    await inventory.update(info("web", image_id="sha256:first"))
+
+    with Session(db_engine) as session:
+        assert list(session.exec(select(Event))) == []
+    assert rows(db_engine)["web"].image_id == "sha256:first"
+
+
 async def test_label_change_updates_a_source_that_is_not_confirmed(
     db_engine: Engine,
 ) -> None:
@@ -200,7 +255,7 @@ async def test_a_resync_keeps_the_old_live_state_until_it_ends(
     seen: set[int] = set()
     while not sync.done():
         seen.add(len(inventory.running_names()))
-        await clock.sleep(0)
+        await wt_clock.sleep(0)
     await sync
 
     assert seen == {3}

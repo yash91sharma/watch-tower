@@ -91,6 +91,7 @@ class FakeDocker:
         since: datetime | None,
         follow: bool,
         until: datetime | None = None,
+        tty: bool | None = None,
     ) -> AsyncGenerator[LogLine]:
         info = await self.inspect(container_id)
         lines = self.log_lines.get(info.name, [])
