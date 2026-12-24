@@ -114,3 +114,25 @@ export function containerHistoryQuery(name: string, range: RangeKey) {
       ),
   });
 }
+
+/** The Traffic charts of a container. No charts: the app had no requests in the range. */
+export function containerTrafficQuery(name: string, range: RangeKey) {
+  return queryOptions({
+    queryKey: [...historyKey, "containers", name, "traffic", range],
+    queryFn: async () =>
+      unwrap(
+        await api.GET("/api/metrics/containers/{name}/traffic", { params: { path: { name }, query: { range } } }),
+      ),
+  });
+}
+
+/** The error lines chart and the top error types of a container. */
+export function containerErrorsQuery(name: string, range: RangeKey) {
+  return queryOptions({
+    queryKey: [...historyKey, "containers", name, "errors", range],
+    queryFn: async () =>
+      unwrap(
+        await api.GET("/api/metrics/containers/{name}/errors", { params: { path: { name }, query: { range } } }),
+      ),
+  });
+}

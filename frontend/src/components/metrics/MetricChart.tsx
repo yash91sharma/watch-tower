@@ -242,14 +242,15 @@ export function MetricChart({
  * A range or view change keeps the old charts (faded) until the new history comes, so the
  * page does not get shorter and the scroll position stays.
  */
-export function HistoryCharts<Key extends QueryKey>({
+export function HistoryCharts<Data, Key extends QueryKey>({
   ranges,
   query,
   view,
   onViewChange,
 }: {
   ranges: Range[];
-  query: (range: RangeKey) => UseQueryOptions<History, Error, History, Key>;
+  /** The query of the history. A `select` can take the history from a larger answer. */
+  query: (range: RangeKey) => UseQueryOptions<Data, Error, History, Key>;
   view?: HistoryView;
   onViewChange?: (view: HistoryView) => void;
 }) {

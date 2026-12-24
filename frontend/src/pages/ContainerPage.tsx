@@ -1,5 +1,5 @@
-// One container: state, health, resources, health checks, release source, update, events of the last 7 days,
-// link to the logs.
+// One container: state, health, resources, traffic, errors, health checks, release source, update,
+// events of the last 30 days (with the result of each update), link to the logs.
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 
@@ -17,7 +17,9 @@ import { ReleaseSource } from "@/components/containers/ReleaseSource";
 import { Section } from "@/components/ui/Section";
 import { UpdateBlock } from "@/components/containers/UpdateBlock";
 import { buttonClass } from "@/components/ui/button";
+import { ErrorsSection, TrafficSection } from "@/components/containers/TrafficSections";
 import { usePageTitle } from "@/lib/pageTitle";
+import { cn } from "@/lib/utils";
 import { containerLogsPath } from "@/lib/paths";
 
 export function ContainerPage() {
@@ -60,6 +62,7 @@ function Details({ container }: { container: ContainerDetail }) {
       />
       {/* The key gives each container new charts: the charts never keep the history of an other container. */}
       <Resources key={container.name} name={container.name} />
+      <ContainerTraffic key={`traffic-${container.name}`} name={container.name} />
       <HealthChecks
         key={`health-${container.name}`}
         name={container.name}
@@ -74,19 +77,37 @@ function Details({ container }: { container: ContainerDetail }) {
         confirmed={container.source_confirmed}
       />
       <UpdateBlock update={container.update} status={container.status} />
-      <Section title="Events (last 7 days)">
+      <Section title="Events (last 30 days)">
         {container.events.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No events in the last 7 days.</p>
+          <p className="text-sm text-muted-foreground">No events in the last 30 days.</p>
         ) : (
           <ul className="space-y-1 text-sm">
             {container.events.map((event) => (
               <li key={`${event.time}-${event.kind}`}>
                 <RelativeTime iso={event.time} />: {event.label}
+                {event.impact_label && (
+                  <>
+                    {" · "}
+                    <span className={cn(event.impact_worse && "font-medium text-destructive")}>{event.impact_label}</span>
+                  </>
+                )}
               </li>
             ))}
           </ul>
         )}
       </Section>
+    </>
+  );
+}
+
+/** The Traffic and Errors sections, with the ranges of the overview. */
+function ContainerTraffic({ name }: { name: string }) {
+  const { data: overview } = useQuery(overviewQuery);
+  const ranges = overview?.ranges ?? [];
+  return (
+    <>
+      <TrafficSection name={name} ranges={ranges} />
+      <ErrorsSection name={name} ranges={ranges} />
     </>
   );
 }

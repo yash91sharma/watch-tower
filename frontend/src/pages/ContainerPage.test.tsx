@@ -32,7 +32,7 @@ test("the Health row has an (i) button that tells what the badges mean", async (
   expect(within(health).getByRole("button", { name: "What the health badges mean" })).toBeInTheDocument();
 });
 
-test("the page shows the events of the last 7 days, newest first", async () => {
+test("the page shows the events of the last 30 days, newest first", async () => {
   const unhealthy = new Date(Date.now() - 2 * 3600_000).toISOString();
   const recovered = new Date(Date.now() - 5 * 60_000).toISOString();
   answer(
@@ -45,7 +45,7 @@ test("the page shows the events of the last 7 days, newest first", async () => {
   );
   renderRoute("/containers/web");
 
-  const events = within(await screen.findByRole("region", { name: "Events (last 7 days)" }));
+  const events = within(await screen.findByRole("region", { name: "Events (last 30 days)" }));
   const items = events.getAllByRole("listitem").map((item) => item.textContent);
   // A recent time shows how long ago it was. The full time is on hover.
   expect(items).toEqual(["5 minutes ago: Healthy again", "2 hours ago: Unhealthy"]);
@@ -56,7 +56,7 @@ test("with no events, the page says so", async () => {
   answer(containerDetail());
   renderRoute("/containers/web");
 
-  expect(await screen.findByText("No events in the last 7 days.")).toBeInTheDocument();
+  expect(await screen.findByText("No events in the last 30 days.")).toBeInTheDocument();
 });
 
 test("an unknown container shows the API error", async () => {
@@ -185,4 +185,112 @@ test("a switch to an other container closes the release source form", async () =
   const db = within(screen.getByRole("region", { name: "Release source" }));
   expect(db.queryByRole("textbox")).not.toBeInTheDocument();
   expect(db.getByText("owner/db")).toBeInTheDocument();
+});
+
+test("an update event shows its result, in red when the update made the app worse", async () => {
+  const time = new Date(Date.now() - 3 * 3600_000).toISOString();
+  answer(
+    containerDetail({
+      events: [
+        {
+          kind: "version_changed",
+          label: "New version 1.8.2 → 1.9.0",
+          time,
+          impact_label: "Errors 0.2% → 4.1%",
+          impact_worse: true,
+        },
+        { kind: "version_changed", label: "New version 1.8.1 → 1.8.2", time, impact_label: "Errors 0.2% → 0.2%", impact_worse: false },
+      ],
+    }),
+  );
+  renderRoute("/containers/web");
+
+  const events = within(await screen.findByRole("region", { name: "Events (last 30 days)" }));
+  expect(events.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "3 hours ago: New version 1.8.2 → 1.9.0 · Errors 0.2% → 4.1%",
+    "3 hours ago: New version 1.8.1 → 1.8.2 · Errors 0.2% → 0.2%",
+  ]);
+  expect(events.getByText("Errors 0.2% → 4.1%")).toHaveClass("text-destructive");
+  expect(events.getByText("Errors 0.2% → 0.2%")).not.toHaveClass("text-destructive");
+});
+
+test("the Traffic section shows the charts of the API, and does not show with no requests", async () => {
+  const requests = {
+    key: "requests",
+    title: "Requests",
+    unit: "per_minute" as const,
+    max: null,
+    series: [{ key: "2xx", label: "2xx", values: [10, 12] }],
+    stacked: true,
+    note: null,
+  };
+  server.use(http.get("*/api/metrics/containers/:name/traffic", () => HttpResponse.json(history({ charts: [requests] }))));
+  renderRoute("/containers/web");
+
+  const traffic = await screen.findByRole("region", { name: "Traffic" });
+  expect(await within(traffic).findByRole("heading", { name: "Requests" })).toBeInTheDocument();
+});
+
+test("with no requests the page has no Traffic section", async () => {
+  renderRoute("/containers/web");
+
+  await screen.findByRole("region", { name: "Errors" });
+  expect(screen.queryByRole("region", { name: "Traffic" })).not.toBeInTheDocument();
+});
+
+test("the Errors section shows the top error types with a link to their lines", async () => {
+  const lastSeen = new Date(Date.now() - 10 * 60_000).toISOString();
+  const firstSeen = new Date(Date.now() - 3 * 3600_000).toISOString();
+  const top = [
+    {
+      text: "db timeout after <num> ms",
+      source: "log" as const,
+      count: 42,
+      first_seen: firstSeen,
+      last_seen: lastSeen,
+      new: true,
+      logs_path: "/containers/web/logs?since=a&until=b",
+    },
+    {
+      text: "GET /api/assets/<num> → 502",
+      source: "request" as const,
+      count: 3,
+      first_seen: firstSeen,
+      last_seen: lastSeen,
+      new: false,
+      logs_path: "/containers/web/logs?since=c&until=d",
+    },
+  ];
+  server.use(http.get("*/api/metrics/containers/:name/errors", () => HttpResponse.json({ history: history(), top })));
+  renderRoute("/containers/web");
+
+  const errors = await screen.findByRole("region", { name: "Errors" });
+  const table = await within(errors).findByRole("table", { name: "Top errors" });
+  const [head, firstRow, secondRow] = within(table).getAllByRole("row");
+  if (!head || !firstRow || !secondRow) throw new Error("no rows");
+  expect(within(head).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+    "Error",
+    "Count",
+    "First seen",
+    "Last seen",
+    "Lines",
+  ]);
+  const first = within(firstRow);
+  expect(first.getByText("db timeout after <num> ms")).toBeInTheDocument();
+  expect(first.getByText("new")).toBeInTheDocument();
+  expect(first.getByText("42")).toBeInTheDocument();
+  expect(first.getByText("10 minutes ago")).toBeInTheDocument();
+  expect(first.getByRole("link", { name: "Show lines" })).toHaveAttribute("href", "/containers/web/logs?since=a&until=b");
+  const second = within(secondRow);
+  expect(second.getByText("Failed request")).toBeInTheDocument();
+  expect(second.queryByText("new")).not.toBeInTheDocument();
+  // The chart of the error lines.
+  expect(within(errors).getByRole("heading", { name: "CPU" })).toBeInTheDocument();
+});
+
+test("with no error types the Errors section says so", async () => {
+  renderRoute("/containers/web");
+
+  const errors = await screen.findByRole("region", { name: "Errors" });
+  expect(await within(errors).findByText("No errors in this range.")).toBeInTheDocument();
 });

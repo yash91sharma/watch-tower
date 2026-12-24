@@ -52,5 +52,8 @@ export const handlers: HttpHandler[] = [
   http.get("*/api/metrics/containers/:name/history", ({ request }) =>
     HttpResponse.json(history({ range: new URL(request.url).searchParams.get("range") as History["range"] })),
   ),
+  // No traffic and no error lines: the container page has no Traffic charts.
+  http.get("*/api/metrics/containers/:name/traffic", () => HttpResponse.json(history({ charts: [] }))),
+  http.get("*/api/metrics/containers/:name/errors", () => HttpResponse.json({ history: history({ charts: [] }), top: [] })),
   http.get("*/api/checks/status", () => HttpResponse.json({ running: false, last_run: null, counts: {} })),
 ];
