@@ -58,11 +58,21 @@ class Inventory:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
         self._live: dict[str, LiveContainer] = {}
+        # The full Docker info of each live container (the log reader needs the image,
+        # the TTY flag and the addresses).
+        self._infos: dict[str, ContainerInfo] = {}
         # Set after the first sync_all. Before it, the live state is empty.
         self.synced = asyncio.Event()
 
     def get(self, name: str) -> LiveContainer | None:
         return self._live.get(name)
+
+    def info(self, name: str) -> ContainerInfo | None:
+        return self._infos.get(name)
+
+    def infos(self) -> list[ContainerInfo]:
+        """The Docker info of each live container (not excluded), sorted by name."""
+        return [self._infos[name] for name in sorted(self._infos)]
 
     def running_names(self) -> list[str]:
         """The names of the live containers that run now, sorted."""
@@ -119,9 +129,9 @@ class Inventory:
         results = await asyncio.gather(*(_inspect_one(cid) for cid in ids))
         infos = [info for info in results if info is not None]
         await asyncio.to_thread(_save, self._engine, infos)
-        self._live = {
-            info.name: _live(info) for info in infos if not is_excluded(info.labels)
-        }
+        live = [info for info in infos if not is_excluded(info.labels)]
+        self._live = {info.name: _live(info) for info in live}
+        self._infos = {info.name: info for info in live}
         self.synced.set()
         return infos
 
@@ -130,7 +140,9 @@ class Inventory:
         await asyncio.to_thread(_save, self._engine, [info])
         if is_excluded(info.labels):
             self._live.pop(info.name, None)
+            self._infos.pop(info.name, None)
             return None
+        self._infos[info.name] = info
         live = self._live[info.name] = _live(info)
         return live
 
@@ -144,6 +156,7 @@ class Inventory:
         if live is None or live.docker_id != docker_id:
             return False
         del self._live[name]
+        self._infos.pop(name, None)
         return True
 
 

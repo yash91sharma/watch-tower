@@ -11,11 +11,17 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import Engine
+from sqlmodel import Session, select
 
 from tests.docker.env import NETWORK, PROXY_TCP_URL, PROXY_URL, TRAEFIK, WEB, WEB_ALIAS
 from wt import clock
+from wt.clock import Clock, FakeClock
+from wt.db.models import Container, ErrorType, LogSample
 from wt.docker.client import DockerClient
+from wt.docker.inventory import Inventory
 from wt.docker.logs import LogLine
+from wt.logs.reader import LogReader
 
 pytestmark = [pytest.mark.docker, pytest.mark.anyio]
 
@@ -177,3 +183,51 @@ async def test_container_info_has_the_addresses_and_the_image_id(
     assert {WEB, WEB_ALIAS} <= info.names
     assert info.ips
     assert info.image_id.startswith("sha256:")
+
+
+async def test_the_reader_counts_the_traefik_requests_for_the_app(
+    db_engine: Engine,
+) -> None:
+    """The full read with the real Docker and Traefik: the requests go to the app."""
+    inventory = Inventory(db_engine)
+    docker = DockerClient(PROXY_TCP_URL)
+    try:
+        await inventory.sync_all(docker)
+    finally:
+        await docker.close()
+    reader = LogReader(db_engine, inventory, lambda: DockerClient(PROXY_TCP_URL))
+    since = clock.now()
+    assert await send("ok.test", "/") == 200
+    assert await send("ok.test", "/cgi-bin/fail") == 500
+    assert await send("down.test", "/") == 502
+    waiter = DockerClient(PROXY_TCP_URL)
+    try:
+        await access_lines(waiter, since, count=3)
+    finally:
+        await waiter.close()
+
+    # Move the time 2 minutes on, so that the minutes of the requests are over.
+    clock.use(FakeClock(clock.now() + timedelta(minutes=2)))
+    try:
+        await reader.collect()
+    finally:
+        clock.use(Clock())
+
+    with Session(db_engine) as session:
+        web = session.exec(select(Container).where(Container.name == WEB)).one()
+        rows = session.exec(
+            select(LogSample).where(LogSample.container_id == web.id)
+        ).all()
+        texts = {
+            item.text
+            for item in session.exec(
+                select(ErrorType).where(ErrorType.container_id == web.id)
+            )
+        }
+    # The requests can be in 2 minutes.
+    assert sum(row.requests for row in rows) == 3
+    assert sum(row.status_2xx for row in rows) == 1
+    assert sum(row.status_5xx for row in rows) == 2
+    assert sum(row.gateway_errors for row in rows) == 1
+    assert texts >= {"GET /cgi-bin/fail → 500", "GET / → 502"}
+    assert reader.last_access_line is not None

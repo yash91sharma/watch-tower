@@ -291,3 +291,43 @@ async def test_a_worker_that_returns_does_not_start_again(
             await clock.sleep(WORKER_RESTART_SECONDS)
 
     assert starts == 1
+
+
+class _Step:
+    """A fake log reader and alert monitor: it writes each call in `calls`."""
+
+    def __init__(self, calls: list[str], fail: bool = False) -> None:
+        self.calls = calls
+        self.fail = fail
+
+    async def collect(self) -> None:
+        self.calls.append("collect")
+        if self.fail:
+            raise RuntimeError("broken")
+
+    async def evaluate(self, cores: int) -> None:
+        self.calls.append(f"evaluate {cores}")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fail", [False, True])
+async def test_the_minute_check_reads_the_logs_then_checks_the_alerts(
+    fail: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    calls: list[str] = []
+    check = main.minute_check(_Step(calls, fail), _Step(calls))  # type: ignore[arg-type]
+
+    await check(4)
+
+    # A log read error does not stop the alerts.
+    assert calls == ["collect", "evaluate 4"]
+    assert ("The log read stopped with an error" in caplog.text) is fail
+
+
+@pytest.mark.anyio
+async def test_the_app_context_has_the_log_reader(tmp_path: Path) -> None:
+    app = create_app(make_env(tmp_path), workers=[])
+
+    async with app.router.lifespan_context(app):
+        ctx: AppContext = app.state.ctx
+        assert ctx.logs.unknown_hosts() == []

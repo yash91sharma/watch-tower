@@ -7,7 +7,7 @@ them and the active check runs at shutdown.
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -28,6 +28,7 @@ from wt.docker.connection import keep_connected
 from wt.docker.inventory import Inventory
 from wt.health.monitor import HealthMonitor, run_health
 from wt.health.probe import make_probe
+from wt.logs.reader import LogReader
 from wt.mcp.router import router as mcp_router
 from wt.metrics.sampler import Sampler
 from wt.metrics.worker import run_metrics
@@ -85,6 +86,23 @@ WORKERS: list[Worker] = [
 ]
 
 
+def minute_check(
+    reader: LogReader, alerts: AlertMonitor
+) -> Callable[[int], Awaitable[None]]:
+    """The check after each saved minute: read the logs, then check the alerts (the
+    traffic alerts use the new counts). A log read error does not stop the alerts.
+    """
+
+    async def check(cores: int) -> None:
+        try:
+            await reader.collect()
+        except Exception:
+            log.exception("The log read stopped with an error")
+        await alerts.evaluate(cores)
+
+    return check
+
+
 def create_app(
     env: Env,
     workers: Sequence[Worker] = WORKERS,
@@ -106,6 +124,7 @@ def create_app(
         alerts = AlertMonitor(
             engine, env, inventory, bus, docker_factory, initial_settings
         )
+        reader = LogReader(engine, inventory, docker_factory)
         ctx = AppContext(
             env=env,
             engine=engine,
@@ -121,13 +140,14 @@ def create_app(
                 probe=make_probe(env.docker_host),
             ),
             alerts=alerts,
+            logs=reader,
             docker_factory=docker_factory,
             sampler=Sampler(
                 engine,
                 inventory,
                 bus,
                 env.data_dir,
-                on_minute_saved=alerts.evaluate,
+                on_minute_saved=minute_check(reader, alerts),
             ),
             checker=CheckRunner(
                 engine,

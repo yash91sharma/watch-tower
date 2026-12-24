@@ -275,6 +275,26 @@ async def test_update_and_remove_one_container(db_engine: Engine) -> None:
     assert inventory.get("web") is None
 
 
+async def test_infos_gives_the_docker_info_of_the_live_containers(
+    db_engine: Engine,
+) -> None:
+    docker = FakeDocker()
+    docker.add(info("web", image_id="sha256:1"))
+    docker.add(info("db"))
+    docker.add(make_info("secret", excluded=True))
+    inventory = Inventory(db_engine)
+    await inventory.sync_all(docker)
+
+    assert [item.name for item in inventory.infos()] == ["db", "web"]
+    await inventory.update(info("web", image_id="sha256:2"))
+    assert inventory.info("web") == info("web", image_id="sha256:2")
+    await inventory.update(make_info("db", excluded=True))
+    assert inventory.remove("id-web", "id-web") is False
+    assert inventory.remove("web", "id-web") is True
+    assert inventory.infos() == []
+    assert inventory.info("web") is None
+
+
 async def test_synced_is_set_after_the_first_sync(db_engine: Engine) -> None:
     inventory = Inventory(db_engine)
     assert not inventory.synced.is_set()

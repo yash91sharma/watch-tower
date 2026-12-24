@@ -1,0 +1,302 @@
+"""Tests for wt.logs.reader with FakeDocker, a fake clock and a real DB."""
+
+import json
+import logging
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import Engine
+from sqlmodel import Session, col, select
+
+from tests.factories import make_info
+from tests.fake_docker import FakeDocker
+from wt.clock import FakeClock
+from wt.db.models import (
+    Container,
+    ErrorSource,
+    ErrorType,
+    ErrorTypeCount,
+    LogSample,
+    MetricTier,
+)
+from wt.docker.inventory import Inventory
+from wt.docker.logs import LogLine
+from wt.logs import reader as reader_module
+from wt.logs.reader import FailedLogin, LogReader
+
+pytestmark = pytest.mark.anyio
+
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
+APP = replace(
+    make_info("app", "photos:1"),
+    names=frozenset({"app", "photos"}),
+    ips=frozenset({"172.18.0.5"}),
+)
+TRAEFIK = make_info("traefik", "traefik:v3.1.2")
+
+
+def at(seconds: float) -> datetime:
+    return T0 + timedelta(seconds=seconds)
+
+
+def log(seconds: float, text: str) -> LogLine:
+    return LogLine(at(seconds), "stdout", text)
+
+
+def access(seconds: float, host: str, status: int, **fields: object) -> LogLine:
+    data: dict[str, object] = {
+        "ClientHost": "192.168.1.20",
+        "DownstreamStatus": status,
+        "Duration": 50_000_000,
+        "RequestMethod": "GET",
+        "RequestPath": "/",
+        "RouterName": "app@docker",
+        "ServiceURL": f"http://{host}:2283",
+        "level": "info",
+    }
+    data.update(fields)
+    return log(seconds, json.dumps(data))
+
+
+@pytest.fixture
+async def docker(db_engine: Engine, clock: FakeClock) -> FakeDocker:
+    fake = FakeDocker()
+    fake.add(APP)
+    fake.add(TRAEFIK)
+    fake.log_lines = {"app": [], "traefik": []}
+    return fake
+
+
+@pytest.fixture
+async def inventory(db_engine: Engine, docker: FakeDocker) -> Inventory:
+    inventory = Inventory(db_engine)
+    await inventory.sync_all(docker)
+    return inventory
+
+
+@pytest.fixture
+def reader(db_engine: Engine, inventory: Inventory, docker: FakeDocker) -> LogReader:
+    return LogReader(db_engine, inventory, lambda: docker)
+
+
+async def collect_at(reader: LogReader, clock: FakeClock, seconds: float) -> None:
+    clock.set(at(seconds))
+    await reader.collect()
+
+
+def samples(
+    engine: Engine, tier: MetricTier = MetricTier.MINUTE
+) -> dict[tuple[str, datetime], LogSample]:
+    with Session(engine) as session:
+        names = {row.id: row.name for row in session.exec(select(Container))}
+        rows = session.exec(select(LogSample).where(col(LogSample.tier) == tier))
+        return {(names[row.container_id], row.time): row for row in rows}
+
+
+def error_types(engine: Engine) -> dict[str, tuple[ErrorSource, int]]:
+    """Text -> (source, sum of the hour counts)."""
+    with Session(engine) as session:
+        result: dict[str, tuple[ErrorSource, int]] = {}
+        for item in session.exec(select(ErrorType)):
+            counts = session.exec(
+                select(ErrorTypeCount).where(ErrorTypeCount.error_type_id == item.id)
+            )
+            result[item.text] = (item.source, sum(row.count for row in counts))
+        return result
+
+
+async def test_counts_the_lines_and_saves_the_closed_minutes(
+    db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
+) -> None:
+    docker.log_lines["app"] = [
+        log(10, "INFO start"),
+        log(20, "ERROR: db down"),
+        log(70, "WARN slow"),
+    ]
+
+    await collect_at(reader, clock, 80)
+
+    rows = samples(db_engine)
+    assert (rows["app", at(0)].lines, rows["app", at(0)].errors) == (2, 1)
+    # A container that WT read has a row, also with no lines.
+    assert rows["traefik", at(0)].lines == 0
+    # The minute 00:01 is not over: no row yet.
+    assert ("app", at(60)) not in rows
+
+    await collect_at(reader, clock, 125)
+
+    rows = samples(db_engine)
+    assert (rows["app", at(60)].lines, rows["app", at(60)].warnings) == (1, 1)
+    assert rows["app", at(0)].lines == 2
+
+
+async def test_no_old_lines_at_start(
+    db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
+) -> None:
+    docker.log_lines["app"] = [log(-30, "ERROR: before WT"), log(10, "INFO after")]
+
+    await collect_at(reader, clock, 65)
+
+    row = samples(db_engine)["app", at(0)]
+    assert (row.lines, row.errors) == (1, 0)
+
+
+async def test_requests_from_the_traefik_access_log(
+    db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
+) -> None:
+    docker.log_lines["traefik"] = [
+        access(5, "photos", 200),
+        access(6, "172.18.0.5", 502, RequestPath="/api/assets/42?key=secret"),
+        access(7, "other-app", 200),
+        access(
+            8,
+            "app",
+            401,
+            ClientHost="203.0.113.7",
+            RequestMethod="POST",
+            RequestPath="/login",
+        ),
+        log(9, "time=x level=info msg=traefik own line"),
+    ]
+
+    await collect_at(reader, clock, 65)
+
+    app = samples(db_engine)["app", at(0)]
+    assert (app.requests, app.status_2xx, app.status_4xx, app.status_5xx) == (
+        3,
+        1,
+        1,
+        1,
+    )
+    assert (app.gateway_errors, app.failed_logins) == (1, 1)
+    assert samples(db_engine)["traefik", at(0)].lines == 5
+    assert reader.unknown_hosts() == ["other-app"]
+    assert reader.last_access_line == at(8)
+    assert reader.failed_logins("app") == [
+        FailedLogin(at(8), "203.0.113.7", "POST /login")
+    ]
+    assert error_types(db_engine) == {
+        "GET /api/assets/<num> → 502": (ErrorSource.REQUEST, 1)
+    }
+
+    # WT keeps the IP addresses of the failed logins for 15 minutes only.
+    await collect_at(reader, clock, 8 + 15 * 60 + 1)
+    assert reader.failed_logins("app") == []
+
+
+async def test_error_types_with_counts_for_each_hour(
+    db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
+) -> None:
+    docker.log_lines["app"] = [
+        log(10, "ERROR: timeout after 30 s"),
+        log(11, "ERROR: timeout after 31 s"),
+        log(12, "ERROR: disk full"),
+        log(13, "INFO: not an error"),
+    ]
+    await collect_at(reader, clock, 65)
+    docker.log_lines["app"].append(log(70, "ERROR: timeout after 9 s"))
+
+    await collect_at(reader, clock, 125)
+
+    assert error_types(db_engine) == {
+        "ERROR: timeout after <num> s": (ErrorSource.LOG, 3),
+        "ERROR: disk full": (ErrorSource.LOG, 1),
+    }
+    with Session(db_engine) as session:
+        timeout = session.exec(
+            select(ErrorType).where(ErrorType.text == "ERROR: timeout after <num> s")
+        ).one()
+    assert (timeout.first_seen, timeout.last_seen) == (at(0), at(60))
+
+
+async def test_max_100_error_types_for_each_container(
+    db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
+) -> None:
+    docker.log_lines["app"] = [
+        log(1 + index / 1000, f"ERROR: case {'x' * index}") for index in range(1, 103)
+    ]
+
+    await collect_at(reader, clock, 65)
+
+    assert len(error_types(db_engine)) == 100
+    assert samples(db_engine)["app", at(0)].errors == 102
+
+
+async def test_a_stopped_container_gets_one_last_read(
+    db_engine: Engine,
+    docker: FakeDocker,
+    inventory: Inventory,
+    reader: LogReader,
+    clock: FakeClock,
+) -> None:
+    await collect_at(reader, clock, 5)
+    docker.log_lines["app"] = [log(30, "ERROR: crash")]
+    stopped = replace(APP, state="exited")
+    docker.add(stopped)
+    await inventory.update(stopped)
+
+    await collect_at(reader, clock, 65)
+    docker.log_lines["app"].append(log(90, "INFO: not read"))
+    await collect_at(reader, clock, 125)
+
+    rows = samples(db_engine)
+    assert rows["app", at(0)].errors == 1
+    # WT does not read a stopped container again: no row (not a row with 0).
+    assert ("app", at(60)) not in rows
+    assert ("traefik", at(60)) in rows
+
+
+async def test_a_late_line_goes_into_the_open_minute(
+    db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
+) -> None:
+    docker.log_lines["app"] = [log(10, "INFO one")]
+    await collect_at(reader, clock, 65)
+    # Docker writes a line of the minute 00:00 after WT saved that minute.
+    docker.log_lines["app"].append(log(50, "INFO late"))
+
+    await collect_at(reader, clock, 125)
+
+    rows = samples(db_engine)
+    assert rows["app", at(0)].lines == 1
+    assert rows["app", at(60)].lines == 1
+
+
+async def test_the_rollup_sums_the_minutes(
+    db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
+) -> None:
+    docker.log_lines["traefik"] = [
+        access(60 * minute + 10, "app", 200) for minute in range(15)
+    ]
+    for minute in range(1, 16):
+        await collect_at(reader, clock, 60 * minute + 5)
+
+    quarter = samples(db_engine, MetricTier.QUARTER)["app", at(0)]
+    assert quarter.requests == 15
+    assert sum(quarter.durations) == 15
+
+
+async def test_a_warning_when_a_container_writes_more_than_the_limit(
+    docker: FakeDocker,
+    reader: LogReader,
+    clock: FakeClock,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(reader_module, "MAX_LINES", 3)
+    docker.log_lines["app"] = [log(1 + index, "INFO x") for index in range(5)]
+
+    with caplog.at_level(logging.WARNING):
+        await collect_at(reader, clock, 65)
+
+    assert "app wrote more than 3 lines" in caplog.text
+
+
+async def test_a_docker_error_skips_the_read(
+    db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
+) -> None:
+    docker.fail = True
+
+    await collect_at(reader, clock, 65)
+
+    assert samples(db_engine) == {}

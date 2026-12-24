@@ -17,6 +17,7 @@ from wt.docker.connection import DockerState
 from wt.docker.inventory import Inventory
 from wt.docker.types import DockerApi
 from wt.health.monitor import HealthMonitor
+from wt.logs.reader import LogReader
 from wt.metrics.sampler import Sampler
 from wt.versions.check import CheckRunner
 
@@ -32,6 +33,8 @@ class AppContext:
     inventory: Inventory
     health: HealthMonitor
     alerts: AlertMonitor
+    # Reads the logs each minute and keeps the counts.
+    logs: LogReader
     checker: CheckRunner
     # Makes a new Docker client (FakeDocker in tests).
     docker_factory: Callable[[], DockerApi]

@@ -78,6 +78,9 @@ def test_a_line_with_no_path_or_client() -> None:
     ("image", "expected"),
     [
         ("traefik", True),
+        ("traefik:v3.1.2", True),
+        ("localhost:5000/traefik@sha256:abc", True),
+        ("traefik/whoami:latest", False),
         ("library/traefik", True),
         ("ghcr.io/me/my-traefik", True),
         ("traefik/whoami", False),

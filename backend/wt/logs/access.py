@@ -69,8 +69,11 @@ def parse_access_line(text: str, time: datetime) -> AccessLine | None:
 
 
 def is_traefik(image: str | None) -> bool:
-    """A Traefik container: the image name ends with `traefik` (any registry)."""
-    return image is not None and image.split("/")[-1].endswith("traefik")
+    """A Traefik container: the image name ends with `traefik` (any registry and tag)."""
+    if image is None:
+        return False
+    name = image.split("@")[0].split("/")[-1].split(":")[0]
+    return name.endswith("traefik")
 
 
 @dataclass(frozen=True)
