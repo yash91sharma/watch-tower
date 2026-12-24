@@ -33,6 +33,15 @@ from wt.alerts.detect import (
     eval_vm_swap,
 )
 from wt.alerts.presets import PresetRules, preset_rules
+from wt.alerts.traffic import (
+    TRAFFIC_KINDS,
+    TrafficEval,
+    TrafficRules,
+    alert_lines,
+    evaluate_app,
+    traffic_rules,
+)
+from wt.alerts.traffic_data import AppTraffic, load_traffic, with_failed_logins
 from wt.alerts.triage import MAX_LOG_LINES, triage_alert
 from wt.bus import Bus, Topic
 from wt.config import Env, Settings, watch_settings
@@ -52,6 +61,7 @@ from wt.docker.types import (
     DockerApi,
     DockerUnavailableError,
 )
+from wt.logs.reader import FailedLogin
 from wt.metrics.calc import cores_used, disk_io_bps, mean
 from wt.metrics.store import select_samples
 from wt.notify.dispatch import notify_resource_alert
@@ -63,6 +73,8 @@ MEM_GROWTH_WINDOW = timedelta(minutes=60)
 LOG_LOOKBACK = timedelta(minutes=10)
 COOLDOWN_ANOMALY = timedelta(minutes=30)
 COOLDOWN_THRESHOLD = timedelta(minutes=15)
+# The resource alerts: the CPU, memory, load, disk and swap alerts.
+RESOURCE_KINDS = frozenset(AlertKind) - frozenset(TRAFFIC_KINDS)
 
 
 @dataclass(frozen=True)
@@ -301,7 +313,10 @@ def _load_snapshot(
 
 
 def _resolve_active(
-    engine: Engine, now: datetime, keys: set[str] | None = None
+    engine: Engine,
+    now: datetime,
+    keys: set[str] | None = None,
+    kinds: frozenset[AlertKind] | None = None,
 ) -> bool:
     stmt = (
         update(ResourceAlert)
@@ -313,21 +328,22 @@ def _resolve_active(
     )
     if keys is not None:
         stmt = stmt.where(col(ResourceAlert.alert_key).in_(keys))
+    if kinds is not None:
+        stmt = stmt.where(col(ResourceAlert.kind).in_(kinds))
     with Session(engine) as session:
         result = session.exec(stmt)
         session.commit()
     return result.rowcount > 0
 
 
-def _save_alert(
-    engine: Engine,
+def _resource_row(
     finding: SignalFinding,
     attribution: Attribution,
     message: str,
     llm_used: bool,
     now: datetime,
-) -> int:
-    row = ResourceAlert(
+) -> ResourceAlert:
+    return ResourceAlert(
         host_id=LOCAL_HOST_ID,
         alert_key=finding.alert_key,
         kind=finding.kind,
@@ -343,6 +359,9 @@ def _save_alert(
         resolved_at=None,
         notified_at=None,
     )
+
+
+def _save_alert(engine: Engine, row: ResourceAlert) -> int:
     with Session(engine) as session:
         session.add(row)
         session.flush()
@@ -352,11 +371,11 @@ def _save_alert(
         return alert_id
 
 
-def _mark_alert_notified(engine: Engine, alert_id: int, now: datetime) -> None:
+def _mark_alerts_notified(engine: Engine, alert_ids: list[int], now: datetime) -> None:
     with Session(engine) as session:
         session.exec(
             update(ResourceAlert)
-            .where(col(ResourceAlert.id) == alert_id)
+            .where(col(ResourceAlert.id).in_(alert_ids))
             .values(notified_at=now)
         )
         session.commit()
@@ -379,8 +398,47 @@ async def fetch_container_logs(
     return lines
 
 
+@dataclass(frozen=True)
+class _Opened:
+    """An alert that opened in this check. All alerts of a check go into 1 push."""
+
+    alert_id: int
+    title: str
+    message: str
+    severity: Severity
+    container_name: str | None
+
+
+@dataclass(frozen=True)
+class _TrafficSnapshot:
+    apps: list[AppTraffic]
+    active: dict[str, ResourceAlert]
+    last_resolved: dict[str, datetime]
+
+
+def _load_traffic_snapshot(
+    engine: Engine, inventory: Inventory, now: datetime
+) -> _TrafficSnapshot:
+    with Session(engine) as session:
+        return _TrafficSnapshot(
+            apps=load_traffic(session, inventory, now),
+            active={
+                row.alert_key: row
+                for row in active_alerts(session)
+                if row.kind in TRAFFIC_KINDS
+            },
+            last_resolved=_last_resolved(session, now),
+        )
+
+
+def _no_failed_logins(_name: str) -> list[FailedLogin]:
+    return []
+
+
 class AlertMonitor:
-    """Evaluates 1-minute samples, manages active alerts and triggers triage + push."""
+    """Checks the resource and the traffic alerts each minute, opens and closes them,
+    and sends 1 push for all alerts that open in the same minute.
+    """
 
     def __init__(
         self,
@@ -390,6 +448,7 @@ class AlertMonitor:
         bus: Bus,
         docker_factory: Callable[[], DockerApi],
         settings: Settings,
+        failed_logins: Callable[[str], list[FailedLogin]] | None = None,
     ) -> None:
         self._engine = engine
         self._env = env
@@ -397,100 +456,195 @@ class AlertMonitor:
         self._bus = bus
         self._docker_factory = docker_factory
         self.settings = settings
+        # The failed logins of an app (from the log reader), for the alert text.
+        self._failed_logins = failed_logins or _no_failed_logins
         self._lock = asyncio.Lock()
 
     async def apply_settings(self, settings: Settings) -> None:
-        """Update settings. Switching to `off` resolves active alerts silently."""
+        """Update settings. A preset set to `off` closes its active alerts silently."""
         self.settings = settings
+        kinds: frozenset[AlertKind] = frozenset()
         if settings.alert_preset == "off":
-            changed = await asyncio.to_thread(
-                _resolve_active, self._engine, clock.now()
-            )
-            if changed:
-                self._bus.publish(Topic.NOTIFICATION)
+            kinds |= RESOURCE_KINDS
+        if settings.traffic_alert_preset == "off":
+            kinds |= frozenset(TRAFFIC_KINDS)
+        if kinds and await asyncio.to_thread(
+            _resolve_active, self._engine, clock.now(), None, kinds
+        ):
+            self._bus.publish(Topic.NOTIFICATION)
 
     async def evaluate(self, cores: int) -> None:
-        """Evaluate all signals using the latest 1-minute history."""
+        """Check all alerts with the latest 1-minute rows."""
         async with self._lock:
-            rules = preset_rules(self.settings.alert_preset)
             now = clock.now()
-            if rules is None:
-                return
-            snapshot = await asyncio.to_thread(
-                _load_snapshot, self._engine, self._inventory, now, cores, rules
+            opened: list[_Opened] = []
+            rules = preset_rules(self.settings.alert_preset)
+            if rules is not None:
+                opened += await self._evaluate_resources(cores, rules, now)
+            traffic = traffic_rules(self.settings.traffic_alert_preset)
+            if traffic is not None:
+                opened += await self._evaluate_traffic(traffic, now)
+            if opened:
+                await self._notify(opened, now)
+
+    async def _evaluate_resources(
+        self, cores: int, rules: PresetRules, now: datetime
+    ) -> list[_Opened]:
+        snapshot = await asyncio.to_thread(
+            _load_snapshot, self._engine, self._inventory, now, cores, rules
+        )
+        if not snapshot.vm_points:
+            return []
+
+        evals = _evaluate_signals(snapshot, rules)
+        to_resolve = {
+            key
+            for key, row in snapshot.active.items()
+            if row.kind in RESOURCE_KINDS and (key not in evals or evals[key].recovered)
+        }
+        if to_resolve and await asyncio.to_thread(
+            _resolve_active, self._engine, now, to_resolve
+        ):
+            self._bus.publish(Topic.NOTIFICATION)
+
+        candidates = _select_candidates(evals, snapshot, now)
+        if not candidates:
+            return []
+
+        attributions = {
+            finding.alert_key: attribute_finding(
+                finding,
+                snapshot.windows,
+                vm_cpu=snapshot.vm_cpu,
+                vm_mem_bytes=snapshot.vm_mem_used,
+                vm_mem_total=snapshot.vm_mem_total,
             )
-            if not snapshot.vm_points:
-                return
+            for finding in candidates
+        }
+        active_vm_culprits = {
+            key: row.container_name
+            for key, row in snapshot.active.items()
+            if key in (alert_key(AlertKind.VM_CPU), alert_key(AlertKind.VM_MEMORY))
+        }
+        to_open = deduplicate_findings(candidates, attributions, active_vm_culprits)
 
-            evals = _evaluate_signals(snapshot, rules)
-            to_resolve = {
-                key
-                for key in snapshot.active
-                if key not in evals or evals[key].recovered
-            }
-            if to_resolve and await asyncio.to_thread(
-                _resolve_active, self._engine, now, to_resolve
-            ):
-                self._bus.publish(Topic.NOTIFICATION)
+        async def fetch_logs(container_name: str) -> list[str]:
+            return await fetch_container_logs(self._docker_factory, container_name, now)
 
-            candidates = _select_candidates(evals, snapshot, now)
-            if not candidates:
-                return
-
-            attributions = {
-                finding.alert_key: attribute_finding(
-                    finding,
-                    snapshot.windows,
-                    vm_cpu=snapshot.vm_cpu,
-                    vm_mem_bytes=snapshot.vm_mem_used,
-                    vm_mem_total=snapshot.vm_mem_total,
-                )
-                for finding in candidates
-            }
-            active_vm_culprits = {
-                key: row.container_name
-                for key, row in snapshot.active.items()
-                if key in (alert_key(AlertKind.VM_CPU), alert_key(AlertKind.VM_MEMORY))
-            }
-            to_open = deduplicate_findings(candidates, attributions, active_vm_culprits)
-
-            async def fetch_logs(container_name: str) -> list[str]:
-                return await fetch_container_logs(
-                    self._docker_factory, container_name, now
-                )
-
-            for finding in to_open:
-                attribution = attributions[finding.alert_key]
-                message, llm_used = await triage_alert(
-                    finding,
-                    attribution,
-                    snapshot.vm_mem_percent,
-                    self.settings,
-                    self._env.llm_api_key,
-                    self._env.docker_host,
-                    fetch_logs=fetch_logs,
-                )
-                alert_id = await asyncio.to_thread(
-                    _save_alert,
-                    self._engine,
-                    finding,
-                    attribution,
+        opened: list[_Opened] = []
+        for finding in to_open:
+            attribution = attributions[finding.alert_key]
+            message, llm_used = await triage_alert(
+                finding,
+                attribution,
+                snapshot.vm_mem_percent,
+                self.settings,
+                self._env.llm_api_key,
+                self._env.docker_host,
+                fetch_logs=fetch_logs,
+            )
+            row = _resource_row(finding, attribution, message, llm_used, now)
+            alert_id = await asyncio.to_thread(_save_alert, self._engine, row)
+            opened.append(
+                _Opened(
+                    alert_id,
+                    attribution.title,
                     message,
-                    llm_used,
-                    now,
+                    finding.severity,
+                    attribution.top_container,
                 )
-                if await notify_resource_alert(
-                    title=attribution.title,
-                    body=message,
-                    severity=finding.severity,
-                    container_name=attribution.top_container,
-                    engine=self._engine,
-                    env=self._env,
-                    bus=self._bus,
-                ):
-                    await asyncio.to_thread(
-                        _mark_alert_notified, self._engine, alert_id, now
-                    )
+            )
+        return opened
+
+    async def _evaluate_traffic(
+        self, rules: TrafficRules, now: datetime
+    ) -> list[_Opened]:
+        snapshot = await asyncio.to_thread(
+            _load_traffic_snapshot, self._engine, self._inventory, now
+        )
+        evals: dict[str, TrafficEval] = {}
+        labels: dict[str, str] = {}
+        for app in snapshot.apps:
+            extra = with_failed_logins(app.extra, self._failed_logins(app.name))
+            labels[app.name] = app.app_label
+            for kind, result in evaluate_app(
+                app.name, app.windows, app.normal, rules, app.settings, extra
+            ).items():
+                evals[alert_key(kind, app.name)] = result
+        to_resolve = {
+            key for key in snapshot.active if key not in evals or evals[key].recovered
+        }
+        if to_resolve and await asyncio.to_thread(
+            _resolve_active, self._engine, now, to_resolve
+        ):
+            self._bus.publish(Topic.NOTIFICATION)
+
+        opened: list[_Opened] = []
+        for key, result in evals.items():
+            finding = result.triggered
+            if finding is None or key in snapshot.active:
+                continue
+            closed = snapshot.last_resolved.get(key)
+            if closed is not None and now - closed < COOLDOWN_THRESHOLD:
+                continue
+            row = ResourceAlert(
+                host_id=LOCAL_HOST_ID,
+                alert_key=key,
+                kind=finding.kind,
+                severity=finding.severity,
+                trigger=AlertTrigger.THRESHOLD,
+                container_name=finding.container_name,
+                app_label=labels[finding.container_name],
+                title=finding.title,
+                message=finding.message,
+                detail=finding.detail,
+                started_at=now,
+            )
+            alert_id = await asyncio.to_thread(_save_alert, self._engine, row)
+            opened.append(
+                _Opened(
+                    alert_id,
+                    finding.title,
+                    finding.message,
+                    finding.severity,
+                    finding.container_name,
+                )
+            )
+        return opened
+
+    async def _notify(self, opened: list[_Opened], now: datetime) -> None:
+        """1 push for all alerts that opened in this check. With 2 or more, the push has
+        1 line for each alert (critical first) and opens the Overview.
+        """
+        ordered = sorted(
+            opened, key=lambda item: item.severity is not Severity.CRITICAL
+        )
+        critical = ordered[0].severity is Severity.CRITICAL
+        if len(ordered) == 1:
+            title, body, container = (
+                ordered[0].title,
+                ordered[0].message,
+                ordered[0].container_name,
+            )
+        else:
+            title = f"{len(ordered)} alerts"
+            body = alert_lines([item.title for item in ordered])
+            container = None
+        if await notify_resource_alert(
+            title=title,
+            body=body,
+            severity=Severity.CRITICAL if critical else Severity.NORMAL,
+            container_name=container,
+            engine=self._engine,
+            env=self._env,
+            bus=self._bus,
+        ):
+            await asyncio.to_thread(
+                _mark_alerts_notified,
+                self._engine,
+                [item.alert_id for item in ordered],
+                now,
+            )
 
 
 def _evaluate_signals(snapshot: _Snapshot, rules: PresetRules) -> dict[str, SignalEval]:

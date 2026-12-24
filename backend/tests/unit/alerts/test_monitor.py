@@ -41,7 +41,7 @@ ENV = Env(data_dir=Path("."), push_test_url=PUSH_URL)
 GIB = 1024**3
 
 
-def _add_vm_samples(
+def add_vm_samples(
     engine: Engine,
     clock: FakeClock,
     count: int,
@@ -83,7 +83,7 @@ def _add_vm_samples(
         session.commit()
 
 
-def _add_container_samples(
+def add_container_samples(
     engine: Engine,
     clock: FakeClock,
     name: str,
@@ -146,8 +146,8 @@ async def test_monitor_opens_notifies_deduplicates_resolves_and_respects_cooldow
     await monitor.evaluate(cores=8)
 
     # 5 minutes of 90% VM CPU caused by immich_ml (80% = 6.4 cores -> also triggers container CPU).
-    _add_vm_samples(db_engine, clock, 5, cpu=90.0)
-    _add_container_samples(db_engine, clock, "immich_ml", 10, cpu=80.0)
+    add_vm_samples(db_engine, clock, 5, cpu=90.0)
+    add_container_samples(db_engine, clock, "immich_ml", 10, cpu=80.0)
     # idle_app has no samples yet (tests empty-samples skip branch).
 
     with respx.mock, bus.subscribe([Topic.NOTIFICATION]) as sub:
@@ -176,8 +176,8 @@ async def test_monitor_opens_notifies_deduplicates_resolves_and_respects_cooldow
 
     # Recover silently (3 minutes at 20% CPU) -> no push notification!
     clock.advance(timedelta(minutes=5).total_seconds())
-    _add_vm_samples(db_engine, clock, 3, cpu=20.0)
-    _add_container_samples(db_engine, clock, "immich_ml", 3, cpu=5.0)
+    add_vm_samples(db_engine, clock, 3, cpu=20.0)
+    add_container_samples(db_engine, clock, "immich_ml", 3, cpu=5.0)
     with respx.mock, bus.subscribe([Topic.NOTIFICATION]) as sub:
         await monitor.evaluate(cores=8)
         msg = await asyncio.wait_for(sub.get(), timeout=1)
@@ -189,8 +189,8 @@ async def test_monitor_opens_notifies_deduplicates_resolves_and_respects_cooldow
 
     # Spike again within 15-minute threshold cooldown -> suppressed.
     clock.advance(timedelta(minutes=6).total_seconds())
-    _add_vm_samples(db_engine, clock, 5, cpu=92.0)
-    _add_container_samples(db_engine, clock, "immich_ml", 5, cpu=5.0)
+    add_vm_samples(db_engine, clock, 5, cpu=92.0)
+    add_container_samples(db_engine, clock, "immich_ml", 5, cpu=5.0)
     with respx.mock:
         await monitor.evaluate(cores=8)
     with Session(db_engine) as session:
@@ -210,8 +210,8 @@ async def test_monitor_off_preset_resolves_active_alerts_silently(
         db_engine, ENV, inventory, bus, lambda: fake_docker, Settings()
     )
     # Trigger container memory alert (explicit mem_limit < vm mem_total) + disk alert.
-    _add_vm_samples(db_engine, clock, 3, disk_used=90 * GIB, disk_total=100 * GIB)
-    _add_container_samples(
+    add_vm_samples(db_engine, clock, 3, disk_used=90 * GIB, disk_total=100 * GIB)
+    add_container_samples(
         db_engine,
         clock,
         "wt",
@@ -278,7 +278,7 @@ async def test_monitor_swap_stopped_container_and_multiple_resolved_rows(
                 )
             )
         session.commit()
-    _add_vm_samples(db_engine, clock, 5, swap_used=70 * GIB, swap_total=100 * GIB)
+    add_vm_samples(db_engine, clock, 5, swap_used=70 * GIB, swap_total=100 * GIB)
     await monitor.evaluate(cores=4)
     with Session(db_engine) as session:
         # Suppressed because newest resolved was 10 min ago (< 15 min threshold cooldown).
@@ -340,8 +340,8 @@ async def test_monitor_runs_llm_triage_with_container_logs(
             llm_model="qwen3:4b",
         ),
     )
-    _add_vm_samples(db_engine, clock, 5, cpu=90.0)
-    _add_container_samples(db_engine, clock, "immich_ml", 5, cpu=75.0)
+    add_vm_samples(db_engine, clock, 5, cpu=90.0)
+    add_container_samples(db_engine, clock, "immich_ml", 5, cpu=75.0)
     reply = httpx.Response(
         200,
         json={

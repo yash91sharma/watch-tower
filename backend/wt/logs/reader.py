@@ -14,7 +14,7 @@ late line) goes into the oldest minute that is still open.
 import asyncio
 import logging
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from typing import cast
 
@@ -43,7 +43,7 @@ from wt.logs.access import (
     is_traefik,
     parse_access_line,
 )
-from wt.logs.counts import Counts
+from wt.logs.counts import Counts, sample_counts
 from wt.logs.error_types import MAX_TYPES, error_text, request_text, type_key
 from wt.logs.levels import is_error, line_level
 from wt.metrics.store import HOUR, HOURS_BACK, QUARTER, QUARTERS_BACK
@@ -59,7 +59,6 @@ FAILED_LOGIN_AGE = timedelta(minutes=15)
 _MAX_FAILED_LOGINS = 1000
 # WT shows a backend host that it cannot find for this long.
 _UNKNOWN_HOST_AGE = timedelta(hours=1)
-_COUNT_FIELDS = tuple(item.name for item in fields(Counts))
 
 
 @dataclass(frozen=True)
@@ -261,7 +260,7 @@ def _save(
             container_id = ids[name]
             row = _sample(session, container_id, MetricTier.MINUTE, start)
             # A minute that WT saved before a restart gets the new lines too.
-            _set_counts(row, Counts.total([_counts(row), minute.counts]))
+            _set_counts(row, Counts.total([sample_counts(row), minute.counts]))
             session.add(row)
             for (source, text), count in minute.errors.items():
                 _add_error(session, container_id, source, text, start, count)
@@ -269,10 +268,6 @@ def _save(
             session.flush()
         _roll_up(session, now)
         session.commit()
-
-
-def _counts(row: LogSample) -> Counts:
-    return Counts(**{name: getattr(row, name) for name in _COUNT_FIELDS})
 
 
 def _sample(
@@ -367,7 +362,7 @@ def _roll_window(
     groups: dict[tuple[int, datetime], list[Counts]] = {}
     for row in rows:
         bucket = start + ((row.time - start) // step) * step
-        groups.setdefault((row.container_id, bucket), []).append(_counts(row))
+        groups.setdefault((row.container_id, bucket), []).append(sample_counts(row))
     for (container_id, bucket), items in groups.items():
         row = _sample(session, container_id, target, bucket)
         _set_counts(row, Counts.total(items))

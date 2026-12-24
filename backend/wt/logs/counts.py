@@ -8,7 +8,7 @@ ranges give a correct p95 for any time, as Prometheus histograms do.
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, fields
 
-from wt.db.models import DURATION_LIMITS_MS
+from wt.db.models import DURATION_LIMITS_MS, LogSample
 from wt.logs.levels import Level, is_error
 
 # WebSocket starts (101) and long requests (live updates, video streams) stay open for a
@@ -88,6 +88,11 @@ class Counts:
                 a + b for a, b in zip(result.durations, row.durations, strict=True)
             ]
         return result
+
+
+def sample_counts(row: LogSample) -> Counts:
+    """The counts of a `log_sample` row."""
+    return Counts(**{item.name: getattr(row, item.name) for item in fields(Counts)})
 
 
 def percentile(durations: Sequence[int], q: float) -> float | None:

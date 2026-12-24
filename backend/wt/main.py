@@ -121,10 +121,16 @@ def create_app(
         def docker_factory() -> DockerClient:
             return DockerClient(env.docker_host)
 
-        alerts = AlertMonitor(
-            engine, env, inventory, bus, docker_factory, initial_settings
-        )
         reader = LogReader(engine, inventory, docker_factory)
+        alerts = AlertMonitor(
+            engine,
+            env,
+            inventory,
+            bus,
+            docker_factory,
+            initial_settings,
+            failed_logins=reader.failed_logins,
+        )
         ctx = AppContext(
             env=env,
             engine=engine,

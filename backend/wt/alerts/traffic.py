@@ -1,0 +1,381 @@
+"""The traffic and log alerts of an app (pure): server errors, slow responses, error
+lines and failed logins.
+
+Each alert looks at the counts of the last 10 minutes. The preset (the setting "Traffic
+and log alerts") gives the limits. A number in the settings of the app replaces the limit
+of the preset and the "normal" rule. Error alerts need a minimum number of requests:
+with 2 requests, 1 failure is 50%, and that is not a real problem.
+"""
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Literal
+
+from wt.alerts.detect import alert_key
+from wt.alerts.presets import AlertPreset
+from wt.db.models import AlertKind, Container, Severity
+from wt.logs.counts import Counts, percentile
+
+TRAFFIC_KINDS = (
+    AlertKind.CONTAINER_ERRORS,
+    AlertKind.CONTAINER_SLOW,
+    AlertKind.CONTAINER_LOG_ERRORS,
+    AlertKind.CONTAINER_AUTH,
+)
+WINDOW_MINUTES = 10
+# An alert closes when its value stays below the close limit for this many minutes.
+CLOSE_MINUTES = 3
+_CLOSE_FACTOR = 0.5
+_SLOW_CLOSE_FACTOR = 0.7
+# Half or more of the requests fail: a critical alert (a high-priority push).
+_CRITICAL_ERROR_PERCENT = 50.0
+# WT uses a normal only with this much data.
+NORMAL_MIN_MINUTES = 6 * 60
+_NORMAL_MIN_REQUESTS = 100
+# The most alert lines in a push with 2 or more alerts.
+_MAX_PUSH_LINES = 4
+
+
+@dataclass(frozen=True)
+class TrafficRules:
+    """The limits of one preset, for 10 minutes."""
+
+    # Server errors: the part of the requests (%), and the minimum requests and errors.
+    error_percent: float
+    min_requests: int
+    min_errors: int
+    # Slow responses: p95 at least `slow_factor` times the normal and at least
+    # `slow_min_ms`. With no normal: at least `slow_no_normal_ms`.
+    slow_factor: float
+    slow_min_ms: float
+    slow_no_normal_ms: float
+    # Error lines and failed logins: at least this many, and `normal_factor` times the
+    # normal.
+    error_lines: int
+    failed_logins: int
+    normal_factor: float
+
+
+TRAFFIC_RULES: dict[Literal["low", "medium", "high"], TrafficRules] = {
+    "low": TrafficRules(20, 30, 5, 5, 3000, 10_000, 50, 100, 10),
+    "medium": TrafficRules(10, 20, 3, 3, 1000, 5000, 20, 50, 5),
+    "high": TrafficRules(5, 10, 2, 2, 500, 3000, 10, 20, 3),
+}
+
+
+def traffic_rules(preset: AlertPreset) -> TrafficRules | None:
+    """The limits of the preset. None when the traffic alerts are off."""
+    return None if preset == "off" else TRAFFIC_RULES[preset]
+
+
+@dataclass(frozen=True)
+class AppSettings:
+    """The alert settings of one app. A None number uses the preset."""
+
+    errors: bool = True
+    slow: bool = True
+    log_errors: bool = True
+    auth: bool = True
+    error_percent: float | None = None
+    min_requests: int | None = None
+    p95_ms: int | None = None
+    error_lines: int | None = None
+    failed_logins: int | None = None
+
+    @classmethod
+    def from_row(cls, row: Container) -> AppSettings:
+        return cls(
+            errors=row.alert_errors is not False,
+            slow=row.alert_slow is not False,
+            log_errors=row.alert_log_errors is not False,
+            auth=row.alert_auth is not False,
+            error_percent=row.alert_error_percent,
+            min_requests=row.alert_min_requests,
+            p95_ms=row.alert_p95_ms,
+            error_lines=row.alert_error_lines,
+            failed_logins=row.alert_failed_logins,
+        )
+
+
+@dataclass(frozen=True)
+class Normal:
+    """The counts of the 24 hours before the 10 minutes, and their number of minutes."""
+
+    minutes: int
+    counts: Counts
+
+    def per_window(self, value: int) -> float:
+        """The average of a count for 10 minutes."""
+        return value / self.minutes * WINDOW_MINUTES
+
+    @property
+    def error_percent(self) -> float | None:
+        return _error_percent(self.counts) if self.counts.requests else None
+
+    @property
+    def p95_ms(self) -> float | None:
+        if self.counts.requests < _NORMAL_MIN_REQUESTS:
+            return None
+        return percentile(self.counts.durations, 0.95)
+
+
+def normal(history: Counts, minutes: int) -> Normal | None:
+    """The normal, or None if WT has less than 6 hours of data."""
+    return Normal(minutes, history) if minutes >= NORMAL_MIN_MINUTES else None
+
+
+@dataclass(frozen=True)
+class Extra:
+    """More data for the alert texts."""
+
+    # The text of the error type with the most lines, and if it is new.
+    top_error: str | None = None
+    top_error_new: bool = False
+    # The client IP address and the request with the most failed logins.
+    top_client: str | None = None
+    top_request: str | None = None
+
+
+@dataclass(frozen=True)
+class TrafficFinding:
+    """An alert rule that is true now."""
+
+    kind: AlertKind
+    container_name: str
+    severity: Severity
+    value: float
+    limit: float
+    title: str
+    # The fixed text of the push (when the LLM gives no answer).
+    message: str
+    # The values, for the alert list and the LLM.
+    detail: str
+
+    @property
+    def alert_key(self) -> str:
+        return alert_key(self.kind, self.container_name)
+
+
+@dataclass(frozen=True)
+class TrafficEval:
+    triggered: TrafficFinding | None
+    # True: an open alert of this kind closes.
+    recovered: bool
+
+
+def format_ms(ms: float) -> str:
+    """A response time: "243 ms" or "2.4 s"."""
+    return f"{int(ms + 0.5)} ms" if ms < 999.5 else f"{ms / 1000:.1f} s"
+
+
+def alert_lines(lines: Sequence[str]) -> str:
+    """The body of a push with 2 or more alerts: max 4 lines, then "and {k} more"."""
+    shown = list(lines[:_MAX_PUSH_LINES])
+    if len(lines) > _MAX_PUSH_LINES:
+        shown.append(f"and {len(lines) - _MAX_PUSH_LINES} more")
+    return "\n".join(shown)
+
+
+def _error_percent(counts: Counts) -> float:
+    return counts.status_5xx / counts.requests * 100 if counts.requests else 0.0
+
+
+def _p95(counts: Counts) -> float:
+    return percentile(counts.durations, 0.95) or 0.0
+
+
+def evaluate_app(
+    name: str,
+    windows: Sequence[Counts],
+    usual: Normal | None,
+    rules: TrafficRules,
+    app: AppSettings,
+    extra: Extra,
+) -> dict[AlertKind, TrafficEval]:
+    """Check the alerts of one app that are on. `windows`: the counts of the 10 minutes
+    that end now, 1 minute ago and 2 minutes ago (the newest first).
+    """
+    if not windows:
+        return {}
+    evals: dict[AlertKind, TrafficEval] = {}
+    min_requests = app.min_requests or rules.min_requests
+    if app.errors:
+        evals[AlertKind.CONTAINER_ERRORS] = _errors(
+            name, windows, usual, rules, app, min_requests
+        )
+    if app.slow:
+        evals[AlertKind.CONTAINER_SLOW] = _slow(
+            name, windows, usual, rules, app, min_requests
+        )
+    if app.log_errors:
+        limit = _count_limit(
+            app.error_lines, rules.error_lines, usual, rules, lambda c: c.errors
+        )
+        evals[AlertKind.CONTAINER_LOG_ERRORS] = _count(
+            name,
+            windows,
+            AlertKind.CONTAINER_LOG_ERRORS,
+            limit,
+            lambda c: c.errors,
+            usual,
+            extra,
+        )
+    if app.auth:
+        limit = _count_limit(
+            app.failed_logins,
+            rules.failed_logins,
+            usual,
+            rules,
+            lambda c: c.failed_logins,
+        )
+        evals[AlertKind.CONTAINER_AUTH] = _count(
+            name,
+            windows,
+            AlertKind.CONTAINER_AUTH,
+            limit,
+            lambda c: c.failed_logins,
+            usual,
+            extra,
+        )
+    return evals
+
+
+def _errors(
+    name: str,
+    windows: Sequence[Counts],
+    usual: Normal | None,
+    rules: TrafficRules,
+    app: AppSettings,
+    min_requests: int,
+) -> TrafficEval:
+    limit = app.error_percent or rules.error_percent
+    now = windows[0]
+    value = _error_percent(now)
+    recovered = now.requests < min_requests or all(
+        _error_percent(item) < limit * _CLOSE_FACTOR for item in windows
+    )
+    if not (
+        now.requests >= min_requests
+        and now.status_5xx >= rules.min_errors
+        and value >= limit
+    ):
+        return TrafficEval(None, recovered)
+    text = f"{value:.0f}% of {now.requests} requests failed (5xx) in 10 min."
+    if usual is not None and usual.error_percent is not None:
+        text += f" Normal: {usual.error_percent:.1f}%."
+    if now.gateway_errors * 2 > now.status_5xx:
+        text += " Most are 502, 503 or 504: the app may be down or slow."
+    finding = TrafficFinding(
+        kind=AlertKind.CONTAINER_ERRORS,
+        container_name=name,
+        severity=Severity.CRITICAL
+        if value >= _CRITICAL_ERROR_PERCENT
+        else Severity.NORMAL,
+        value=value,
+        limit=limit,
+        title=f"{name}: requests fail",
+        message=text,
+        detail=f"5xx {value:.0f}% of {now.requests} requests (limit {limit:g}%)",
+    )
+    return TrafficEval(finding, recovered)
+
+
+def _slow(
+    name: str,
+    windows: Sequence[Counts],
+    usual: Normal | None,
+    rules: TrafficRules,
+    app: AppSettings,
+    min_requests: int,
+) -> TrafficEval:
+    usual_p95 = usual.p95_ms if usual is not None else None
+    if app.p95_ms is not None:
+        limit = float(app.p95_ms)
+    elif usual_p95 is not None:
+        limit = max(rules.slow_factor * usual_p95, rules.slow_min_ms)
+    else:
+        limit = rules.slow_no_normal_ms
+    now = windows[0]
+    value = _p95(now)
+    recovered = now.requests < min_requests or all(
+        _p95(item) < limit * _SLOW_CLOSE_FACTOR for item in windows
+    )
+    if now.requests < min_requests or value < limit:
+        return TrafficEval(None, recovered)
+    text = f"p95 response time {format_ms(value)} in 10 min."
+    if usual_p95 is not None:
+        text += f" Normal: {format_ms(usual_p95)}."
+    finding = TrafficFinding(
+        kind=AlertKind.CONTAINER_SLOW,
+        container_name=name,
+        severity=Severity.NORMAL,
+        value=value,
+        limit=limit,
+        title=f"{name} is slow",
+        message=text,
+        detail=(
+            f"p95 {format_ms(value)} of {now.requests} requests "
+            f"(limit {format_ms(limit)})"
+        ),
+    )
+    return TrafficEval(finding, recovered)
+
+
+def _count_limit(
+    app_limit: int | None,
+    preset_limit: int,
+    usual: Normal | None,
+    rules: TrafficRules,
+    value: Callable[[Counts], int],
+) -> float:
+    if app_limit is not None:
+        return float(app_limit)
+    if usual is None:
+        return float(preset_limit)
+    return max(
+        float(preset_limit), rules.normal_factor * usual.per_window(value(usual.counts))
+    )
+
+
+def _count(
+    name: str,
+    windows: Sequence[Counts],
+    kind: AlertKind,
+    limit: float,
+    value: Callable[[Counts], int],
+    usual: Normal | None,
+    extra: Extra,
+) -> TrafficEval:
+    now = value(windows[0])
+    recovered = all(value(item) < limit * _CLOSE_FACTOR for item in windows)
+    if now < limit:
+        return TrafficEval(None, recovered)
+    if kind is AlertKind.CONTAINER_AUTH:
+        title = f"{name}: many failed logins"
+        text = f"{now} responses with 401/403 in 10 min"
+        if extra.top_client:
+            text += f", most from {extra.top_client}"
+            if extra.top_request:
+                text += f" ({extra.top_request})"
+        text += "."
+        detail = f"{now} failed logins (limit {limit:.0f})"
+    else:
+        title = f"{name}: many error lines"
+        text = f"{now} error lines in 10 min."
+        if usual is not None:
+            text += f" Normal: {usual.per_window(value(usual.counts)):.0f}."
+        if extra.top_error:
+            new = " (new)" if extra.top_error_new else ""
+            text += f' Top: "{extra.top_error}"{new}.'
+        detail = f"{now} error lines (limit {limit:.0f})"
+    finding = TrafficFinding(
+        kind=kind,
+        container_name=name,
+        severity=Severity.NORMAL,
+        value=now,
+        limit=limit,
+        title=title,
+        message=text,
+        detail=detail,
+    )
+    return TrafficEval(finding, recovered)

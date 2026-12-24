@@ -1,9 +1,11 @@
 """Unit tests for the counts of a container in one step and the response time percentiles."""
 
+from datetime import UTC, datetime
+
 import pytest
 
-from wt.db.models import DURATION_LIMITS_MS
-from wt.logs.counts import Counts, duration_range, percentile
+from wt.db.models import DURATION_LIMITS_MS, LogSample, MetricTier
+from wt.logs.counts import Counts, duration_range, percentile, sample_counts
 from wt.logs.levels import Level
 
 
@@ -95,3 +97,18 @@ def test_percentile_of_no_requests_and_of_the_last_range() -> None:
     assert percentile([0] * 7, 0.95) is None
     # More than 5 s has no upper limit: the percentile is 5 s.
     assert percentile([0, 0, 0, 0, 0, 0, 4], 0.95) == 5000
+
+
+def test_counts_of_a_log_sample_row() -> None:
+    row = LogSample(
+        container_id=1,
+        tier=MetricTier.MINUTE,
+        time=datetime(2026, 1, 1, tzinfo=UTC),
+        lines=4,
+        requests=2,
+        durations=[1, 1, 0, 0, 0, 0, 0],
+    )
+
+    assert sample_counts(row) == Counts(
+        lines=4, requests=2, durations=[1, 1, 0, 0, 0, 0, 0]
+    )
