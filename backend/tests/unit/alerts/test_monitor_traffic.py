@@ -2,6 +2,8 @@
 of a minute.
 """
 
+import json
+import socket
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -376,3 +378,51 @@ async def test_an_app_with_no_counts_closes_its_alerts(
 
     with Session(db_engine) as session:
         assert active_alerts(session) == []
+
+
+async def test_1_llm_call_gives_the_push_summary_and_the_line_of_each_alert(
+    db_engine: Engine,
+    clock: FakeClock,
+    inventory: Inventory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def resolve(
+        host: str, port: object, *args: object, **kwargs: object
+    ) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("172.18.0.4", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    settings = Settings(
+        alert_preset="off",
+        traffic_alert_preset="medium",
+        llm_url="http://llm.example.com:11434",
+        llm_model="qwen3:4b",
+    )
+    monitor = monitor_for(db_engine, inventory, settings)
+    add_minutes(db_engine, clock, "photos", 10, requests=12, status_5xx=6)
+    add_minutes(db_engine, clock, "wiki", 10, errors=5)
+    content = {
+        "summary": "The database stopped: photos and wiki fail.",
+        "lines": ["photos fails: no database.", "wiki writes db errors."],
+    }
+    reply = httpx.Response(
+        200, json={"choices": [{"message": {"content": json.dumps(content)}}]}
+    )
+
+    with respx.mock:
+        route = respx.post("http://llm.example.com:11434/v1/chat/completions").mock(
+            return_value=reply
+        )
+        await monitor.evaluate(4)
+
+    assert route.call_count == 1
+    with Session(db_engine) as session:
+        alerts = {alert.alert_key: alert for alert in active_alerts(session)}
+    assert alerts["container:errors:photos"].message == "photos fails: no database."
+    assert alerts["container:errors:photos"].llm_used is True
+    assert alerts["container:log_errors:wiki"].message == "wiki writes db errors."
+    [note] = notifications(db_engine)
+    assert (note.title, note.body) == (
+        "2 alerts",
+        "The database stopped: photos and wiki fail.",
+    )

@@ -75,6 +75,14 @@ TRIAGE_RESPONSE_FORMAT = _json_schema_format(
     {"cause": {"type": "string"}, "message": {"type": "string"}},
 )
 
+PUSH_RESPONSE_FORMAT = _json_schema_format(
+    "alert_push",
+    {
+        "summary": {"type": "string"},
+        "lines": {"type": "array", "items": {"type": "string"}},
+    },
+)
+
 TEST_MESSAGES = [
     {"role": "system", "content": 'Reply with JSON: {"status": "ok"}.'},
     {"role": "user", "content": "ping"},
@@ -99,6 +107,14 @@ class TriageReply(BaseModel):
 
     cause: NonEmptyText
     message: NonEmptyText
+
+
+class PushReply(BaseModel):
+    """Strict wire JSON returned by the LLM for the text of an alert push."""
+
+    summary: NonEmptyText
+    # 1 line for each alert of the push, in the same order.
+    lines: list[NonEmptyText]
 
 
 class _TestReply(BaseModel):
@@ -273,6 +289,28 @@ async def complete_triage(
         docker_host=docker_host,
         response_format=TRIAGE_RESPONSE_FORMAT,
         reply_model=TriageReply,
+        timeout=TRIAGE_TIMEOUT_SECONDS,
+        max_tokens=TRIAGE_MAX_TOKENS,
+        max_retries=0,
+    )
+
+
+async def complete_push(
+    url: str,
+    model: str,
+    messages: list[dict[str, str]],
+    api_key: SecretStr | None,
+    docker_host: str | None = None,
+) -> PushReply | None:
+    """Ask the LLM for the text of an alert push (15 s timeout, no retry)."""
+    return await _complete_json(
+        url=url,
+        model=model,
+        messages=messages,
+        api_key=api_key,
+        docker_host=docker_host,
+        response_format=PUSH_RESPONSE_FORMAT,
+        reply_model=PushReply,
         timeout=TRIAGE_TIMEOUT_SECONDS,
         max_tokens=TRIAGE_MAX_TOKENS,
         max_retries=0,

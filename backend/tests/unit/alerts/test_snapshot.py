@@ -147,7 +147,6 @@ async def test_the_snapshot_of_vm_containers_and_alerts(
         3 * GIB,
         8 * GIB,
     )
-    assert snapshot.vm_mem_percent == 37.5
     assert snapshot.container_cpu_cores == {
         # None: the gaps after the rows of 70 and 30 minutes ago.
         "web": [

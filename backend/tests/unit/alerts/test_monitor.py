@@ -288,25 +288,6 @@ async def test_monitor_swap_stopped_container_and_multiple_resolved_rows(
     await monitor.apply_settings(Settings(alert_preset="medium"))
 
 
-async def test_monitor_handles_log_fetch_errors_gracefully(
-    db_engine: Engine, clock: FakeClock
-) -> None:
-    from wt.alerts.monitor import fetch_container_logs
-
-    empty_docker = FakeDocker()
-    assert (
-        await fetch_container_logs(lambda: empty_docker, "missing", clock.now()) == []
-    )
-
-    # With a real container that has logs.
-    with_logs = FakeDocker()
-    with_logs.add(make_info("app", "app:1.0"))
-    with_logs.log_lines["app"] = [LogLine(clock.now(), "stdout", "hello")]
-    assert await fetch_container_logs(lambda: with_logs, "app", clock.now()) == [
-        "hello"
-    ]
-
-
 async def test_monitor_runs_llm_triage_with_container_logs(
     db_engine: Engine, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -350,8 +331,8 @@ async def test_monitor_runs_llm_triage_with_container_logs(
                     "message": {
                         "content": json.dumps(
                             {
-                                "cause": "clip inference",
-                                "message": "immich_ml uses 75% CPU for clip inference.",
+                                "summary": "immich uses much CPU.",
+                                "lines": ["immich_ml uses 75% CPU for clip inference."],
                             }
                         )
                     }
@@ -369,3 +350,6 @@ async def test_monitor_runs_llm_triage_with_container_logs(
     assert len(alerts) == 1
     assert alerts[0].llm_used is True
     assert alerts[0].message == "immich_ml uses 75% CPU for clip inference."
+    with Session(db_engine) as session:
+        [note] = session.exec(select(Notification)).all()
+    assert note.body == "immich_ml uses 75% CPU for clip inference."

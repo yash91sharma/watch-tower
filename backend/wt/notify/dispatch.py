@@ -2,7 +2,8 @@
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 
 from sqlalchemy import Engine
 from sqlmodel import Session, col, update
@@ -12,6 +13,8 @@ from wt.bus import Bus, Topic
 from wt.config import Env
 from wt.db import local_containers
 from wt.db.models import EventKind, NotificationKind, Severity, Update
+from wt.docker.types import DockerApi
+from wt.notify.health_text import health_text
 from wt.notify.history import add_notification, record_notification
 from wt.notify.messages import (
     Message,
@@ -55,11 +58,19 @@ async def notify_health(
     env: Env,
     bus: Bus | None = None,
     detail: str | None = None,
+    docker_factory: Callable[[], DockerApi] | None = None,
 ) -> None:
-    """Record and send one Web Push message for a health change."""
+    """Record and send one Web Push message for a health change. With a Docker client,
+    the LLM writes the text (if an LLM is set).
+    """
+    message = health_message(name, kind, detail)
+    if docker_factory is not None:
+        text = await health_text(name, kind, detail, engine, env, docker_factory)
+        if text is not None:
+            message = replace(message, body=text)
     status = await _record_and_send(
         kind=NotificationKind.HEALTH,
-        message=health_message(name, kind, detail),
+        message=message,
         engine=engine,
         env=env,
         bus=bus,

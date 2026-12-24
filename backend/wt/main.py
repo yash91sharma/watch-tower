@@ -141,7 +141,7 @@ def create_app(
                 engine,
                 initial_settings,
                 on_change=lambda name, kind, detail: notify_health(
-                    name, kind, engine, env, bus, detail
+                    name, kind, engine, env, bus, detail, docker_factory
                 ),
                 probe=make_probe(env.docker_host),
             ),

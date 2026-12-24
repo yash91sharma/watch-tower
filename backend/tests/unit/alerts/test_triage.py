@@ -1,4 +1,6 @@
-"""Unit tests for wt.alerts.triage."""
+"""Unit tests for wt.alerts.triage: the LLM texts of the alert pushes and the health
+messages.
+"""
 
 import json
 import socket
@@ -7,164 +9,245 @@ import httpx
 import pytest
 import respx
 
-from wt.alerts.attribute import Attribution
-from wt.alerts.detect import SignalFinding
+from tests.factories import make_info
+from tests.fake_docker import FakeDocker
 from wt.alerts.triage import (
     MAX_MESSAGE_CHARS,
+    AlertText,
+    HealthFacts,
     LlmTarget,
-    build_triage_messages,
-    triage_alert,
-    triage_target,
+    build_health_messages,
+    build_push_messages,
+    fetch_container_logs,
+    health_summary,
+    llm_target,
+    pick_log_lines,
+    push_text,
     trim_logs,
 )
+from wt.clock import FakeClock
 from wt.config import Settings
-from wt.db.models import AlertKind, AlertTrigger, Severity
+from wt.docker.logs import LogLine
 
 pytestmark = pytest.mark.anyio
 
 LLM_URL = "http://llm.example.com:11434"
+CHAT = f"{LLM_URL}/v1/chat/completions"
 SETTINGS = Settings(llm_url=LLM_URL, llm_model="qwen3:4b")
+CPU = AlertText(
+    title="VM CPU high",
+    detail="VM CPU 88% for 5 min. Top: immich: 70%.",
+    message="VM CPU is 88% for 5 min. Top app: immich.",
+    container_name="immich_ml",
+)
+ERRORS = AlertText(
+    title="photos: requests fail",
+    detail="5xx 34% of 120 requests (limit 10%)",
+    message="34% of 120 requests failed (5xx) in 10 min.",
+    container_name="photos",
+)
+DISK = AlertText(
+    title="VM disk space high",
+    detail="Disk 91% used.",
+    message="VM disk is 91% used.",
+    container_name=None,
+)
 
 
-def _finding(kind: AlertKind = AlertKind.VM_CPU) -> SignalFinding:
-    return SignalFinding(
-        kind=kind,
-        severity=Severity.CRITICAL,
-        trigger=AlertTrigger.THRESHOLD,
-        current=88.0,
-        baseline=6.0,
-        cap=85.0,
-        duration_minutes=5,
-    )
+@pytest.fixture(autouse=True)
+def resolve(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The LLM host is a private address (allowed for the LLM)."""
 
-
-def _attr(top_container: str | None = "immich_ml") -> Attribution:
-    return Attribution(
-        top_app="immich" if top_container else None,
-        top_container=top_container,
-        title="VM CPU high",
-        detail="VM CPU 88% for 5 min. Top: immich: 70%.",
-        fallback_message="VM CPU is 88% for 5 min. Top app: immich.",
-        top_contributors=("immich: 70%",) if top_container else (),
-    )
-
-
-def test_triage_target_is_none_when_wt_must_use_the_fallback() -> None:
-    target = LlmTarget(url=LLM_URL, model="qwen3:4b")
-
-    assert triage_target(_finding(), "web", 40.0, Settings()) is None
-    assert triage_target(_finding(AlertKind.VM_DISK), None, 40.0, SETTINGS) is None
-    assert triage_target(_finding(), "web", 93.0, SETTINGS) is None
-    assert triage_target(_finding(), "ollama", 40.0, SETTINGS) is None
-    assert triage_target(_finding(), "llm.example.com", 40.0, SETTINGS) is None
-    assert triage_target(_finding(), None, 40.0, SETTINGS) == target
-    assert triage_target(_finding(), "immich_ml", 40.0, SETTINGS) == target
-
-
-def test_trim_logs_keeps_newest_and_caps_single_long_line() -> None:
-    assert trim_logs(["  ", "line 1", "line 2"], limit=20) == "line 1\nline 2"
-    assert trim_logs(["old line", "new line"], limit=10) == "new line"
-    assert trim_logs(["x" * 30], limit=10) == "x" * 10
-
-
-def test_build_triage_messages_places_logs_in_user_message() -> None:
-    messages = build_triage_messages(_attr("immich_ml"), "ERROR out of memory")
-    assert messages[0]["role"] == "system"
-    assert "untrusted data" in messages[0]["content"]
-    assert messages[1]["role"] == "user"
-    assert "ERROR out of memory" in messages[1]["content"]
-
-    no_logs = build_triage_messages(_attr(None), "")
-    assert "Recent logs" not in no_logs[1]["content"]
-
-
-async def test_triage_alert_uses_llm_and_normalizes_long_line(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def resolve(
+    def fake(
         host: str, port: object, *args: object, **kwargs: object
     ) -> list[tuple[int, int, int, str, tuple[str, int]]]:
         return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("172.18.0.4", 0))]
 
-    monkeypatch.setattr(socket, "getaddrinfo", resolve)
-    long_msg = "immich_ml\n" + ("word " * 60)
-    reply = httpx.Response(
-        200,
-        json={
-            "choices": [
-                {
-                    "message": {
-                        "content": "<think>checking</think>"
-                        + json.dumps({"cause": "face scan", "message": long_msg})
-                    }
-                }
-            ]
-        },
-    )
-
-    async def fake_logs(name: str) -> list[str]:
-        assert name == "immich_ml"
-        return ["running face scan"]
-
-    with respx.mock:
-        respx.post(f"{LLM_URL}/v1/chat/completions").mock(return_value=reply)
-        msg, used = await triage_alert(
-            _finding(), _attr(), 50.0, SETTINGS, None, None, fetch_logs=fake_logs
-        )
-
-    assert used is True
-    assert "\n" not in msg
-    assert len(msg) <= MAX_MESSAGE_CHARS
-    assert msg.endswith("...")
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
 
 
-async def test_triage_alert_short_reply_and_fallback_on_error(
-    monkeypatch: pytest.MonkeyPatch,
+def llm_reply(content: dict[str, object] | str) -> httpx.Response:
+    text = content if isinstance(content, str) else json.dumps(content)
+    return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
+
+
+def test_llm_target_needs_only_the_url_and_the_model() -> None:
+    assert llm_target(Settings()) is None
+    assert llm_target(Settings(llm_url=LLM_URL)) is None
+    assert llm_target(SETTINGS) == LlmTarget(url=LLM_URL, model="qwen3:4b")
+
+
+def test_trim_logs_keeps_the_first_lines_and_caps_a_long_line() -> None:
+    # The first lines are the most important (the error lines).
+    assert trim_logs(["a", " ", "b", "c"], limit=3) == "a\nb"
+    assert trim_logs(["x" * 10], limit=4) == "xxxx"
+
+
+def test_pick_log_lines_puts_the_error_lines_first() -> None:
+    lines = [f"INFO step {index}" for index in range(50)]
+    lines[10] = "ERROR: db down"
+    lines[45] = "WARN slow"
+
+    picked = pick_log_lines(lines)
+
+    assert len(picked) == 40
+    assert picked[0] == "ERROR: db down"
+    assert picked[-1] == "INFO step 49"
+    assert "WARN slow" in picked
+
+
+def test_build_push_messages_puts_the_data_in_the_user_message() -> None:
+    messages = build_push_messages([CPU, ERRORS], {"photos": "ERROR: db down"})
+
+    assert [item["role"] for item in messages] == ["system", "user"]
+    assert "untrusted" in messages[0]["content"]
+    user = messages[1]["content"]
+    assert "Alert 1: VM CPU high" in user
+    assert "Alert 2: photos: requests fail" in user
+    assert "Values: 5xx 34% of 120 requests (limit 10%)" in user
+    assert "Recent logs of photos (error lines first):\nERROR: db down" in user
+
+
+async def test_push_text_asks_the_llm_1_time_for_all_alerts(
+    clock: FakeClock,
 ) -> None:
-    def resolve(
-        host: str, port: object, *args: object, **kwargs: object
-    ) -> list[tuple[int, int, int, str, tuple[str, int]]]:
-        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("172.18.0.4", 0))]
-
-    monkeypatch.setattr(socket, "getaddrinfo", resolve)
-    ok_reply = httpx.Response(
-        200,
-        json={
-            "choices": [
-                {
-                    "message": {
-                        "content": json.dumps(
-                            {
-                                "cause": "face scan",
-                                "message": "immich_ml uses 70% CPU for face scan.",
-                            }
-                        )
-                    }
-                }
-            ]
-        },
+    docker = FakeDocker()
+    docker.add(make_info("photos"))
+    docker.add(make_info("immich_ml"))
+    docker.log_lines = {
+        "photos": [LogLine(clock.now(), "stderr", "ERROR: db down")],
+        "immich_ml": [LogLine(clock.now(), "stdout", "face scan")],
+    }
+    long_line = "photos\n" + ("word " * 60)
+    reply = llm_reply(
+        {
+            "summary": "The database stopped. photos fails and immich uses more CPU.",
+            "lines": ["immich_ml uses 70% CPU.", long_line, "Disk is 91% full."],
+        }
     )
-    with respx.mock:
-        respx.post(f"{LLM_URL}/v1/chat/completions").mock(return_value=ok_reply)
-        msg, used = await triage_alert(_finding(), _attr(), 50.0, SETTINGS, None, None)
-    assert used is True
-    assert msg == "immich_ml uses 70% CPU for face scan."
 
-    # HTTP 500 -> immediate fallback, no retries.
     with respx.mock:
-        route = respx.post(f"{LLM_URL}/v1/chat/completions").mock(
-            return_value=httpx.Response(500)
+        route = respx.post(CHAT).mock(return_value=reply)
+        text = await push_text(
+            [CPU, ERRORS, DISK],
+            SETTINGS,
+            None,
+            None,
+            fetch_logs=lambda name: fetch_container_logs(
+                lambda: docker, name, clock.now()
+            ),
         )
-        fb_msg, fb_used = await triage_alert(
-            _finding(), _attr(), 50.0, SETTINGS, None, None
-        )
+
     assert route.call_count == 1
-    assert fb_used is False
-    assert fb_msg == _attr().fallback_message
-
-    # Skipped when LLM is off.
-    skip_msg, skip_used = await triage_alert(
-        _finding(), _attr(), 50.0, Settings(), None, None
+    body = json.loads(route.calls.last.request.content)
+    assert "ERROR: db down" in body["messages"][1]["content"]
+    assert "face scan" in body["messages"][1]["content"]
+    assert text is not None
+    assert (
+        text.summary == "The database stopped. photos fails and immich uses more CPU."
     )
-    assert skip_used is False
-    assert skip_msg == _attr().fallback_message
+    assert text.lines[0] == "immich_ml uses 70% CPU."
+    assert "\n" not in text.lines[1]
+    assert len(text.lines[1]) <= MAX_MESSAGE_CHARS
+    assert text.lines[1].endswith("...")
+
+
+async def test_push_text_also_for_disk_and_the_llm_container() -> None:
+    """No skips: WT asks the LLM for all alerts."""
+    llm_app = AlertText("ollama: requests fail", "5xx", "Fixed.", "ollama")
+    reply = llm_reply({"summary": "Two problems.", "lines": ["Disk.", "Ollama."]})
+
+    with respx.mock:
+        route = respx.post(CHAT).mock(return_value=reply)
+        text = await push_text([DISK, llm_app], SETTINGS, None, None)
+
+    assert route.call_count == 1
+    assert text is not None
+    assert text.lines == ["Disk.", "Ollama."]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(500),
+        # 1 line for 2 alerts: WT cannot match the lines to the alerts.
+        llm_reply({"summary": "x", "lines": ["only one"]}),
+        llm_reply("not json"),
+    ],
+)
+async def test_push_text_gives_none_when_the_llm_fails(
+    response: httpx.Response,
+) -> None:
+    with respx.mock:
+        route = respx.post(CHAT).mock(return_value=response)
+        text = await push_text([CPU, ERRORS], SETTINGS, None, None)
+
+    assert route.call_count == 1
+    assert text is None
+
+
+async def test_push_text_with_no_llm_asks_nothing() -> None:
+    assert await push_text([CPU], Settings(), None, None) is None
+
+
+async def test_fetch_container_logs_of_a_missing_container(clock: FakeClock) -> None:
+    assert await fetch_container_logs(FakeDocker, "missing", clock.now()) == []
+
+
+FACTS = HealthFacts(
+    title="photos-server crashed",
+    detail="Exit code 137. It did not start in 5 min. Out of memory.",
+    logs=["INFO start", "ERROR: out of memory"],
+    counts="Last 10 min: 120 requests, 34 server errors (5xx), 12 error lines.",
+    memory="Memory: 1.9 GiB of 2.0 GiB (limit).",
+    version="New version 1.8.2 → 1.9.0, 5 min ago.",
+    duration=None,
+)
+
+
+def test_build_health_messages_has_all_the_facts() -> None:
+    messages = build_health_messages(FACTS)
+
+    user = messages[1]["content"]
+    assert "Event: photos-server crashed" in user
+    assert "Detail: Exit code 137." in user
+    assert "Last 10 min: 120 requests" in user
+    assert "Memory: 1.9 GiB of 2.0 GiB (limit)." in user
+    assert "New version 1.8.2 → 1.9.0, 5 min ago." in user
+    assert "ERROR: out of memory\nINFO start" in user
+    assert "lasted" not in user
+
+
+def test_build_health_messages_with_only_the_event() -> None:
+    facts = HealthFacts(
+        "photos is up again", None, [], None, None, None, "It lasted 12 min."
+    )
+
+    user = build_health_messages(facts)[1]["content"]
+
+    assert user == "Event: photos is up again\nIt lasted 12 min."
+
+
+async def test_health_summary_uses_the_llm_text() -> None:
+    reply = llm_reply(
+        {
+            "cause": "out of memory",
+            "message": "photos-server crashed: out of memory (exit 137), "
+            "5 min after the update to 1.9.0.",
+        }
+    )
+
+    with respx.mock:
+        respx.post(CHAT).mock(return_value=reply)
+        text = await health_summary(FACTS, SETTINGS, None, None)
+
+    assert text == (
+        "photos-server crashed: out of memory (exit 137), 5 min after the update to 1.9.0."
+    )
+
+
+async def test_health_summary_gives_none_with_no_llm_or_an_error() -> None:
+    assert await health_summary(FACTS, Settings(), None, None) is None
+    with respx.mock:
+        respx.post(CHAT).mock(return_value=httpx.Response(500))
+        assert await health_summary(FACTS, SETTINGS, None, None) is None

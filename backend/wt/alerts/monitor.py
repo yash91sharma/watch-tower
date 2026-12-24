@@ -42,7 +42,7 @@ from wt.alerts.traffic import (
     traffic_rules,
 )
 from wt.alerts.traffic_data import AppTraffic, load_traffic, with_failed_logins
-from wt.alerts.triage import MAX_LOG_LINES, triage_alert
+from wt.alerts.triage import AlertText, fetch_container_logs, push_text
 from wt.bus import Bus, Topic
 from wt.config import Env, Settings, watch_settings
 from wt.db import LOCAL_HOST_ID
@@ -57,9 +57,7 @@ from wt.db.models import (
 )
 from wt.docker.inventory import Inventory
 from wt.docker.types import (
-    ContainerNotFoundError,
     DockerApi,
-    DockerUnavailableError,
 )
 from wt.logs.reader import FailedLogin
 from wt.metrics.calc import cores_used, disk_io_bps, mean
@@ -70,7 +68,6 @@ log = logging.getLogger(__name__)
 
 LOOKBACK = timedelta(hours=24)
 MEM_GROWTH_WINDOW = timedelta(minutes=60)
-LOG_LOOKBACK = timedelta(minutes=10)
 COOLDOWN_ANOMALY = timedelta(minutes=30)
 COOLDOWN_THRESHOLD = timedelta(minutes=15)
 # The resource alerts: the CPU, memory, load, disk and swap alerts.
@@ -83,7 +80,6 @@ class _Snapshot:
     vm_cpu: float | None
     vm_mem_used: int
     vm_mem_total: int
-    vm_mem_percent: float
     container_cpu_cores: dict[str, list[float | None]]
     container_mem_pct: dict[str, list[float | None]]
     windows: list[ContainerMetricsWindow]
@@ -303,7 +299,6 @@ def _load_snapshot(
         vm_cpu=latest_vm.cpu_percent if latest_vm is not None else None,
         vm_mem_used=vm_mem_used,
         vm_mem_total=vm_mem_total,
-        vm_mem_percent=_pct(vm_mem_used, vm_mem_total),
         container_cpu_cores=cpu_cores,
         container_mem_pct=mem_pct,
         windows=windows,
@@ -381,21 +376,16 @@ def _mark_alerts_notified(engine: Engine, alert_ids: list[int], now: datetime) -
         session.commit()
 
 
-async def fetch_container_logs(
-    docker_factory: Callable[[], DockerApi], name: str, now: datetime
-) -> list[str]:
-    client = docker_factory()
-    lines: list[str] = []
-    try:
-        async for line in client.logs(
-            name, tail=MAX_LOG_LINES, since=now - LOG_LOOKBACK, follow=False
-        ):
-            lines.append(line.text)
-    except ContainerNotFoundError, DockerUnavailableError:
-        return []
-    finally:
-        await client.close()
-    return lines
+def _save_llm_lines(engine: Engine, alert_ids: list[int], lines: list[str]) -> None:
+    """Save the LLM line of each alert (the bell shows it)."""
+    with Session(engine) as session:
+        for alert_id, line in zip(alert_ids, lines, strict=True):
+            session.exec(
+                update(ResourceAlert)
+                .where(col(ResourceAlert.id) == alert_id)
+                .values(message=line, llm_used=True)
+            )
+        session.commit()
 
 
 @dataclass(frozen=True)
@@ -405,6 +395,7 @@ class _Opened:
     alert_id: int
     title: str
     message: str
+    detail: str
     severity: Severity
     container_name: str | None
 
@@ -528,28 +519,18 @@ class AlertMonitor:
         }
         to_open = deduplicate_findings(candidates, attributions, active_vm_culprits)
 
-        async def fetch_logs(container_name: str) -> list[str]:
-            return await fetch_container_logs(self._docker_factory, container_name, now)
-
         opened: list[_Opened] = []
         for finding in to_open:
             attribution = attributions[finding.alert_key]
-            message, llm_used = await triage_alert(
-                finding,
-                attribution,
-                snapshot.vm_mem_percent,
-                self.settings,
-                self._env.llm_api_key,
-                self._env.docker_host,
-                fetch_logs=fetch_logs,
-            )
-            row = _resource_row(finding, attribution, message, llm_used, now)
+            message = attribution.fallback_message
+            row = _resource_row(finding, attribution, message, False, now)
             alert_id = await asyncio.to_thread(_save_alert, self._engine, row)
             opened.append(
                 _Opened(
                     alert_id,
                     attribution.title,
                     message,
+                    attribution.detail,
                     finding.severity,
                     attribution.top_container,
                 )
@@ -606,6 +587,7 @@ class AlertMonitor:
                     alert_id,
                     finding.title,
                     finding.message,
+                    finding.detail,
                     finding.severity,
                     finding.container_name,
                 )
@@ -613,23 +595,43 @@ class AlertMonitor:
         return opened
 
     async def _notify(self, opened: list[_Opened], now: datetime) -> None:
-        """1 push for all alerts that opened in this check. With 2 or more, the push has
-        1 line for each alert (critical first) and opens the Overview.
+        """1 push for all alerts that opened in this check, with 1 LLM call for its text.
+        With 2 or more alerts, the push has the LLM summary (or 1 line for each alert,
+        critical first) and opens the Overview. The bell shows the LLM line of each alert.
         """
         ordered = sorted(
             opened, key=lambda item: item.severity is not Severity.CRITICAL
         )
         critical = ordered[0].severity is Severity.CRITICAL
-        if len(ordered) == 1:
-            title, body, container = (
-                ordered[0].title,
-                ordered[0].message,
-                ordered[0].container_name,
+        text = await push_text(
+            [
+                AlertText(item.title, item.detail, item.message, item.container_name)
+                for item in ordered
+            ],
+            self.settings,
+            self._env.llm_api_key,
+            self._env.docker_host,
+            fetch_logs=lambda name: fetch_container_logs(
+                self._docker_factory, name, now
+            ),
+        )
+        if text is not None:
+            await asyncio.to_thread(
+                _save_llm_lines,
+                self._engine,
+                [item.alert_id for item in ordered],
+                text.lines,
             )
+        if len(ordered) == 1:
+            title, container = ordered[0].title, ordered[0].container_name
+            body = text.lines[0] if text is not None else ordered[0].message
         else:
-            title = f"{len(ordered)} alerts"
-            body = alert_lines([item.title for item in ordered])
-            container = None
+            title, container = f"{len(ordered)} alerts", None
+            body = (
+                text.summary
+                if text is not None
+                else alert_lines([item.title for item in ordered])
+            )
         if await notify_resource_alert(
             title=title,
             body=body,
