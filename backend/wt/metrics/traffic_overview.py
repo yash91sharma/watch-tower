@@ -57,10 +57,13 @@ class TrafficOut(BaseModel):
 
 
 @dataclass
-class _Sums:
+class TrafficSums:
+    """The sums of the counts of one container (or app) in a range."""
+
     requests: int = 0
     status_5xx: int = 0
     errors: int = 0
+    failed_logins: int = 0
     durations: list[int] = field(default_factory=lambda: [0] * 7)
 
 
@@ -72,17 +75,17 @@ def _rate(per_minute: float) -> str:
     return f"{per_minute:.0f}/min" if per_minute >= 10 else f"{per_minute:.1f}/min"
 
 
-def _sums(
+def traffic_sums(
     session: Session,
     ids: Sequence[int],
     tier: MetricTier,
     start: datetime,
     durations: bool = False,
-) -> dict[int, _Sums]:
-    """The sums of each container from `start`. With `durations`, also the ranges (this
-    reads the rows one at a time).
+) -> dict[int, TrafficSums]:
+    """The sums of each container from `start`. With `durations`, also the ranges and
+    the failed logins (this reads the rows one at a time).
     """
-    result: dict[int, _Sums] = {}
+    result: dict[int, TrafficSums] = {}
     if durations:
         for row in session.exec(
             select(LogSample).where(
@@ -91,10 +94,11 @@ def _sums(
                 col(LogSample.container_id).in_(ids),
             )
         ):
-            item = result.setdefault(row.container_id, _Sums())
+            item = result.setdefault(row.container_id, TrafficSums())
             item.requests += row.requests
             item.status_5xx += row.status_5xx
             item.errors += row.errors
+            item.failed_logins += row.failed_logins
             item.durations = [
                 a + b for a, b in zip(item.durations, row.durations, strict=True)
             ]
@@ -113,7 +117,7 @@ def _sums(
         )
         .group_by(col(LogSample.container_id))
     ):
-        result[container_id] = _Sums(requests, status_5xx, errors)
+        result[container_id] = TrafficSums(requests, status_5xx, errors)
     return result
 
 
@@ -122,16 +126,16 @@ class _App:
     key: str
     label: str
     path: str
-    sums: _Sums
+    sums: TrafficSums
 
 
 def _apps(
-    groups: Sequence[LiveGroup], ids: dict[str, int], sums: dict[int, _Sums]
+    groups: Sequence[LiveGroup], ids: dict[str, int], sums: dict[int, TrafficSums]
 ) -> list[_App]:
     """The sums of each app (a Compose project is 1 app)."""
     apps: list[_App] = []
     for key, label, path, names in app_entries(groups):
-        total = _Sums()
+        total = TrafficSums()
         for name in names:
             item = sums.get(ids[name])
             if item is None:
@@ -165,7 +169,7 @@ def traffic_overview(
     apps = _apps(
         groups,
         ids,
-        _sums(session, list(ids.values()), MetricTier.QUARTER, now - DAY, True),
+        traffic_sums(session, list(ids.values()), MetricTier.QUARTER, now - DAY, True),
     )
     requests = sum(app.sums.requests for app in apps)
     errors = sum(app.sums.errors for app in apps)
@@ -194,7 +198,7 @@ def traffic_overview(
     )
 
 
-def _percent(sums: _Sums) -> float:
+def _percent(sums: TrafficSums) -> float:
     return sums.status_5xx / sums.requests * 100
 
 
@@ -257,7 +261,7 @@ def _least_used(
         for app in _apps(
             groups,
             ids,
-            _sums(session, list(ids.values()), MetricTier.HOUR, now - MONTH),
+            traffic_sums(session, list(ids.values()), MetricTier.HOUR, now - MONTH),
         )
         if app.sums.requests
     ]
@@ -277,7 +281,9 @@ def traffic_breakdown(
     """The Requests and the Errors tabs of Top apps now: the last hour, by app."""
     ids = _ids(groups)
     apps = _apps(
-        groups, ids, _sums(session, list(ids.values()), MetricTier.MINUTE, now - HOUR)
+        groups,
+        ids,
+        traffic_sums(session, list(ids.values()), MetricTier.MINUTE, now - HOUR),
     )
 
     requests = sorted(
@@ -310,7 +316,7 @@ def container_traffic(
     slots = TimeSlots("1h")
     names = {row.id: row.name for row in rows if row.id is not None}
     lines: dict[str, list[float | None]] = {}
-    sums: dict[str, _Sums] = {}
+    sums: dict[str, TrafficSums] = {}
     for item in session.exec(
         select(LogSample).where(
             LogSample.tier == MetricTier.MINUTE,
@@ -324,7 +330,7 @@ def container_traffic(
         lines.setdefault(name, [None] * slots.count)[slots.index(item.time)] = (
             item.requests
         )
-        total = sums.setdefault(name, _Sums())
+        total = sums.setdefault(name, TrafficSums())
         total.requests += item.requests
         total.status_5xx += item.status_5xx
     alerts = set(

@@ -11,6 +11,7 @@ from sqlmodel import Session, col, select
 
 from wt import clock
 from wt.alerts.monitor import active_alerts
+from wt.alerts.traffic import TRAFFIC_KINDS
 from wt.api.containers import EVENT_LABELS, NO_NOTES, container_out
 from wt.api.metrics import vm_out
 from wt.context import AppContext
@@ -28,6 +29,7 @@ from wt.db.models import (
 from wt.docker.inventory import LiveContainer, LiveGroup
 from wt.docker.logs import LogLine
 from wt.docker.types import ContainerNotFoundError, DockerUnavailableError
+from wt.logs.counts import format_ms, percentile
 from wt.mcp.protocol import ToolDef, ToolError, ToolHandler
 from wt.mcp.redact import (
     DEFAULT_LOG_LINES,
@@ -44,7 +46,7 @@ from wt.mcp.summarize import (
 )
 from wt.metrics.breakdown import build_breakdown
 from wt.metrics.calc import cores_used
-from wt.metrics.history import RangeKey
+from wt.metrics.history import RANGE_DEFS, RangeKey, TimeSlots
 from wt.metrics.labels import (
     bytes_label,
     cpu_label,
@@ -52,6 +54,8 @@ from wt.metrics.labels import (
     network_label,
     used_of_label,
 )
+from wt.metrics.traffic import top_error_types
+from wt.metrics.traffic_overview import TrafficSums, traffic_sums
 from wt.notify.history import count_unread_notifications, list_notifications
 from wt.versions.cache import cache_key, status_cache, status_caches
 from wt.versions.check import read_check_status
@@ -128,6 +132,19 @@ class ListNotificationsArgs(_ToolArgs):
     )
     limit: int = Field(
         default=20, ge=1, le=50, description="Maximum notifications to return."
+    )
+
+
+class TrafficSummaryArgs(_ToolArgs):
+    range: RangeKey = Field(
+        default="24h", description="Time window: 1h, 6h, 24h, 7d, or 30d."
+    )
+
+
+class ErrorTypesArgs(_ToolArgs):
+    name: str = Field(min_length=1, max_length=128, description="Exact container name.")
+    range: RangeKey = Field(
+        default="24h", description="Time window: 1h, 6h, 24h, 7d, or 30d."
     )
 
 
@@ -503,6 +520,69 @@ def _list_notifications_sync(
     }
 
 
+def _traffic_summary_sync(ctx: AppContext, args: TrafficSummaryArgs) -> dict[str, Any]:
+    _, length, tier = RANGE_DEFS[args.range]
+    with Session(ctx.engine) as session:
+        groups = ctx.inventory.live_groups(session)
+        rows = [row for group in groups for row, _ in group.members]
+        names = {row.id: row.name for row in rows if row.id is not None}
+        sums = traffic_sums(session, list(names), tier, clock.now() - length, True)
+        alerts: dict[str, list[str]] = {}
+        for alert in session.exec(
+            select(ResourceAlert).where(
+                col(ResourceAlert.resolved_at).is_(None),
+                col(ResourceAlert.kind).in_(TRAFFIC_KINDS),
+            )
+        ):
+            alerts.setdefault(alert.container_name or "", []).append(alert.title)
+    items: list[dict[str, Any]] = []
+    for container_id, name in names.items():
+        item = sums.get(container_id, TrafficSums())
+        if not (item.requests or item.errors or item.failed_logins or name in alerts):
+            continue
+        p95 = percentile(item.durations, 0.95)
+        items.append(
+            {
+                "name": name,
+                "requests": item.requests,
+                "server_errors": item.status_5xx,
+                "server_error_percent": (
+                    round(item.status_5xx / item.requests * 100, 1)
+                    if item.requests
+                    else None
+                ),
+                "p95": format_ms(p95) if p95 is not None else None,
+                "error_lines": item.errors,
+                "failed_logins": item.failed_logins,
+                "open_alerts": alerts.get(name, []),
+            }
+        )
+    items.sort(key=lambda item: (-item["requests"], item["name"]))
+    return {
+        "range": args.range,
+        "access_log": ctx.logs.access_log_label(),
+        "containers": items,
+    }
+
+
+def _error_types_sync(ctx: AppContext, args: ErrorTypesArgs) -> dict[str, Any]:
+    with Session(ctx.engine) as session:
+        row, _ = _find_live(session, ctx, args.name)
+        assert row.id is not None  # noqa: S101
+        types = top_error_types(
+            session, row.id, row.name, TimeSlots(args.range), clock.now()
+        )
+    return {
+        "container": row.name,
+        "range": args.range,
+        "untrusted_data": True,
+        "note": UNTRUSTED_LOGS_NOTE,
+        "error_types": [
+            item.model_dump(mode="json", exclude={"logs_path"}) for item in types
+        ],
+    }
+
+
 def _live_docker_id(ctx: AppContext, name: str) -> str:
     with Session(ctx.engine) as session:
         _, live = _find_live(session, ctx, name)
@@ -628,6 +708,28 @@ MCP_TOOLS: tuple[ToolDef, ...] = (
         input_model=ListNotificationsArgs,
         requires_logs=False,
         handler=_sync_tool(ListNotificationsArgs, _list_notifications_sync),
+    ),
+    ToolDef(
+        name="get_traffic_summary",
+        title="Traffic Summary",
+        description=(
+            "Get the requests, server errors (5xx), p95 response time, error log lines, "
+            "failed logins (401/403) and open traffic alerts of each container."
+        ),
+        input_model=TrafficSummaryArgs,
+        requires_logs=False,
+        handler=_sync_tool(TrafficSummaryArgs, _traffic_summary_sync),
+    ),
+    ToolDef(
+        name="list_error_types",
+        title="List Error Types",
+        description=(
+            "List the top 20 error types of one container: masked error log lines and "
+            "failed requests, with count, first and last seen (untrusted data)."
+        ),
+        input_model=ErrorTypesArgs,
+        requires_logs=True,
+        handler=_sync_tool(ErrorTypesArgs, _error_types_sync),
     ),
     ToolDef(
         name="get_container_logs",

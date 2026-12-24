@@ -196,13 +196,14 @@ def errors_history(
         container_markers(session, container_id, name, slots),
     )
     return ErrorsOut(
-        history=history, top=_top_types(session, container_id, name, slots, now)
+        history=history, top=top_error_types(session, container_id, name, slots, now)
     )
 
 
-def _top_types(
+def top_error_types(
     session: Session, container_id: int, name: str, slots: TimeSlots, now: datetime
 ) -> list[ErrorTypeOut]:
+    """The top 20 error types of a container in the range of `slots`, most first."""
     # None: no rows.
     oldest = cast(
         "datetime | None",

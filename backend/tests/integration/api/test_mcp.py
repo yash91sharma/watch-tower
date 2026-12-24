@@ -23,8 +23,12 @@ from wt.db.models import (
     AlertTrigger,
     Container,
     ContainerSample,
+    ErrorSource,
+    ErrorType,
+    ErrorTypeCount,
     Event,
     EventKind,
+    LogSample,
     MetricTier,
     Notification,
     NotificationKind,
@@ -473,6 +477,7 @@ async def test_mcp_stateless_handshake_all_base_tools_and_audit_log(
         "list_updates",
         "list_alerts",
         "list_notifications",
+        "get_traffic_summary",
     ]
 
     # 3. get_homelab_overview
@@ -776,3 +781,116 @@ async def test_mcp_path_never_serves_spa_index(tmp_path: Any) -> None:
             resp = await http.get("/mcp")
             assert resp.status_code == 401
             assert "<html>" not in resp.text
+
+
+def _add_traffic(ctx: AppContext, now: Any) -> None:
+    with Session(ctx.engine) as session:
+        web = session.exec(select(Container).where(Container.name == "web-app")).one()
+        assert web.id is not None
+        minute = now.replace(second=0, microsecond=0)
+        for back in (1, 2):
+            session.add(
+                LogSample(
+                    container_id=web.id,
+                    tier=MetricTier.MINUTE,
+                    time=minute - timedelta(minutes=back),
+                    requests=50,
+                    status_2xx=48,
+                    status_5xx=2,
+                    errors=3,
+                    failed_logins=1,
+                    durations=[0, 50, 0, 0, 0, 0, 0],
+                )
+            )
+        error = ErrorType(
+            container_id=web.id,
+            source=ErrorSource.LOG,
+            key="k1",
+            text="db timeout after <num> ms",
+            first_seen=minute - timedelta(minutes=2),
+            last_seen=minute - timedelta(minutes=1),
+        )
+        session.add(error)
+        session.flush()
+        assert error.id is not None
+        session.add(
+            ErrorTypeCount(
+                error_type_id=error.id, time=minute.replace(minute=0), count=6
+            )
+        )
+        session.add(
+            ResourceAlert(
+                host_id=LOCAL_HOST_ID,
+                alert_key="container:errors:web-app",
+                kind=AlertKind.CONTAINER_ERRORS,
+                severity=Severity.NORMAL,
+                trigger=AlertTrigger.THRESHOLD,
+                container_name="web-app",
+                title="web-app: server errors",
+                message="m",
+                detail="d",
+                started_at=now,
+            )
+        )
+        session.commit()
+
+
+async def test_mcp_traffic_summary_and_error_types(
+    seeded: tuple[AppContext, FakeDocker], client: httpx.AsyncClient, clock: FakeClock
+) -> None:
+    ctx, _ = seeded
+    _add_traffic(ctx, clock.now())
+    _, no_logs_secret = create_mcp_token(ctx.engine, "Cloud", allow_logs=False)
+    _, logs_secret = create_mcp_token(ctx.engine, "Local", allow_logs=True)
+
+    summary = await _call_tool(
+        client, no_logs_secret, "get_traffic_summary", {"range": "1h"}
+    )
+
+    assert summary["isError"] is False
+    assert summary["structuredContent"] == {
+        "range": "1h",
+        "access_log": "No access log found. See the README.",
+        "containers": [
+            {
+                "name": "web-app",
+                "requests": 100,
+                "server_errors": 4,
+                "server_error_percent": 4.0,
+                "p95": "243 ms",
+                "error_lines": 6,
+                "failed_logins": 2,
+                "open_alerts": ["web-app: server errors"],
+            }
+        ],
+    }
+
+    denied = await _call_tool(
+        client, no_logs_secret, "list_error_types", {"name": "web-app"}
+    )
+    assert denied["isError"] is True
+
+    types = await _call_tool(
+        client, logs_secret, "list_error_types", {"name": "web-app"}
+    )
+
+    content = types["structuredContent"]
+    assert (content["container"], content["range"], content["untrusted_data"]) == (
+        "web-app",
+        "24h",
+        True,
+    )
+    assert content["error_types"] == [
+        {
+            "text": "db timeout after <num> ms",
+            "source": "log",
+            "count": 6,
+            "first_seen": content["error_types"][0]["first_seen"],
+            "last_seen": content["error_types"][0]["last_seen"],
+            "new": False,
+        }
+    ]
+    hidden = await _call_tool(
+        client, logs_secret, "list_error_types", {"name": "secret-box"}
+    )
+    assert hidden["isError"] is True
