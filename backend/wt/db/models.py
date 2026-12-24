@@ -66,7 +66,7 @@ class SummaryStatus(StrEnum):
 
 
 class EventKind(StrEnum):
-    """A health state change of a container."""
+    """A health state change of a container, or a new image version."""
 
     BECAME_UNHEALTHY = "became_unhealthy"
     RECOVERED_HEALTH = "recovered_health"
@@ -78,10 +78,12 @@ class EventKind(StrEnum):
     # Crash alert: a crash with no restart in X minutes, then the next start.
     CRASHED = "crashed"
     CRASH_RECOVERED = "crash_recovered"
+    # The container runs a new image. The detail has the versions (for example 1.8.2 → 1.9.0).
+    VERSION_CHANGED = "version_changed"
 
 
 class AlertKind(StrEnum):
-    """A resource anomaly or limit alert."""
+    """A resource anomaly or limit alert, or a traffic or log alert of an app."""
 
     VM_CPU = "vm_cpu"
     VM_MEMORY = "vm_memory"
@@ -90,6 +92,11 @@ class AlertKind(StrEnum):
     VM_SWAP = "vm_swap"
     CONTAINER_CPU = "container_cpu"
     CONTAINER_MEMORY = "container_memory"
+    # From the access log and the log lines of the app.
+    CONTAINER_ERRORS = "container_errors"
+    CONTAINER_SLOW = "container_slow"
+    CONTAINER_LOG_ERRORS = "container_log_errors"
+    CONTAINER_AUTH = "container_auth"
 
 
 class AlertTrigger(StrEnum):
@@ -168,6 +175,19 @@ class Container(SQLModel, table=True):
     uptime_failures: int | None = None
     crash_alert: bool | None = None
     crash_wait_minutes: int | None = None
+    # The image id that WT saw last: a new id is a new version (the update check).
+    image_id: str | None = None
+    # Traffic and log alerts. None: the Settings preset. A number replaces the limit of
+    # the preset and its "normal" rule.
+    alert_errors: bool | None = None
+    alert_slow: bool | None = None
+    alert_log_errors: bool | None = None
+    alert_auth: bool | None = None
+    alert_error_percent: float | None = None
+    alert_min_requests: int | None = None
+    alert_p95_ms: int | None = None
+    alert_error_lines: int | None = None
+    alert_failed_logins: int | None = None
 
 
 class RepoCache(SQLModel, table=True):
@@ -204,15 +224,15 @@ class Update(SQLModel, table=True):
     notified_at: datetime | None = _time(nullable=True)
 
 
-# WT keeps the health events this long (the cleanup worker deletes older ones).
-EVENT_MAX_AGE = timedelta(days=7)
+# WT keeps the events this long (the cleanup worker deletes older ones).
+EVENT_MAX_AGE = timedelta(days=30)
 # WT keeps resolved resource alerts and notifications this long (matches 30-day charts).
 ALERT_MAX_AGE = timedelta(days=30)
 NOTIFICATION_MAX_AGE = timedelta(days=30)
 
 
 class Event(SQLModel, table=True):
-    """A health state change. Kept for EVENT_MAX_AGE."""
+    """A health state change or a new version. Kept for EVENT_MAX_AGE."""
 
     id: int | None = Field(default=None, primary_key=True)
     container_id: int = Field(
@@ -220,6 +240,11 @@ class Event(SQLModel, table=True):
     )
     kind: EventKind = _enum(EventKind)
     time: datetime = _time()
+    # version_changed: the versions ("1.8.2 → 1.9.0").
+    detail: str | None = None
+    # version_changed: the update check result ("Errors 0.2% → 4.1%"). True if worse.
+    impact_label: str | None = None
+    impact_worse: bool | None = None
 
 
 class Setting(SQLModel, table=True):
@@ -421,3 +446,86 @@ class Notification(SQLModel, table=True):
 
 # All tables. Alembic and the tests use it.
 metadata = SQLModel.metadata
+
+
+# The upper limits of the response time ranges (ms). The last range has no limit.
+DURATION_LIMITS_MS = (100, 250, 500, 1000, 2500, 5000)
+
+
+def _empty_durations() -> list[int]:
+    return [0] * (len(DURATION_LIMITS_MS) + 1)
+
+
+class LogSample(SQLModel, table=True):
+    """The log and access log counts of a container in one step. A 15-minute or 1-hour
+    row has the sum of its minutes. WT saves a row for each container that it read, also
+    with all counts 0. The steps and ages are the same as for the metrics (METRIC_MAX_AGE).
+    """
+
+    __tablename__ = "log_sample"  # pyright: ignore[reportAssignmentType]
+    __table_args__ = (Index(None, "tier", "time"),)
+
+    container_id: int = Field(
+        foreign_key="container.id", ondelete="CASCADE", primary_key=True
+    )
+    tier: MetricTier = _enum(MetricTier, primary_key=True)
+    # The start of the step.
+    time: datetime = _time(primary_key=True)
+    lines: int = 0
+    warnings: int = 0
+    errors: int = 0
+    requests: int = 0
+    status_2xx: int = 0
+    status_3xx: int = 0
+    status_4xx: int = 0
+    status_5xx: int = 0
+    # 401 and 403 responses.
+    failed_logins: int = 0
+    # 502, 503 and 504 responses (also in status_5xx).
+    gateway_errors: int = 0
+    # The number of requests in each response time range (DURATION_LIMITS_MS).
+    durations: list[int] = Field(
+        default_factory=_empty_durations, sa_column=Column(JSON, nullable=False)
+    )
+
+
+class ErrorSource(StrEnum):
+    """Where WT found an error type."""
+
+    LOG = "log"
+    REQUEST = "request"
+
+
+# WT keeps the error types and their counts this long.
+ERROR_TYPE_MAX_AGE = timedelta(days=7)
+
+
+class ErrorType(SQLModel, table=True):
+    """Error lines (or failed requests) that give the same text after the masking."""
+
+    __tablename__ = "error_type"  # pyright: ignore[reportAssignmentType]
+    # The cleanup deletes by last_seen.
+    __table_args__ = (UniqueConstraint("container_id", "key"), Index(None, "last_seen"))
+
+    id: int | None = Field(default=None, primary_key=True)
+    container_id: int = Field(foreign_key="container.id", ondelete="CASCADE")
+    source: ErrorSource = _enum(ErrorSource)
+    # SHA-256 of the text (hex).
+    key: str
+    text: str
+    first_seen: datetime = _time()
+    last_seen: datetime = _time()
+
+
+class ErrorTypeCount(SQLModel, table=True):
+    """The count of one error type in one hour."""
+
+    __tablename__ = "error_type_count"  # pyright: ignore[reportAssignmentType]
+    __table_args__ = (Index(None, "time"),)
+
+    error_type_id: int = Field(
+        foreign_key="error_type.id", ondelete="CASCADE", primary_key=True
+    )
+    # The start of the hour.
+    time: datetime = _time(primary_key=True)
+    count: int

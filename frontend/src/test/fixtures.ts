@@ -79,6 +79,7 @@ export function settingsOut(): SettingsOut {
       llm_model: null,
       metrics_interval_seconds: 10,
       alert_preset: "medium",
+      traffic_alert_preset: "medium",
       uptime_interval_minutes: 360,
       uptime_failures: 3,
       crash_alert: true,

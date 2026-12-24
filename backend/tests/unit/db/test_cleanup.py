@@ -14,8 +14,13 @@ from wt.db.models import (
     AlertTrigger,
     AuthSession,
     Container,
+    ErrorSource,
+    ErrorType,
+    ErrorTypeCount,
     Event,
     EventKind,
+    LogSample,
+    MetricTier,
     Notification,
     NotificationKind,
     NotificationPriority,
@@ -31,7 +36,7 @@ def add_rows(engine: Engine, clock: FakeClock) -> None:
         session.add(container)
         session.commit()
         assert container.id is not None
-        for days in (8, 6):
+        for days in (31, 29):
             session.add(
                 Event(
                     container_id=container.id,
@@ -109,10 +114,68 @@ def test_old_events_and_expired_sessions_go(
         sessions = [row.token_hash for row in session.exec(select(AuthSession))]
         alerts = sorted(row.alert_key for row in session.exec(select(ResourceAlert)))
         notifs = [row.title for row in session.exec(select(Notification))]
-    assert event_ages == [timedelta(days=6)]
+    assert event_ages == [timedelta(days=29)]
     assert sessions == ["valid"]
     assert alerts == ["recent_resolved", "vm:cpu"]
     assert notifs == ["recent_notif"]
+
+
+def test_old_log_rows_and_error_types_go(db_engine: Engine, clock: FakeClock) -> None:
+    now = clock.now()
+    hour, day = timedelta(hours=1), timedelta(days=1)
+    with Session(db_engine) as session:
+        container = Container(host_id=LOCAL_HOST_ID, name="app")
+        session.add(container)
+        session.commit()
+        assert container.id is not None
+        for tier, age in (
+            (MetricTier.MINUTE, 25 * hour),
+            (MetricTier.MINUTE, 23 * hour),
+            (MetricTier.QUARTER, 8 * day),
+            (MetricTier.QUARTER, 6 * day),
+            (MetricTier.HOUR, 31 * day),
+            (MetricTier.HOUR, 29 * day),
+        ):
+            session.add(LogSample(container_id=container.id, tier=tier, time=now - age))
+        types = {
+            key: ErrorType(
+                container_id=container.id,
+                source=ErrorSource.LOG,
+                key=key,
+                text=key,
+                first_seen=now - 10 * day,
+                last_seen=now - age,
+            )
+            for key, age in (("old", 8 * day), ("new", hour))
+        }
+        session.add_all(types.values())
+        session.commit()
+        for error_type, age, count in (
+            (types["new"], 8 * day, 3),
+            (types["new"], hour, 2),
+            (types["old"], 8 * day, 1),
+        ):
+            assert error_type.id is not None
+            session.add(
+                ErrorTypeCount(error_type_id=error_type.id, time=now - age, count=count)
+            )
+        session.commit()
+
+    cleanup.delete_old_rows(db_engine)
+
+    with Session(db_engine) as session:
+        samples = {
+            (row.tier, now - row.time) for row in session.exec(select(LogSample))
+        }
+        keys = [row.key for row in session.exec(select(ErrorType))]
+        counts = [row.count for row in session.exec(select(ErrorTypeCount))]
+    assert samples == {
+        (MetricTier.MINUTE, 23 * hour),
+        (MetricTier.QUARTER, 6 * day),
+        (MetricTier.HOUR, 29 * day),
+    }
+    assert keys == ["new"]
+    assert counts == [2]
 
 
 @pytest.mark.anyio

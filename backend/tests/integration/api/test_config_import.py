@@ -85,7 +85,7 @@ async def test_import_of_an_export_into_an_empty_db_gives_the_same_export(
     assert response.json() == {
         "dry_run": False,
         "valid": True,
-        "settings": 11,
+        "settings": 12,
         "containers_added": 2,
         "containers_updated": 0,
         "errors": [],
@@ -146,7 +146,7 @@ async def test_dry_run_gives_counts_and_changes_nothing(
     assert response.json() == {
         "dry_run": True,
         "valid": True,
-        "settings": 11,
+        "settings": 12,
         "containers_added": 1,
         "containers_updated": 1,
         "errors": [],

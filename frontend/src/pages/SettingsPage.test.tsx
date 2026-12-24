@@ -66,6 +66,7 @@ test("save sends the values and says so", async () => {
     llm_model: "llama3",
     metrics_interval_seconds: "10",
     alert_preset: "medium",
+    traffic_alert_preset: "medium",
     uptime_interval_minutes: "360",
     uptime_failures: "3",
     crash_alert: "true",
@@ -93,6 +94,26 @@ test("system alerts preset select shows description and sends the choice", async
 
   expect(await screen.findByText("Saved.")).toBeInTheDocument();
   expect(body).toMatchObject({ alert_preset: "high" });
+});
+
+test("the app traffic alerts preset is a select, and a save sends the choice", async () => {
+  let body: unknown;
+  server.use(
+    http.put("*/api/settings", async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(settingsOut());
+    }),
+  );
+  const user = userEvent.setup();
+  renderRoute("/settings");
+  const select = await screen.findByLabelText("App traffic alerts");
+
+  expect(select).toHaveValue("medium");
+  await user.selectOptions(select, "low");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(await screen.findByText("Saved.")).toBeInTheDocument();
+  expect(body).toMatchObject({ traffic_alert_preset: "low", alert_preset: "medium" });
 });
 
 test("the metrics interval is a select with the values of the API, and a save sends the choice", async () => {

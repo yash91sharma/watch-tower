@@ -29,6 +29,7 @@ const FIELDS: { key: keyof Settings; label: string; numeric?: boolean; select?: 
   { key: "llm_model", label: "LLM model" },
   { key: "metrics_interval_seconds", label: "Metrics interval (seconds)", select: "intervals" },
   { key: "alert_preset", label: "System alerts", select: "presets" },
+  { key: "traffic_alert_preset", label: "App traffic alerts", select: "presets" },
   { key: "uptime_interval_minutes", label: "Uptime check: interval", select: "uptime", health: true },
   { key: "uptime_failures", label: "Uptime check: failures before alert", numeric: true, health: true },
   { key: "crash_alert", label: "Crash alert", select: "onoff", health: true },
@@ -154,7 +155,7 @@ function SettingsForm({
             label={label}
             value={form[key]}
             options={options[select]}
-            description={select === "presets" ? selectedPreset?.description : undefined}
+            description={key === "alert_preset" ? selectedPreset?.description : undefined}
             onChange={update}
           />
         ) : (

@@ -342,6 +342,68 @@ def test_migration_0010_backfills_session_verified_at_and_downgrades(
     assert "verified_at" not in col_names
 
 
+LOG_COLUMNS = {
+    "image_id",
+    "alert_errors",
+    "alert_slow",
+    "alert_log_errors",
+    "alert_auth",
+    "alert_error_percent",
+    "alert_min_requests",
+    "alert_p95_ms",
+    "alert_error_lines",
+    "alert_failed_logins",
+}
+EVENT_COLUMNS = {"detail", "impact_label", "impact_worse"}
+LOG_TABLES = {"log_sample", "error_type", "error_type_count"}
+
+
+def test_migration_0011_adds_the_log_tables_and_columns_and_downgrades(
+    empty_engine: Engine,
+) -> None:
+    with empty_engine.begin() as conn:
+        command.upgrade(alembic_config(conn), "0010")
+        conn.execute(text("INSERT INTO host (id, name) VALUES (1, 'local')"))
+        conn.execute(
+            text(
+                "INSERT INTO container (id, host_id, name, enabled, source_confirmed) "
+                "VALUES (1, 1, 'app', 1, 0)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO event (container_id, kind, time) "
+                "VALUES (1, 'down', '2026-01-01 10:00:00')"
+            )
+        )
+
+    upgrade(empty_engine)
+
+    with empty_engine.connect() as conn:
+        command.check(alembic_config(conn))
+        container = conn.execute(
+            text(
+                "SELECT image_id, alert_errors, alert_slow, alert_log_errors, "
+                "alert_auth, alert_error_percent, alert_min_requests, alert_p95_ms, "
+                "alert_error_lines, alert_failed_logins FROM container"
+            )
+        ).one()
+        event = conn.execute(
+            text("SELECT detail, impact_label, impact_worse FROM event")
+        ).one()
+    # Old rows use the Settings defaults and have no detail.
+    assert set(container) == {None}
+    assert set(event) == {None}
+    assert LOG_TABLES <= set(inspect(empty_engine).get_table_names())
+
+    with empty_engine.begin() as conn:
+        command.downgrade(alembic_config(conn), "0010")
+    db = inspect(empty_engine)
+    assert not LOG_TABLES & set(db.get_table_names())
+    assert not LOG_COLUMNS & {col["name"] for col in db.get_columns("container")}
+    assert not EVENT_COLUMNS & {col["name"] for col in db.get_columns("event")}
+
+
 @pytest.mark.parametrize(
     ("obj", "expected"),
     [

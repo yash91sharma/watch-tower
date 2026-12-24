@@ -884,10 +884,10 @@ export interface components {
     schemas: {
         /**
          * AlertKind
-         * @description A resource anomaly or limit alert.
+         * @description A resource anomaly or limit alert, or a traffic or log alert of an app.
          * @enum {string}
          */
-        AlertKind: "vm_cpu" | "vm_memory" | "vm_load" | "vm_disk" | "vm_swap" | "container_cpu" | "container_memory";
+        AlertKind: "vm_cpu" | "vm_memory" | "vm_load" | "vm_disk" | "vm_swap" | "container_cpu" | "container_memory" | "container_errors" | "container_slow" | "container_log_errors" | "container_auth";
         /**
          * AlertPresetOut
          * @description Metadata for one preset, sent by /api/settings so the UI stays thin.
@@ -1211,10 +1211,10 @@ export interface components {
         };
         /**
          * EventKind
-         * @description A health state change of a container.
+         * @description A health state change of a container, or a new image version.
          * @enum {string}
          */
-        EventKind: "became_unhealthy" | "recovered_health" | "restart_loop" | "recovered_loop" | "down" | "up" | "crashed" | "crash_recovered";
+        EventKind: "became_unhealthy" | "recovered_health" | "restart_loop" | "recovered_loop" | "down" | "up" | "crashed" | "crash_recovered" | "version_changed";
         /** EventOut */
         EventOut: {
             kind: components["schemas"]["EventKind"];
@@ -1834,6 +1834,12 @@ export interface components {
              * @enum {string}
              */
             alert_preset: "off" | "low" | "medium" | "high";
+            /**
+             * Traffic Alert Preset
+             * @default medium
+             * @enum {string}
+             */
+            traffic_alert_preset: "off" | "low" | "medium" | "high";
             /**
              * Uptime Interval Minutes
              * @default 360

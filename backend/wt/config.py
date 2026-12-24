@@ -238,6 +238,8 @@ class Settings(BaseModel):
     metrics_interval_seconds: MetricsInterval = 10
     # Resource anomaly alert sensitivity preset (off, low, medium, high).
     alert_preset: AlertPreset = "medium"
+    # Traffic and log alert preset (off, low, medium, high).
+    traffic_alert_preset: AlertPreset = "medium"
     # Uptime check defaults: the interval, and N failures in a row before "down".
     uptime_interval_minutes: UptimeInterval = 360
     uptime_failures: UptimeFailures = 3

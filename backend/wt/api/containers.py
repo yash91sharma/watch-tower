@@ -258,6 +258,7 @@ EVENT_LABELS = {
     EventKind.UP: "Up again",
     EventKind.CRASHED: "Crashed",
     EventKind.CRASH_RECOVERED: "Runs again",
+    EventKind.VERSION_CHANGED: "New version",
 }
 
 

@@ -58,7 +58,7 @@ async def ctx(app: FastAPI, clock: FakeClock) -> AppContext:
             )
         )
         for days, kind in (
-            (8, EventKind.RESTART_LOOP),
+            (31, EventKind.RESTART_LOOP),
             (2, EventKind.BECAME_UNHEALTHY),
             (1, EventKind.RECOVERED_HEALTH),
         ):

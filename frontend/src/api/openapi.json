@@ -3200,10 +3200,14 @@
           "vm_disk",
           "vm_swap",
           "container_cpu",
-          "container_memory"
+          "container_memory",
+          "container_errors",
+          "container_slow",
+          "container_log_errors",
+          "container_auth"
         ],
         "title": "AlertKind",
-        "description": "A resource anomaly or limit alert."
+        "description": "A resource anomaly or limit alert, or a traffic or log alert of an app."
       },
       "AlertPresetOut": {
         "properties": {
@@ -4166,10 +4170,11 @@
           "down",
           "up",
           "crashed",
-          "crash_recovered"
+          "crash_recovered",
+          "version_changed"
         ],
         "title": "EventKind",
-        "description": "A health state change of a container."
+        "description": "A health state change of a container, or a new image version."
       },
       "EventOut": {
         "properties": {
@@ -5842,6 +5847,17 @@
               "high"
             ],
             "title": "Alert Preset",
+            "default": "medium"
+          },
+          "traffic_alert_preset": {
+            "type": "string",
+            "enum": [
+              "off",
+              "low",
+              "medium",
+              "high"
+            ],
+            "title": "Traffic Alert Preset",
             "default": "medium"
           },
           "uptime_interval_minutes": {

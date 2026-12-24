@@ -31,6 +31,7 @@ def test_defaults_on_an_empty_db(db_engine: Engine) -> None:
         llm_model=None,
         metrics_interval_seconds=10,
         alert_preset="medium",
+        traffic_alert_preset="medium",
         uptime_interval_minutes=360,
         uptime_failures=3,
         crash_alert=True,
@@ -47,6 +48,7 @@ def test_save_and_load(db_engine: Engine) -> None:
         llm_model="qwen3:4b",
         metrics_interval_seconds=30,
         alert_preset="high",
+        traffic_alert_preset="low",
         uptime_interval_minutes=30,
         uptime_failures=1,
         crash_alert=False,
@@ -130,6 +132,7 @@ def test_the_form_text_of_the_interval_is_a_number() -> None:
         {"metrics_interval_seconds": "x"},
         {"alert_preset": "extreme"},
         {"alert_preset": 1},
+        {"traffic_alert_preset": "extreme"},
         # The uptime interval is one of 30 min, 1 h, 6 h, 12 h, 24 h.
         {"uptime_interval_minutes": 0},
         {"uptime_interval_minutes": 45},
