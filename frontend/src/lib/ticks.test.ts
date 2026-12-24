@@ -16,6 +16,10 @@ test.each([
   [123.456, "bytes", "123 B"],
   [0.5, "load", "0.5"],
   [1.234, "load", "1.23"],
+  [12, "per_minute", "12/min"],
+  [0.5, "per_minute", "0.5/min"],
+  [243, "ms", "243 ms"],
+  [2400, "ms", "2.4 s"],
 ] as const)("value %s in %s is %s", (value, unit, label) => {
   expect(formatTick(value, unit)).toBe(label);
 });
@@ -34,6 +38,9 @@ test.each([
   [[0, 0.5, 1], "bytes_per_second", ["0.0 B/s", "0.5 B/s", "1.0 B/s"]],
   [[0, 500, 1000], "bytes", ["0 B", "500 B", "1000 B"]],
   [[0, 50 * 1024, 100 * 1024], "bytes", ["0 KiB", "50 KiB", "100 KiB"]],
+  [[0, 5, 10], "per_minute", ["0/min", "5/min", "10/min"]],
+  [[0, 100, 200], "ms", ["0 ms", "100 ms", "200 ms"]],
+  [[0, 500, 1000, 1500], "ms", ["0.0 s", "0.5 s", "1.0 s", "1.5 s"]],
   [[5], "percent", ["5%"]],
   [[], "percent", []],
 ] as const)("ticks %j in %s are %j", (ticks, unit, labels) => {

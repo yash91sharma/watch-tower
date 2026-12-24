@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, queryOptions } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type uPlot from "uplot";
 import { expect, test } from "vitest";
@@ -290,4 +290,62 @@ test("on a touch screen, the range select is large enough to tap", () => {
   render(<MetricChart chart={cpu} times={[1, 2]} ranges={ranges} />);
 
   expect(screen.getByRole("combobox", { name: "Range" })).toHaveClass("pointer-coarse:h-10");
+});
+
+/** A fake plot for the draw hook: the plot area starts at 40 px, 1 px for each second. */
+function drawPlot() {
+  const lines: number[] = [];
+  const ctx = {
+    save: () => undefined,
+    restore: () => undefined,
+    setLineDash: () => undefined,
+    beginPath: () => undefined,
+    moveTo: (x: number) => lines.push(x),
+    lineTo: () => undefined,
+    stroke: () => undefined,
+  };
+  const plot = {
+    ctx,
+    bbox: { left: 40, top: 0, width: 100, height: 120 },
+    valToPos: (value: number) => value - 1000,
+  } as unknown as uPlot;
+  return { plot, lines };
+}
+
+test("the markers draw a dashed line and show their label on hover or tap", async () => {
+  if (!cpu) throw new Error("no chart");
+  const user = userEvent.setup();
+  const markers = [
+    { time: 1030, kind: "update" as const, label: "Updated 1.8 → 1.9. Errors 0.2% → 4.1%", worse: true },
+    { time: 1060, kind: "crash" as const, label: "Crashed", worse: false },
+  ];
+  render(<MetricChart chart={cpu} times={[1000, 1100]} ranges={ranges} markers={markers} />);
+  const draw = plots[0]?.options.hooks?.draw?.[0];
+  const { plot, lines } = drawPlot();
+
+  act(() => {
+    draw?.(plot);
+  });
+
+  expect(lines).toEqual([30, 60]);
+  const update = screen.getByRole("button", { name: "Updated 1.8 → 1.9. Errors 0.2% → 4.1%" });
+  expect(update).toHaveStyle({ left: "70px" });
+  expect(screen.getByRole("button", { name: "Crashed" })).toHaveStyle({ left: "100px" });
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+  await user.hover(update);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("Updated 1.8 → 1.9. Errors 0.2% → 4.1%");
+  await user.unhover(update);
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Crashed" }));
+  expect(screen.getByRole("tooltip")).toHaveTextContent("Crashed");
+});
+
+test("a chart with no markers has no draw hook", () => {
+  if (!cpu) throw new Error("no chart");
+  render(<MetricChart chart={cpu} times={[1, 2]} ranges={ranges} />);
+
+  expect(plots[0]?.options.hooks?.draw).toBeUndefined();
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });

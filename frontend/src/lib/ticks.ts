@@ -28,11 +28,22 @@ function byteUnit(value: number): { name: string; divisor: number } {
   return { name: BYTE_UNITS[index] ?? "B", divisor: 1024 ** index };
 }
 
-/** The text of one number in its unit, with `text` for the number part. */
-function withUnit(value: number, unit: Unit, text: (scaled: number) => string, byteValue = value): string {
+/** The unit name and divisor of a value: the binary unit of bytes, seconds from 1000 ms. */
+function scaleOf(value: number, unit: Unit): { name: string; divisor: number } {
+  if (unit === "bytes" || unit === "bytes_per_second") return byteUnit(value);
+  if (unit === "ms") return Math.abs(value) >= 1000 ? { name: "s", divisor: 1000 } : { name: "ms", divisor: 1 };
+  return { name: "", divisor: 1 };
+}
+
+/**
+ * The text of one number in its unit, with `text` for the number part. `scaleValue` picks
+ * the unit (KiB, s): the largest tick, so that all ticks have the same unit.
+ */
+function withUnit(value: number, unit: Unit, text: (scaled: number) => string, scaleValue = value): string {
   if (unit === "percent") return `${text(value)}%`;
   if (unit === "load") return text(value);
-  const { name, divisor } = byteUnit(byteValue);
+  if (unit === "per_minute") return `${text(value)}/min`;
+  const { name, divisor } = scaleOf(scaleValue, unit);
   return `${text(value / divisor)} ${name}${unit === "bytes_per_second" ? "/s" : ""}`;
 }
 
@@ -47,7 +58,7 @@ export function formatTick(value: number, unit: Unit): string {
  */
 export function formatTicks(ticks: number[], unit: Unit): string[] {
   const largest = Math.max(0, ...ticks.map(Math.abs));
-  const { divisor } = unit === "bytes" || unit === "bytes_per_second" ? byteUnit(largest) : { divisor: 1 };
+  const { divisor } = scaleOf(largest, unit);
   const steps = ticks.slice(1).map((tick, index) => tick - (ticks[index] ?? 0));
   const step = Math.min(...steps.filter((value) => value > 0)) / divisor;
   if (!Number.isFinite(step)) return ticks.map((tick) => formatTick(tick, unit));
