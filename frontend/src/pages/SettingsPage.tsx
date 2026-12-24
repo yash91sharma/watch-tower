@@ -21,15 +21,15 @@ import { Button } from "@/components/ui/button";
 import { usePageTitle } from "@/lib/pageTitle";
 
 // A `select` field shows the values that the API gives for it (metrics_intervals, alert_presets,
-// uptime_intervals), or On and Off. `health`: the field is in the Health checks section.
-type Select = "intervals" | "presets" | "uptime" | "onoff";
+// traffic_presets, uptime_intervals), or On and Off. `health`: the field is in the Health checks section.
+type Select = "intervals" | "presets" | "traffic" | "uptime" | "onoff";
 const FIELDS: { key: keyof Settings; label: string; numeric?: boolean; select?: Select; health?: boolean }[] = [
   { key: "check_interval_hours", label: "Check interval (hours)", numeric: true },
   { key: "llm_url", label: "LLM URL" },
   { key: "llm_model", label: "LLM model" },
   { key: "metrics_interval_seconds", label: "Metrics interval (seconds)", select: "intervals" },
   { key: "alert_preset", label: "System alerts", select: "presets" },
-  { key: "traffic_alert_preset", label: "App traffic alerts", select: "presets" },
+  { key: "traffic_alert_preset", label: "Traffic and log alerts", select: "traffic" },
   { key: "uptime_interval_minutes", label: "Uptime check: interval", select: "uptime", health: true },
   { key: "uptime_failures", label: "Uptime check: failures before alert", numeric: true, health: true },
   { key: "crash_alert", label: "Crash alert", select: "onoff", health: true },
@@ -52,7 +52,7 @@ const SECRETS: { key: keyof SecretState; label: string; use: string }[] = [
   {
     key: "llm_api_key",
     label: "LLM API key",
-    use: "Lets WT use the LLM server for release note summaries and resource alert triage.",
+    use: "Lets WT use the LLM server for release note summaries and the text of the alert and health pushes.",
   },
   { key: "secret_key", label: "Secret key", use: "Encrypts the TOTP secret and Web Push keys in wt.db." },
 ];
@@ -71,6 +71,8 @@ export function SettingsPage() {
             values={data.values}
             intervals={data.metrics_intervals}
             presets={data.alert_presets}
+            trafficPresets={data.traffic_presets}
+            accessLog={data.access_log}
             uptimeIntervals={data.uptime_intervals}
           />
           <Passkeys />
@@ -93,11 +95,16 @@ function SettingsForm({
   values,
   intervals,
   presets,
+  trafficPresets,
+  accessLog,
   uptimeIntervals,
 }: {
   values: Settings;
   intervals: number[];
   presets: AlertPresetOut[];
+  trafficPresets: AlertPresetOut[];
+  /** The status of the Traefik access log (under the traffic preset). */
+  accessLog: string;
   uptimeIntervals: UptimeIntervalOut[];
 }) {
   const queryClient = useQueryClient();
@@ -129,10 +136,15 @@ function SettingsForm({
   const canTestLlm = Boolean(form.llm_url?.trim() && form.llm_model?.trim());
   const presetOptions = presets.map((item) => ({ value: item.key, label: item.label }));
   const intervalOptions = intervals.map((item) => ({ value: String(item), label: String(item) }));
-  const selectedPreset = presets.find((item) => item.key === form.alert_preset);
+  // The text of the selected preset of each preset select.
+  const descriptions: Partial<Record<keyof Settings, string | undefined>> = {
+    alert_preset: presets.find((item) => item.key === form.alert_preset)?.description,
+    traffic_alert_preset: trafficPresets.find((item) => item.key === form.traffic_alert_preset)?.description,
+  };
   const options: Record<Select, { value: string; label: string }[]> = {
     intervals: intervalOptions,
     presets: presetOptions,
+    traffic: trafficPresets.map((item) => ({ value: item.key, label: item.label })),
     uptime: uptimeIntervals.map((item) => ({ value: String(item.minutes), label: item.label })),
     onoff: ON_OFF,
   };
@@ -155,7 +167,7 @@ function SettingsForm({
             label={label}
             value={form[key]}
             options={options[select]}
-            description={key === "alert_preset" ? selectedPreset?.description : undefined}
+            description={descriptions[key]}
             onChange={update}
           />
         ) : (
@@ -168,6 +180,7 @@ function SettingsForm({
             }}
           />
         )}
+        {key === "traffic_alert_preset" && <p className="text-sm text-muted-foreground">{accessLog}</p>}
         {key === "llm_model" && (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-3">

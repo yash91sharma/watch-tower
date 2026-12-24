@@ -96,7 +96,7 @@ test("system alerts preset select shows description and sends the choice", async
   expect(body).toMatchObject({ alert_preset: "high" });
 });
 
-test("the app traffic alerts preset is a select, and a save sends the choice", async () => {
+test("the traffic and log alerts preset shows its own texts and the access log status, and a save sends the choice", async () => {
   let body: unknown;
   server.use(
     http.put("*/api/settings", async ({ request }) => {
@@ -106,10 +106,13 @@ test("the app traffic alerts preset is a select, and a save sends the choice", a
   );
   const user = userEvent.setup();
   renderRoute("/settings");
-  const select = await screen.findByLabelText("App traffic alerts");
+  const select = await screen.findByLabelText("Traffic and log alerts");
 
   expect(select).toHaveValue("medium");
+  expect(screen.getByText("Balanced alerts.")).toBeInTheDocument();
+  expect(screen.getByText("No access log found. See the README.")).toBeInTheDocument();
   await user.selectOptions(select, "low");
+  expect(screen.getByText("Alerts only on large problems.")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Save" }));
 
   expect(await screen.findByText("Saved.")).toBeInTheDocument();
