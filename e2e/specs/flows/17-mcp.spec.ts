@@ -181,6 +181,7 @@ test("full MCP CUJs across Settings UI, Traefik HTTPS, internal Docker net, and 
       "list_updates",
       "list_alerts",
       "list_notifications",
+      "get_traffic_summary",
     ]);
     for (const tool of baseTools) {
       expect(tool.annotations.readOnlyHint).toBe(true);
@@ -281,12 +282,13 @@ test("full MCP CUJs across Settings UI, Traefik HTTPS, internal Docker net, and 
     });
     expect(cloudDenied.isError).toBe(true);
 
-    // Open WebUI Home now sees 8 tools including get_container_logs.
+    // Open WebUI Home now sees 10 tools including get_container_logs and list_error_types.
     const listWithLogs = await mcpPost(httpsClient, homeSecret, "tools/list");
     const withLogsNames = (
       (await listWithLogs.json()) as { result: { tools: { name: string }[] } }
     ).result.tools.map((t) => t.name);
     expect(withLogsNames).toContain("get_container_logs");
+    expect(withLogsNames).toContain("list_error_types");
 
     // Read real stderr logs from wt_test_e2e_json and TTY logs from wt_test_e2e_tty.
     const jsonLogs = await callTool(httpsClient, homeSecret, "get_container_logs", {

@@ -40,9 +40,11 @@ test("two updates give one digest with high urgency", async ({ page }) => {
     // CPU and memory change at each poll.
     /./,
     /./,
+    // No requests in the last hour: the Traffic cell shows a dash.
+    "-",
     "1.0.0 → 1.2.0",
     // One badge shows the update and its severity.
     "critical update",
   ]);
-  await expect(row("wt_test_e2e_old_b").getByRole("cell").nth(6)).toHaveText("update available");
+  await expect(row("wt_test_e2e_old_b").getByRole("cell").nth(7)).toHaveText("update available");
 });
