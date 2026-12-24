@@ -1,9 +1,10 @@
 // The live log of a container, with search and JSON pretty-print (in the browser) and a tail size.
-// All controls are in one toolbar above the log.
+// All controls are in one toolbar above the log. With ?since=...&until=... in the URL, the page
+// shows only the lines of that time window, with no follow (for example from an error type).
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Download } from "lucide-react";
-import { useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 
 import { containerQuery } from "@/api/queries";
 import { useLogStream } from "@/api/useLogStream";
@@ -13,9 +14,10 @@ import { LogView } from "@/components/containers/LogView";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useDownload } from "@/lib/download";
-import { matchingLines } from "@/lib/logs";
+import { errorLines, matchingLines } from "@/lib/logs";
 import { usePageTitle } from "@/lib/pageTitle";
-import { containerPath } from "@/lib/paths";
+import { containerLogsPath, containerPath } from "@/lib/paths";
+import { formatTime } from "@/lib/time";
 
 const TAIL_SIZES = [100, 500, 1000, 5000, 10000];
 
@@ -23,7 +25,13 @@ export function LogsPage() {
   const { name = "" } = useParams();
   usePageTitle("Logs", name);
   const [tail, setTail] = useState(500);
-  const { lines, error } = useLogStream(name, tail);
+  const [params] = useSearchParams();
+  const since = params.get("since");
+  const until = params.get("until");
+  const range = since && until ? { since, until } : null;
+  const { lines: allLines, error } = useLogStream(name, tail, range);
+  const [onlyErrors, setOnlyErrors] = useState(false);
+  const lines = useMemo(() => (onlyErrors ? errorLines(allLines) : allLines), [allLines, onlyErrors]);
   // The container: its API error (for example "No container") says why the log stops.
   const { error: containerError } = useQuery(containerQuery(name));
   const [query, setQuery] = useState("");
@@ -59,6 +67,7 @@ export function LogsPage() {
           onMove={move}
         />
         <span aria-hidden className="mx-1 h-5 w-px bg-border max-sm:hidden" />
+        <Toggle label="Errors only" pressed={onlyErrors} onChange={setOnlyErrors} />
         <Toggle label="Only matches" pressed={onlyMatches} onChange={setOnlyMatches} />
         <Toggle label="Format JSON" pressed={pretty} onChange={setPretty} />
         <div className="ml-auto flex items-center gap-2">
@@ -84,6 +93,14 @@ export function LogsPage() {
           </Button>
         </div>
       </div>
+      {range && (
+        <p className="text-sm text-muted-foreground">
+          Lines from {formatTime(range.since)} to {formatTime(range.until)}.{" "}
+          <Link className="underline" to={containerLogsPath(name)}>
+            Show the live log
+          </Link>
+        </p>
+      )}
       <FormError error={containerError ?? download.error ?? error} />
       <LogView
         lines={onlyMatches && query ? matches : lines}

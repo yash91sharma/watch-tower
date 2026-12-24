@@ -8,8 +8,21 @@ import { appendLines, type LogLine, parseLine } from "@/lib/logs";
 const STOPPED = "The log stream stopped. Reload the page to try again.";
 const RETRY_MS = 3000;
 
-export function useLogStream(name: string, tail: number): { lines: LogLine[]; error: string | null } {
-  const streamKey = `${name}:${String(tail)}`;
+/** A time window: only the lines from `since` to `until`, with no follow. */
+export interface LogWindow {
+  since: string;
+  until: string;
+}
+
+export function useLogStream(
+  name: string,
+  tail: number,
+  range: LogWindow | null = null,
+): { lines: LogLine[]; error: string | null } {
+  const query = range
+    ? `tail=${String(tail)}&follow=false&since=${encodeURIComponent(range.since)}&until=${encodeURIComponent(range.until)}`
+    : `tail=${String(tail)}`;
+  const streamKey = `${name}:${query}`;
   const [state, setState] = useState<{ key: string; lines: LogLine[]; error: string | null }>({
     key: streamKey,
     lines: [],
@@ -17,7 +30,7 @@ export function useLogStream(name: string, tail: number): { lines: LogLine[]; er
   });
 
   useEffect(() => {
-    const url = `/api/containers/${encodeURIComponent(name)}/logs?tail=${String(tail)}`;
+    const url = `/api/containers/${encodeURIComponent(name)}/logs?${query}`;
     let conn: SseConnection | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
@@ -89,7 +102,7 @@ export function useLogStream(name: string, tail: number): { lines: LogLine[]; er
       conn?.close();
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [name, tail, streamKey]);
+  }, [name, query, streamKey]);
 
   return state.key === streamKey ? { lines: state.lines, error: state.error } : { lines: [], error: null };
 }

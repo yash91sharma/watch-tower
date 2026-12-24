@@ -94,9 +94,16 @@ class DockerApi(Protocol):
         ...
 
     def logs(
-        self, container_id: str, tail: int | None, since: datetime | None, follow: bool
+        self,
+        container_id: str,
+        tail: int | None,
+        since: datetime | None,
+        follow: bool,
+        until: datetime | None = None,
     ) -> AsyncGenerator[LogLine]:
-        """Log lines, with timestamps. tail None: all lines. follow: wait for new lines."""
+        """Log lines, with timestamps. tail None: all lines. follow: wait for new lines.
+        since and until: only the lines from `since` to `until` (both included).
+        """
         ...
 
     async def close(self) -> None: ...

@@ -134,3 +134,19 @@ async def test_traefik_writes_json_access_lines(client: DockerClient) -> None:
         assert data["Duration"] > 0
         assert data["ClientHost"]
         assert data["RouterName"]
+
+
+async def test_until_gives_the_lines_up_to_that_time(client: DockerClient) -> None:
+    """Docker has the time in ns, WT in µs. So `until` is the line time + 1 µs."""
+    last = timed(await read(client, "wt_test_healthy", tail=3, since=None))
+    time = last[-2][0]
+    until = time + timedelta(microseconds=1)
+
+    lines = [
+        (line.time, line.text)
+        async for line in client.logs(
+            "wt_test_healthy", tail=None, since=time, follow=False, until=until
+        )
+    ]
+
+    assert lines == [last[-2]]

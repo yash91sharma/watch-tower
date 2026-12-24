@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated
 
@@ -26,8 +27,9 @@ from wt.api.sse import (
 from wt.bus import Topic
 from wt.context import AppContext
 from wt.docker.inventory import LiveContainer
-from wt.docker.logs import LogLine
+from wt.docker.logs import LogLine, Stream
 from wt.docker.types import ContainerNotFoundError, DockerUnavailableError
+from wt.logs.levels import Level, line_level
 
 # The same tag as the other container routes.
 router = APIRouter(prefix="/containers", tags=["containers"])
@@ -38,8 +40,22 @@ TOO_MANY_STREAMS = "Too many log streams"
 _DOWNLOAD_CHUNK_BYTES = 16_384
 
 
-# Docker log line -> JSON.
-_LOG_LINE = TypeAdapter(LogLine)
+@dataclass(frozen=True)
+class LogEntry:
+    """A log line for the browser. level: WT finds it in the text (None: no level)."""
+
+    time: datetime | None
+    stream: Stream
+    text: str
+    level: Level | None
+
+
+def log_entry(line: LogLine) -> LogEntry:
+    return LogEntry(line.time, line.stream, line.text, line_level(line.text))
+
+
+# Log entry -> JSON.
+_LOG_ENTRY = TypeAdapter(LogEntry)
 
 
 async def _log_lines(
@@ -48,6 +64,7 @@ async def _log_lines(
     tail: int | None,
     since: datetime | None,
     follow: bool,
+    until: datetime | None = None,
 ) -> AsyncGenerator[LogLine]:
     """The log lines of a container. Use it with aclosing: when the client goes, WT closes
     the Docker stream, then the Docker client.
@@ -61,7 +78,7 @@ async def _log_lines(
         # Subscribe before the Docker call, so that no change is lost.
         with ctx.bus.subscribe([Topic.CONTAINER]) as changes:
             async with aclosing(
-                docker.logs(live.docker_id, tail, since, follow)
+                docker.logs(live.docker_id, tail, since, follow, until)
             ) as lines:
                 async for line in lines:
                     yield line
@@ -75,8 +92,8 @@ async def _log_lines(
 @router.get(
     "/{name}/logs",
     response_class=StreamingResponse,
-    response_model=LogLine,
-    responses=sse_doc(LogLine),
+    response_model=LogEntry,
+    responses=sse_doc(LogEntry),
 )
 async def container_logs(
     name: str,
@@ -85,9 +102,11 @@ async def container_logs(
     tail: Annotated[int, Query(ge=0, le=MAX_TAIL)] = 500,
     follow: bool = True,
     since: datetime | None = None,
+    until: datetime | None = None,
     wt_browser: BrowserCookie = None,
 ) -> StreamingResponse:
-    """The log as SSE: one event per line, {time, stream, text}.
+    """The log as SSE: one event per line, {time, stream, text, level}. With `until`,
+    use follow=false: the lines from `since` to `until`.
 
     When the client goes or the session ends, WT stops the Docker log stream.
     """
@@ -108,7 +127,7 @@ async def container_logs(
         try:
             with ctx.bus.subscribe([Topic.AUTH]) as auth_sub:
                 async with aclosing(
-                    _log_lines(ctx, live, tail, since, follow)
+                    _log_lines(ctx, live, tail, since, follow, until)
                 ) as lines:
                     next_line: asyncio.Task[LogLine] = asyncio.create_task(
                         _next_line(lines)
@@ -134,7 +153,11 @@ async def container_logs(
                                         f"event: error\ndata: {json.dumps(str(error))}\n\n"
                                     ).encode()
                                     return
-                                yield b"data: " + _LOG_LINE.dump_json(line) + b"\n\n"
+                                yield (
+                                    b"data: "
+                                    + _LOG_ENTRY.dump_json(log_entry(line))
+                                    + b"\n\n"
+                                )
                                 next_line = asyncio.create_task(_next_line(lines))
                             if next_auth in done:
                                 message = next_auth.result()

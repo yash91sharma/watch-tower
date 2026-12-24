@@ -218,3 +218,39 @@ test("on a touch screen, the tail select is large enough to tap", async () => {
 
   expect(screen.getByLabelText("Tail")).toHaveClass("pointer-coarse:h-11");
 });
+
+test("Errors only shows only the error and fatal lines", async () => {
+  const user = userEvent.setup();
+  renderRoute("/containers/web/logs");
+  await screen.findByRole("heading", { level: 1, name: "Logs: web" });
+  await waitFor(() => {
+    expect(logStream()).toBeDefined();
+  });
+  act(() => {
+    logStream()?.emit("message", { time: null, stream: "stdout", text: "ok", level: "info" });
+    logStream()?.emit("message", { time: null, stream: "stdout", text: "boom", level: "error" });
+    logStream()?.emit("message", { time: null, stream: "stderr", text: "plain", level: null });
+    logStream()?.emit("message", { time: null, stream: "stdout", text: "dead", level: "fatal" });
+  });
+  await screen.findByText("dead");
+
+  await user.click(screen.getByRole("button", { name: "Errors only" }));
+
+  expect(rows()).toEqual(["boom", "dead"]);
+  expect(screen.getByRole("button", { name: "Errors only" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a time window in the URL reads only those lines, with no follow", async () => {
+  const since = "2026-12-23T10:00:00Z";
+  const until = "2026-12-23T10:10:00Z";
+  renderRoute(`/containers/web/logs?since=${since}&until=${until}`);
+  await screen.findByRole("heading", { level: 1, name: "Logs: web" });
+
+  await waitFor(() => {
+    expect(logStream()?.url).toBe(
+      `/api/containers/web/logs?tail=500&follow=false&since=${encodeURIComponent(since)}&until=${encodeURIComponent(until)}`,
+    );
+  });
+  expect(screen.getByText(/^Lines from/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Show the live log" })).toHaveAttribute("href", "/containers/web/logs");
+});

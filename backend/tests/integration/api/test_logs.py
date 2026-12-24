@@ -59,8 +59,18 @@ async def test_tail_and_stream_fields(
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     assert events(response.text) == [
-        {"time": "2026-01-01T00:00:02Z", "stream": "stdout", "text": "line 2"},
-        {"time": "2026-01-01T00:00:03Z", "stream": "stdout", "text": "line 3"},
+        {
+            "time": "2026-01-01T00:00:02Z",
+            "stream": "stdout",
+            "text": "line 2",
+            "level": None,
+        },
+        {
+            "time": "2026-01-01T00:00:03Z",
+            "stream": "stdout",
+            "text": "line 3",
+            "level": None,
+        },
     ]
     assert fake.closed is True
 
@@ -87,6 +97,32 @@ async def test_default_tail_and_since(
     ]
     assert all_lines[1]["stream"] == "stderr"
     assert [item["text"] for item in since] == ["line 2", "line 3"]
+
+
+async def test_each_line_has_its_level(
+    fake: FakeDocker, user_client: httpx.AsyncClient
+) -> None:
+    time = datetime(2026, 1, 1, 0, 0, 5, tzinfo=UTC)
+    fake.log_lines["web"] = [
+        LogLine(time, "stdout", "ERROR: db down"),
+        LogLine(time, "stderr", '{"level": "warn", "msg": "slow"}'),
+        LogLine(time, "stderr", "no level here"),
+    ]
+
+    response = await user_client.get("/api/containers/web/logs?follow=false")
+
+    assert [item["level"] for item in events(response.text)] == ["error", "warn", None]
+
+
+async def test_until_gives_the_lines_up_to_that_time(
+    fake: FakeDocker, user_client: httpx.AsyncClient
+) -> None:
+    response = await user_client.get(
+        "/api/containers/web/logs?follow=false"
+        "&since=2026-01-01T00:00:01Z&until=2026-01-01T00:00:02Z"
+    )
+
+    assert [item["text"] for item in events(response.text)] == ["line 1", "line 2"]
 
 
 @pytest.mark.parametrize("tail", ["-1", "10001", "x"])

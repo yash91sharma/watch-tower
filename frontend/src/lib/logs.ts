@@ -12,6 +12,11 @@ export function parseLine(data: string, id: number): LogLine {
   return { ...(JSON.parse(data) as LogLineEvent), id };
 }
 
+/** The lines with the level error or fatal (the API gives the level). */
+export function errorLines(lines: LogLine[]): LogLine[] {
+  return lines.filter((line) => line.level === "error" || line.level === "fatal");
+}
+
 export function appendLines(lines: LogLine[], newLines: LogLine[]): LogLine[] {
   const all = lines.concat(newLines);
   return all.length > MAX_LINES ? all.slice(-MAX_LINES) : all;

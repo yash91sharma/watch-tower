@@ -2394,7 +2394,7 @@
           "containers"
         ],
         "summary": "Container Logs",
-        "description": "The log as SSE: one event per line, {time, stream, text}.\n\nWhen the client goes or the session ends, WT stops the Docker log stream.",
+        "description": "The log as SSE: one event per line, {time, stream, text, level}. With `until`,\nuse follow=false: the lines from `since` to `until`.\n\nWhen the client goes or the session ends, WT stops the Docker log stream.",
         "operationId": "container_logs_api_containers__name__logs_get",
         "parameters": [
           {
@@ -2446,6 +2446,23 @@
             }
           },
           {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
             "name": "wt_browser",
             "in": "cookie",
             "required": false,
@@ -2468,7 +2485,7 @@
             "content": {
               "text/event-stream": {
                 "schema": {
-                  "$ref": "#/components/schemas/LogLine"
+                  "$ref": "#/components/schemas/LogEntry"
                 }
               }
             }
@@ -4595,6 +4612,18 @@
         ],
         "title": "KeepaliveOut"
       },
+      "Level": {
+        "type": "string",
+        "enum": [
+          "error",
+          "warn",
+          "info",
+          "debug",
+          "trace",
+          "fatal"
+        ],
+        "title": "Level"
+      },
       "LlmTestIn": {
         "properties": {
           "llm_url": {
@@ -4638,7 +4667,7 @@
         ],
         "title": "LlmTestOut"
       },
-      "LogLine": {
+      "LogEntry": {
         "properties": {
           "time": {
             "anyOf": [
@@ -4663,15 +4692,27 @@
           "text": {
             "type": "string",
             "title": "Text"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Level"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "required": [
           "time",
           "stream",
-          "text"
+          "text",
+          "level"
         ],
-        "title": "LogLine"
+        "title": "LogEntry",
+        "description": "A log line for the browser. level: WT finds it in the text (None: no level)."
       },
       "LoginIn": {
         "properties": {

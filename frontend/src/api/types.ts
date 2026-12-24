@@ -50,4 +50,4 @@ export type Range = Schemas["RangeOut"];
 export type RangeKey = Range["key"];
 export type DockerEvent = Schemas["DockerEvent"];
 export type MetricsEvent = Schemas["MetricsEvent"];
-export type LogLineEvent = Schemas["LogLine"];
+export type LogLineEvent = Schemas["LogEntry"];

@@ -2,6 +2,7 @@
 // The bar above the log shows "Live", or "Paused" and the number of new lines since the pause.
 // Search: the matches of the query are marked, and the current match line is shown.
 // Pretty: JSON object lines show formatted (rows have their own height).
+// Colors: error and fatal lines are red, warnings amber (the API gives the level).
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
@@ -124,7 +125,8 @@ export function LogView({
                 className={cn(
                   "absolute top-0 left-0 w-full px-2 leading-5 break-all whitespace-pre-wrap",
                   item.index % 2 === 1 && "bg-muted/60",
-                  line.stream === "stderr" && "text-destructive",
+                  (line.level === "error" || line.level === "fatal") && "text-destructive",
+                  line.level === "warn" && "text-warning",
                   line.id === currentId && "bg-accent",
                 )}
                 style={{ transform: `translateY(${String(item.start)}px)` }}

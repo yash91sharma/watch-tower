@@ -85,12 +85,19 @@ class FakeDocker:
             yield event
 
     async def logs(
-        self, container_id: str, tail: int | None, since: datetime | None, follow: bool
+        self,
+        container_id: str,
+        tail: int | None,
+        since: datetime | None,
+        follow: bool,
+        until: datetime | None = None,
     ) -> AsyncGenerator[LogLine]:
         info = await self.inspect(container_id)
         lines = self.log_lines.get(info.name, [])
         if since is not None:
             lines = [line for line in lines if line.time is None or line.time >= since]
+        if until is not None:
+            lines = [line for line in lines if line.time is None or line.time <= until]
         if tail is not None:
             lines = lines[-tail:] if tail else []
         for line in lines:

@@ -678,7 +678,8 @@ export interface paths {
         };
         /**
          * Container Logs
-         * @description The log as SSE: one event per line, {time, stream, text}.
+         * @description The log as SSE: one event per line, {time, stream, text, level}. With `until`,
+         *     use follow=false: the lines from `since` to `until`.
          *
          *     When the client goes or the session ends, WT stops the Docker log stream.
          */
@@ -1355,6 +1356,11 @@ export interface components {
              */
             idle_timeout_seconds: number;
         };
+        /**
+         * Level
+         * @enum {string}
+         */
+        Level: "error" | "warn" | "info" | "debug" | "trace" | "fatal";
         /** LlmTestIn */
         LlmTestIn: {
             /** Llm Url */
@@ -1367,8 +1373,11 @@ export interface components {
             /** Latency Ms */
             latency_ms: number;
         };
-        /** LogLine */
-        LogLine: {
+        /**
+         * LogEntry
+         * @description A log line for the browser. level: WT finds it in the text (None: no level).
+         */
+        LogEntry: {
             /** Time */
             time: string | null;
             /**
@@ -1378,6 +1387,7 @@ export interface components {
             stream: "stdout" | "stderr";
             /** Text */
             text: string;
+            level: components["schemas"]["Level"] | null;
         };
         /** LoginIn */
         LoginIn: {
@@ -3559,6 +3569,7 @@ export interface operations {
                 tail?: number;
                 follow?: boolean;
                 since?: string | null;
+                until?: string | null;
             };
             header?: never;
             path: {
@@ -3576,7 +3587,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/event-stream": components["schemas"]["LogLine"];
+                    "text/event-stream": components["schemas"]["LogEntry"];
                 };
             };
             /** @description Validation error */

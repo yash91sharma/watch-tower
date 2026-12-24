@@ -59,4 +59,4 @@ def test_the_sse_routes_document_the_event_data() -> None:
         "MetricsEvent",
         "NotificationEvent",
     }
-    assert _event_models(schema, "/api/containers/{name}/logs") == {"LogLine"}
+    assert _event_models(schema, "/api/containers/{name}/logs") == {"LogEntry"}

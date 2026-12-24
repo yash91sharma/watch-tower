@@ -6,7 +6,7 @@ import { LogView } from "@/components/containers/LogView";
 import type { LogLine } from "@/lib/logs";
 
 function lines(count: number, stream: LogLine["stream"] = "stdout"): LogLine[] {
-  return Array.from({ length: count }, (_, id) => ({ id, time: null, stream, text: `line ${String(id)}` }));
+  return Array.from({ length: count }, (_, id) => ({ id, time: null, stream, text: `line ${String(id)}`, level: null }));
 }
 
 // TanStack Virtual reads the size of the scroll element (client size) and of each row
@@ -34,11 +34,24 @@ function fakeScroll(element: HTMLElement) {
   });
 }
 
-test("the view shows the lines, stderr in another color", () => {
-  render(<LogView lines={[...lines(1), { id: 1, time: null, stream: "stderr", text: "boom" }]} />);
+test("the view shows error lines in red and warnings in amber, not stderr", () => {
+  render(
+    <LogView
+      lines={[
+        ...lines(1),
+        { id: 1, time: null, stream: "stderr", text: "stderr info", level: "info" },
+        { id: 2, time: null, stream: "stdout", text: "boom", level: "error" },
+        { id: 3, time: null, stream: "stdout", text: "dead", level: "fatal" },
+        { id: 4, time: null, stream: "stdout", text: "slow", level: "warn" },
+      ]}
+    />,
+  );
 
   expect(screen.getByText("line 0")).not.toHaveClass("text-destructive");
+  expect(screen.getByText("stderr info")).not.toHaveClass("text-destructive");
   expect(screen.getByText("boom")).toHaveClass("text-destructive");
+  expect(screen.getByText("dead")).toHaveClass("text-destructive");
+  expect(screen.getByText("slow")).toHaveClass("text-warning");
 });
 
 test("follow mode scrolls to the end when new lines come", () => {
@@ -121,7 +134,7 @@ test("the query is marked in the lines, and the current match line has a color",
 });
 
 test("pretty shows JSON object lines formatted", () => {
-  const json: LogLine = { id: 0, time: null, stream: "stdout", text: '{"level":"info"}' };
+  const json: LogLine = { id: 0, time: null, stream: "stdout", text: '{"level":"info"}', level: "info" };
 
   const { rerender } = render(<LogView lines={[json]} />);
   expect(screen.getByRole("log")).toHaveTextContent('{"level":"info"}');

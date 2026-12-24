@@ -101,7 +101,12 @@ class DockerClient:
                 await self._docker.events.stop()
 
     async def logs(
-        self, container_id: str, tail: int | None, since: datetime | None, follow: bool
+        self,
+        container_id: str,
+        tail: int | None,
+        since: datetime | None,
+        follow: bool,
+        until: datetime | None = None,
     ) -> AsyncGenerator[LogLine]:
         info = await self.inspect(container_id)
         params: dict[str, str | int] = {
@@ -113,6 +118,8 @@ class DockerClient:
         }
         if since is not None:
             params["since"] = f"{since.timestamp():.6f}"
+        if until is not None:
+            params["until"] = f"{until.timestamp():.6f}"
         decoder = LogDecoder(tty=info.tty)
         # aiodocker drops the stream type of each line, so WT reads the raw response.
         query = self._docker._query(  # pyright: ignore[reportPrivateUsage]

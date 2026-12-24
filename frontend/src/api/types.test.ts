@@ -11,5 +11,10 @@ test("the query and body types follow the API schema", () => {
 test("the SSE data types come from the API schema", () => {
   expectTypeOf<DockerEvent>().toEqualTypeOf<{ connected: boolean }>();
   expectTypeOf<MetricsEvent>().toEqualTypeOf<{ kind: "current" | "history" }>();
-  expectTypeOf<LogLineEvent>().toEqualTypeOf<{ time: string | null; stream: "stdout" | "stderr"; text: string }>();
+  expectTypeOf<LogLineEvent>().toEqualTypeOf<{
+    time: string | null;
+    stream: "stdout" | "stderr";
+    text: string;
+    level: "error" | "warn" | "info" | "debug" | "trace" | "fatal" | null;
+  }>();
 });
