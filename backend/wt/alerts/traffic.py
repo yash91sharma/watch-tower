@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from wt.alerts.detect import alert_key
-from wt.alerts.presets import AlertPreset
+from wt.alerts.presets import AlertPreset, AlertPresetOut
 from wt.db.models import AlertKind, Container, Severity
 from wt.logs.counts import Counts, format_ms, percentile
 
@@ -61,6 +61,36 @@ TRAFFIC_RULES: dict[Literal["low", "medium", "high"], TrafficRules] = {
     "medium": TrafficRules(10, 20, 3, 3, 1000, 5000, 20, 50, 5),
     "high": TrafficRules(5, 10, 2, 2, 500, 3000, 10, 20, 3),
 }
+
+
+def _preset_text(lead: str, rules: TrafficRules) -> str:
+    return (
+        f"{lead} in {WINDOW_MINUTES} min: {rules.error_percent:g}% server errors"
+        f" ({rules.min_requests} requests or more), p95 {rules.slow_factor:g}× normal"
+        f" and at least {format_ms(rules.slow_min_ms)}, {rules.error_lines} error lines,"
+        f" {rules.failed_logins} failed logins."
+    )
+
+
+# The options of the setting "Traffic and log alerts", made from the rules.
+TRAFFIC_PRESETS: tuple[AlertPresetOut, ...] = (
+    AlertPresetOut(key="off", label="Off", description="No traffic or log alerts."),
+    AlertPresetOut(
+        key="low",
+        label="Low",
+        description=_preset_text("Alerts only on large problems", TRAFFIC_RULES["low"]),
+    ),
+    AlertPresetOut(
+        key="medium",
+        label="Medium",
+        description=_preset_text("Balanced alerts", TRAFFIC_RULES["medium"]),
+    ),
+    AlertPresetOut(
+        key="high",
+        label="High",
+        description=_preset_text("Sensitive alerts", TRAFFIC_RULES["high"]),
+    ),
+)
 
 
 def traffic_rules(preset: AlertPreset) -> TrafficRules | None:

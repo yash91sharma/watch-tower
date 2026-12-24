@@ -116,6 +116,13 @@ export function settingsOut(): SettingsOut {
       { key: "medium", label: "Medium", description: "Balanced home-lab alerts." },
       { key: "high", label: "High", description: "Sensitive alerts." },
     ],
+    traffic_presets: [
+      { key: "off", label: "Off", description: "No traffic or log alerts." },
+      { key: "low", label: "Low", description: "Alerts only on large problems." },
+      { key: "medium", label: "Medium", description: "Balanced alerts." },
+      { key: "high", label: "High", description: "Sensitive alerts." },
+    ],
+    access_log: "No access log found. See the README.",
     uptime_intervals: [
       { minutes: 30, label: "30 min" },
       { minutes: 60, label: "1 h" },

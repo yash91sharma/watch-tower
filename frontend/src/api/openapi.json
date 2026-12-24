@@ -6748,6 +6748,17 @@
             "type": "array",
             "title": "Alert Presets"
           },
+          "traffic_presets": {
+            "items": {
+              "$ref": "#/components/schemas/AlertPresetOut"
+            },
+            "type": "array",
+            "title": "Traffic Presets"
+          },
+          "access_log": {
+            "type": "string",
+            "title": "Access Log"
+          },
           "uptime_intervals": {
             "items": {
               "$ref": "#/components/schemas/UptimeIntervalOut"
@@ -6762,6 +6773,8 @@
           "secrets",
           "metrics_intervals",
           "alert_presets",
+          "traffic_presets",
+          "access_log",
           "uptime_intervals"
         ],
         "title": "SettingsOut"

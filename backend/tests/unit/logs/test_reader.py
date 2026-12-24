@@ -173,6 +173,7 @@ async def test_requests_from_the_traefik_access_log(
     assert samples(db_engine)["traefik", at(0)].lines == 5
     assert reader.unknown_hosts() == ["other-app"]
     assert reader.last_access_line == at(8)
+    assert reader.access_source == "traefik"
     assert reader.failed_logins("app") == [
         FailedLogin(at(8), "203.0.113.7", "POST /login")
     ]
@@ -300,3 +301,39 @@ async def test_a_docker_error_skips_the_read(
     await collect_at(reader, clock, 65)
 
     assert samples(db_engine) == {}
+
+
+async def test_the_access_log_status(
+    docker: FakeDocker, reader: LogReader, clock: FakeClock
+) -> None:
+    clock.set(at(0))
+    assert reader.access_log_label() == "No access log found. See the README."
+
+    docker.log_lines["traefik"] = [
+        access(5, "photos", 200),
+        access(6, "photos", 200),
+        *(access(7, f"host-{index}", 200) for index in range(7)),
+    ]
+    await collect_at(reader, clock, 65)
+
+    assert reader.access_log_label() == (
+        "Access log: found in traefik. 2 requests in the last hour. Not matched to a "
+        "container: host-0, host-1, host-2, host-3, host-4 and 2 more."
+    )
+
+    # No access line in the last hour.
+    docker.log_lines["traefik"] = []
+    await collect_at(reader, clock, 7 + 3601)
+    assert reader.access_log_label() == "No access log found. See the README."
+
+
+async def test_the_access_log_status_with_all_hosts_matched(
+    docker: FakeDocker, reader: LogReader, clock: FakeClock
+) -> None:
+    docker.log_lines["traefik"] = [access(5, "photos", 200)]
+
+    await collect_at(reader, clock, 65)
+
+    assert reader.access_log_label() == (
+        "Access log: found in traefik. 1 request in the last hour."
+    )

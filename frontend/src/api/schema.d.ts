@@ -2094,6 +2094,10 @@ export interface components {
             metrics_intervals: number[];
             /** Alert Presets */
             alert_presets: components["schemas"]["AlertPresetOut"][];
+            /** Traffic Presets */
+            traffic_presets: components["schemas"]["AlertPresetOut"][];
+            /** Access Log */
+            access_log: string;
             /** Uptime Intervals */
             uptime_intervals: components["schemas"]["UptimeIntervalOut"][];
         };

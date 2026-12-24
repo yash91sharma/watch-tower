@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
 
 from wt.alerts.presets import ALERT_PRESETS, AlertPresetOut
+from wt.alerts.traffic import TRAFFIC_PRESETS
 from wt.api.deps import Ctx
 from wt.api.errors import validation_error
 from wt.bus import Topic
@@ -22,6 +23,7 @@ from wt.config import (
     minutes_label,
     save_settings,
 )
+from wt.context import AppContext
 from wt.llm.client import LlmConnectionError, check_connection, https_error
 from wt.net import is_safe_outbound_url
 
@@ -51,6 +53,11 @@ class SettingsOut(BaseModel):
     metrics_intervals: list[int]
     # The presets that the admin can select for `alert_preset`.
     alert_presets: list[AlertPresetOut]
+    # The presets that the admin can select for `traffic_alert_preset`.
+    traffic_presets: list[AlertPresetOut]
+    # The status of the Traefik access log, for example "Access log: found in traefik.
+    # 1,204 requests in the last hour."
+    access_log: str
     # The values that the admin can select for `uptime_interval_minutes`, with labels.
     uptime_intervals: list[UptimeIntervalOut]
 
@@ -59,7 +66,8 @@ def _secret_state(value: object) -> SecretValue:
     return "not set" if value is None else "set"
 
 
-def settings_out(env: Env, values: Settings) -> SettingsOut:
+def settings_out(ctx: AppContext, values: Settings) -> SettingsOut:
+    env = ctx.env
     return SettingsOut(
         values=values,
         secrets=SecretState(
@@ -70,6 +78,8 @@ def settings_out(env: Env, values: Settings) -> SettingsOut:
         ),
         metrics_intervals=list(METRICS_INTERVALS),
         alert_presets=list(ALERT_PRESETS),
+        traffic_presets=list(TRAFFIC_PRESETS),
+        access_log=ctx.logs.access_log_label(),
         uptime_intervals=[
             UptimeIntervalOut(minutes=minutes, label=minutes_label(minutes))
             for minutes in UPTIME_INTERVALS
@@ -90,7 +100,7 @@ def llm_url_error(url: str | None, env: Env) -> str | None:
 
 @router.get("")
 def get_settings(ctx: Ctx) -> SettingsOut:
-    return settings_out(ctx.env, load_settings(ctx.engine))
+    return settings_out(ctx, load_settings(ctx.engine))
 
 
 class LlmTestIn(BaseModel):
@@ -112,7 +122,7 @@ def put_settings(values: Settings, ctx: Ctx) -> SettingsOut:
         raise validation_error((("body", "llm_url"), error))
     save_settings(ctx.engine, values)
     ctx.bus.publish(Topic.SETTINGS)
-    return settings_out(ctx.env, values)
+    return settings_out(ctx, values)
 
 
 @router.post("/llm/test")

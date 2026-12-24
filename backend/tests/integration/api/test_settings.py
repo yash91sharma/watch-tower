@@ -68,6 +68,36 @@ async def test_get_gives_defaults_and_secret_state(
         "medium",
         "high",
     ]
+    # The UI shows these texts in the traffic and log alert select.
+    assert body["traffic_presets"] == [
+        {"key": "off", "label": "Off", "description": "No traffic or log alerts."},
+        {
+            "key": "low",
+            "label": "Low",
+            "description": (
+                "Alerts only on large problems in 10 min: 20% server errors (30"
+                " requests or more), p95 5× normal and at least 3.0 s, 50 error lines,"
+                " 100 failed logins."
+            ),
+        },
+        {
+            "key": "medium",
+            "label": "Medium",
+            "description": (
+                "Balanced alerts in 10 min: 10% server errors (20 requests or more),"
+                " p95 3× normal and at least 1.0 s, 20 error lines, 50 failed logins."
+            ),
+        },
+        {
+            "key": "high",
+            "label": "High",
+            "description": (
+                "Sensitive alerts in 10 min: 5% server errors (10 requests or more),"
+                " p95 2× normal and at least 500 ms, 10 error lines, 20 failed logins."
+            ),
+        },
+    ]
+    assert body["access_log"] == "No access log found. See the README."
     assert body["secrets"] == {
         "github_token": "not set",
         "push_token": "not set",

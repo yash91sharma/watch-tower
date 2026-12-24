@@ -57,6 +57,9 @@ _SINCE_STEP = timedelta(microseconds=1)
 # WT keeps the failed logins (with the client IP address) this long, for the alert text.
 FAILED_LOGIN_AGE = timedelta(minutes=15)
 _MAX_FAILED_LOGINS = 1000
+NO_ACCESS_LOG = "No access log found. See the README."
+# The most unknown hosts in the access log status.
+_MAX_HOSTS = 5
 # WT shows a backend host that it cannot find for this long.
 _UNKNOWN_HOST_AGE = timedelta(hours=1)
 
@@ -112,6 +115,8 @@ class LogReader:
         self._unknown_hosts: dict[str, datetime] = {}
         # The time of the last Traefik access line. None: WT saw no access line.
         self.last_access_line: datetime | None = None
+        # The container of the last access line.
+        self.access_source: str | None = None
 
     def failed_logins(self, name: str) -> list[FailedLogin]:
         """The failed logins of the last 15 minutes of a container, oldest first."""
@@ -126,6 +131,34 @@ class LogReader:
         return sorted(
             host for host, time in self._unknown_hosts.items() if time > start
         )
+
+    def access_log_label(self) -> str:
+        """The access log status for Settings. "Found" needs an access line in the last
+        hour.
+        """
+        start = clock.now() - _UNKNOWN_HOST_AGE
+        if self.last_access_line is None or self.last_access_line <= start:
+            return NO_ACCESS_LOG
+        with Session(self._engine) as session:
+            requests = session.exec(
+                select(func.coalesce(func.sum(LogSample.requests), 0)).where(
+                    LogSample.tier == MetricTier.MINUTE, col(LogSample.time) >= start
+                )
+            ).one()
+        label = (
+            f"Access log: found in {self.access_source}. "
+            f"{requests:,} {'request' if requests == 1 else 'requests'} in the last hour."
+        )
+        hosts = self.unknown_hosts()
+        if hosts:
+            names = ", ".join(hosts[:_MAX_HOSTS])
+            more = (
+                f" and {len(hosts) - _MAX_HOSTS} more"
+                if len(hosts) > _MAX_HOSTS
+                else ""
+            )
+            label += f" Not matched to a container: {names}{more}."
+        return label
 
     async def collect(self) -> None:
         """Read the new lines of all containers, then save the minutes that are over."""
@@ -184,7 +217,7 @@ class LogReader:
             if is_error(level):
                 minute.add_error(ErrorSource.LOG, error_text(text))
             if traefik:
-                self._add_access_line(text, time, book)
+                self._add_access_line(info.name, text, time, book)
         if lines:
             self._last_line[info.name] = lines[-1][0]
         return True
@@ -193,11 +226,14 @@ class LogReader:
         start = max(_minute_start(time), self._saved_until)
         return self._open.setdefault((name, start), _Minute())
 
-    def _add_access_line(self, text: str, time: datetime, book: AddressBook) -> None:
+    def _add_access_line(
+        self, source: str, text: str, time: datetime, book: AddressBook
+    ) -> None:
         request = parse_access_line(text, time)
         if request is None:
             return
         self.last_access_line = time
+        self.access_source = source
         name = book.container(request.host)
         if name is None:
             self._unknown_hosts[request.host] = time
