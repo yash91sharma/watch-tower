@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 
 import { useSession, withSessionRequest } from "../../helpers/admin";
-import { changeSettings } from "../../helpers/settings";
+import { changeSettings, expandSettings } from "../../helpers/settings";
 
 const MODES = ["light", "dark"] as const;
 
@@ -41,17 +41,18 @@ for (const colorScheme of MODES) {
 test.describe("logged in", () => {
   useSession();
 
-  // Keep screenshots deterministic regardless of host disk/CPU alerts or prior notifications.
+  // Keep screenshots deterministic regardless of host disk/CPU alerts, traffic and log alerts, or prior
+  // notifications.
   test.beforeAll(async ({ browser }) => {
     await withSessionRequest(browser, async (request) => {
-      await changeSettings(request, { alert_preset: "off" });
+      await changeSettings(request, { alert_preset: "off", traffic_alert_preset: "off" });
       await request.delete("/api/notifications");
     });
   });
 
   test.afterAll(async ({ browser }) => {
     await withSessionRequest(browser, async (request) => {
-      await changeSettings(request, { alert_preset: "medium" });
+      await changeSettings(request, { alert_preset: "medium", traffic_alert_preset: "medium" });
     });
   });
 
@@ -88,16 +89,19 @@ test.describe("logged in", () => {
       await open(page, "/containers/wt_test_e2e_healthy", "wt_test_e2e_healthy", colorScheme);
       const events = page.getByRole("region", { name: "Events (last 30 days)" });
       const resources = page.getByRole("region", { name: "Resources" });
+      // The time axis of the error lines chart changes at each run.
+      const errors = page.getByRole("region", { name: "Errors", exact: true });
       await expect(resources.getByRole("heading", { name: "CPU" })).toBeVisible();
 
       await expect(page).toHaveScreenshot(`container-${colorScheme}.png`, {
         fullPage: true,
-        mask: [events, resources, sidebar(page), footer(page)],
+        mask: [events, resources, errors, sidebar(page), footer(page)],
       });
     });
 
     test(`settings, ${colorScheme}`, async ({ page }) => {
       await open(page, "/settings", "Settings", colorScheme);
+      await expandSettings(page);
 
       const stylePath = fileURLToPath(new URL("visual-settings.css", import.meta.url));
       await expect(page).toHaveScreenshot(`settings-${colorScheme}.png`, { fullPage: true, mask: [sidebar(page), footer(page)], stylePath });

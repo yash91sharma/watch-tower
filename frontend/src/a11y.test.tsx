@@ -2,13 +2,19 @@
 // Axe in the E2E tests (16.18) checks contrast and the rest in a real browser.
 import { screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 
 import { container, containerDetail, history, overview } from "@/test/fixtures";
 import { setDesktop } from "@/test/media";
 import { stubBrowserPasskeys } from "@/test/passkeys";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
+import { openSettingsSections } from "@/test/settings";
+
+// The Settings page opens its sections only on a click: open all of them first.
+beforeEach(() => {
+  openSettingsSections();
+});
 
 const ROLES = ["button", "link", "textbox", "searchbox", "checkbox", "combobox", "spinbutton"] as const;
 

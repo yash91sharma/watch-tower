@@ -3,6 +3,7 @@
 import { expect, test } from "@playwright/test";
 
 import { clearPushAfterAll, useSession } from "../../helpers/admin";
+import { expandSettings } from "../../helpers/settings";
 import {
   BASE_URL,
   clearPushSubscriptions,
@@ -71,6 +72,7 @@ test("enable and remove device in UI, send test, run script push paths and prune
   }, channel);
 
   await page.goto("/settings");
+  await expandSettings(page);
   const section = page.getByRole("region", { name: "Notifications" });
   await section.getByLabel("Device name").fill("Pixel 10 Pro");
   await section.getByRole("button", { name: "Enable on this device" }).click();
@@ -138,7 +140,7 @@ test("enable and remove device in UI, send test, run script push paths and prune
   ]);
 
   // Header Notification Bell shows both real notifications (not the test push), marks read and clears them.
-  const bell = page.getByRole("button", { name: /^Notifications/ });
+  const bell = page.getByRole("banner").getByRole("button", { name: /^Notifications/ });
   await bell.click();
   const inbox = page.getByRole("dialog", { name: "Notification history" });
   await expect(inbox.getByText("Backup failed")).toBeVisible();

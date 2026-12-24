@@ -1,12 +1,18 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { sha256Hex } from "@/lib/push";
 import { stubBrowserPush } from "@/test/push";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
+import { openSettingsSections } from "@/test/settings";
+
+// The Settings page opens its sections only on a click: open all of them first.
+beforeEach(() => {
+  openSettingsSections();
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();

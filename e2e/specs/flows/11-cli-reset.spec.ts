@@ -3,6 +3,7 @@
 import { expect, test } from "@playwright/test";
 
 import { setUp, useSession, withVirtualAuthenticator } from "../../helpers/admin";
+import { expandSettings } from "../../helpers/settings";
 import { BASE_URL, docker, restartWt, WT } from "../../helpers/stack";
 
 useSession();
@@ -14,6 +15,7 @@ test("reset-admin deletes passkeys and MCP tokens and a restart opens the setup 
 }) => {
   await withVirtualAuthenticator(context, page, async () => {
     await page.goto("/settings");
+    await expandSettings(page);
     const section = page.getByRole("region", { name: "Passkeys" });
     await section.getByLabel("Passkey name").fill("Reset Key");
     await section.getByRole("button", { name: "Add passkey" }).click();

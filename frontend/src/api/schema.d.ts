@@ -2086,6 +2086,36 @@ export interface components {
              */
             crash_wait_minutes: number;
         };
+        /**
+         * SettingsDefaultsOut
+         * @description The UI text of the default of each setting, for its help. For example "6 h".
+         */
+        SettingsDefaultsOut: {
+            /** Check Interval Hours */
+            check_interval_hours: string;
+            /** Restart Count */
+            restart_count: string;
+            /** Restart Window Minutes */
+            restart_window_minutes: string;
+            /** Llm Url */
+            llm_url: string;
+            /** Llm Model */
+            llm_model: string;
+            /** Metrics Interval Seconds */
+            metrics_interval_seconds: string;
+            /** Alert Preset */
+            alert_preset: string;
+            /** Traffic Alert Preset */
+            traffic_alert_preset: string;
+            /** Uptime Interval Minutes */
+            uptime_interval_minutes: string;
+            /** Uptime Failures */
+            uptime_failures: string;
+            /** Crash Alert */
+            crash_alert: string;
+            /** Crash Wait Minutes */
+            crash_wait_minutes: string;
+        };
         /** SettingsOut */
         SettingsOut: {
             values: components["schemas"]["Settings"];
@@ -2100,6 +2130,24 @@ export interface components {
             access_log: string;
             /** Uptime Intervals */
             uptime_intervals: components["schemas"]["UptimeIntervalOut"][];
+            defaults: components["schemas"]["SettingsDefaultsOut"];
+            summary: components["schemas"]["SettingsSummaryOut"];
+        };
+        /**
+         * SettingsSummaryOut
+         * @description The short summary of the saved values in the header of each Settings section.
+         */
+        SettingsSummaryOut: {
+            /** Alerts */
+            alerts: string;
+            /** Health */
+            health: string;
+            /** Checks */
+            checks: string;
+            /** Llm */
+            llm: string;
+            /** Backup */
+            backup: string;
         };
         /** SetupBeginIn */
         SetupBeginIn: {

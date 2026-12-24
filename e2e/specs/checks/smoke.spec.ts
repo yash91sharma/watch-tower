@@ -3,6 +3,7 @@
 import { expect, test } from "@playwright/test";
 
 import { useSession } from "../../helpers/admin";
+import { expandSettings } from "../../helpers/settings";
 
 test("the login page shows its form", async ({ page }) => {
   await page.goto("/login");
@@ -112,9 +113,10 @@ test.describe("logged in", () => {
 
   test("the settings page shows its form and export", async ({ page }) => {
     await page.goto("/settings");
+    await expandSettings(page);
 
-    await expect(page.getByLabel("Check interval (hours)")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Save" }).first()).toBeVisible();
+    await expect(page.getByLabel("Check interval (hours)", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save", exact: true }).first()).toBeVisible();
     await expect(page.getByRole("region", { name: "Export and import" })).toBeVisible();
   });
 

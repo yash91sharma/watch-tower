@@ -6,6 +6,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
 import { clearMcpTokensAfterAll, logIn, useSession } from "../../helpers/admin";
+import { expandSettings } from "../../helpers/settings";
 import { BASE_URL, clearMcpTokens, docker, restartWt, WT } from "../../helpers/stack";
 
 useSession();
@@ -70,6 +71,7 @@ test("full MCP CUJs across Settings UI, Traefik HTTPS, internal Docker net, and 
   try {
     // CUJ 1: Default-off state and unauthenticated / transport security checks.
     await page.goto("/settings");
+    await expandSettings(page);
     const mcpSection = page.getByRole("region", { name: "MCP" });
     await expect(mcpSection.getByText(`${BASE_URL}/mcp`)).toBeVisible();
     await expect(mcpSection.getByText(/No MCP tokens yet/)).toBeVisible();

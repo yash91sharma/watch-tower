@@ -11,6 +11,8 @@ import { InlineAddForm, SettingsItemRow } from "@/components/settings/SettingsLi
 import { CheckboxField } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
 import { QueryPending } from "@/components/ui/QueryPending";
+import { PART_HELP } from "@/components/settings/settingsHelp";
+import { HelpButton } from "@/components/ui/HelpButton";
 import { Section } from "@/components/ui/Section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +21,7 @@ export function McpTokens() {
   const tokens = useQuery(mcpTokensQuery);
 
   return (
-    <Section title="MCP" className="space-y-3">
+    <Section title="MCP" level={3} help={<HelpButton title="MCP" help={PART_HELP.mcp} />} className="space-y-3">
       {tokens.data === undefined ? <QueryPending error={tokens.error} /> : <McpTokensBody state={tokens.data} />}
     </Section>
   );

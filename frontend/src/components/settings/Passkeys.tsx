@@ -12,6 +12,8 @@ import { InlineAddForm, SettingsItemRow } from "@/components/settings/SettingsLi
 import { CheckboxField } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
 import { QueryPending } from "@/components/ui/QueryPending";
+import { PART_HELP } from "@/components/settings/settingsHelp";
+import { HelpButton } from "@/components/ui/HelpButton";
 import { Section } from "@/components/ui/Section";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -35,7 +37,7 @@ export function Passkeys() {
   const supported = usePasskeySupported();
 
   return (
-    <Section title="Passkeys" className="space-y-3">
+    <Section title="Passkeys" level={3} help={<HelpButton title="Passkeys" help={PART_HELP.passkeys} />} className="space-y-3">
       {passkeys.data === undefined || supported === undefined ? (
         <QueryPending error={passkeys.error} />
       ) : (

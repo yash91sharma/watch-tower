@@ -45,3 +45,38 @@ export function useCollapsed(key: string, open?: string | null) {
     },
   };
 }
+
+/**
+ * The expanded labels of a page where all groups start collapsed (for example the Settings page),
+ * and the functions that expand or collapse them.
+ */
+export function useExpanded(key: string) {
+  const [expanded, setExpanded] = useState(() => new Set(read(key)));
+
+  function save(next: Iterable<string>) {
+    const set = new Set(next);
+    writeStored(key, JSON.stringify([...set]));
+    setExpanded(set);
+  }
+
+  return {
+    isOpen: (label: string) => expanded.has(label),
+    toggle: (label: string) => {
+      const next = new Set(expanded);
+      if (next.has(label)) next.delete(label);
+      else next.add(label);
+      save(next);
+    },
+    /** Expands `labels` and keeps the open ones open. */
+    open: (labels: Iterable<string>) => {
+      save([...expanded, ...labels]);
+    },
+    /** Expands all the groups of the page. `labels` are the labels of all its groups. */
+    expandAll: (labels: string[]) => {
+      save(labels);
+    },
+    collapseAll: () => {
+      save([]);
+    },
+  };
+}

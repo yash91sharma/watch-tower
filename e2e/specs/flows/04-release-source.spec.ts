@@ -28,7 +28,7 @@ test("the admin edits the source with a GitHub URL", async ({ page }) => {
   await expect(input).toHaveValue("wt-e2e/old-b");
 
   await input.fill("https://github.com/wt-e2e/old-b.git");
-  await source(page).getByRole("button", { name: "Save" }).click();
+  await source(page).getByRole("button", { name: "Save", exact: true }).click();
 
   await expect(source(page).getByText("wt-e2e/old-b")).toBeVisible();
   await expect(source(page).getByText("not confirmed")).toHaveCount(0);
@@ -42,7 +42,7 @@ test("a bad value shows the field error and changes nothing", async ({ page }) =
   await source(page).getByRole("button", { name: "Edit" }).click();
 
   await source(page).getByLabel("GitHub or Docker Hub URL").fill("not a repo");
-  await source(page).getByRole("button", { name: "Save" }).click();
+  await source(page).getByRole("button", { name: "Save", exact: true }).click();
 
   await expect(source(page).getByRole("alert")).toContainText("source: Give a GitHub or Docker Hub URL");
   await page.reload();

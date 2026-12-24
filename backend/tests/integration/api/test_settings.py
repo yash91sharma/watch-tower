@@ -98,6 +98,29 @@ async def test_get_gives_defaults_and_secret_state(
         },
     ]
     assert body["access_log"] == "No access log found. See the README."
+    # The header of each Settings section shows a summary of the saved values.
+    assert body["summary"] == {
+        "alerts": "System: Medium · Traffic: Medium",
+        "health": "Uptime every 6 h · Crash alert on",
+        "checks": "Updates every 24 h · Metrics every 10 s",
+        "llm": "Not set",
+        "backup": "0 of 3 secrets set",
+    }
+    # The help of each setting shows its default.
+    assert body["defaults"] == {
+        "check_interval_hours": "24 h",
+        "restart_count": "3",
+        "restart_window_minutes": "10 min",
+        "llm_url": "Not set",
+        "llm_model": "Not set",
+        "metrics_interval_seconds": "10 s",
+        "alert_preset": "Medium",
+        "traffic_alert_preset": "Medium",
+        "uptime_interval_minutes": "6 h",
+        "uptime_failures": "3",
+        "crash_alert": "On",
+        "crash_wait_minutes": "5 min",
+    }
     assert body["secrets"] == {
         "github_token": "not set",
         "push_token": "not set",
@@ -135,6 +158,8 @@ async def test_no_secret_value_in_a_response(
             "llm_api_key": "set",
             "secret_key": "set",
         }
+        # The LLM API key is in the LLM section, not in the count.
+        assert response.json()["summary"]["backup"] == "3 of 3 secrets set"
 
 
 @pytest.mark.anyio
@@ -143,6 +168,13 @@ async def test_put_saves_the_values(user_client: httpx.AsyncClient) -> None:
 
     assert response.status_code == 200
     assert response.json()["values"] == NEW_VALUES
+    assert response.json()["summary"] == {
+        "alerts": "System: High · Traffic: Low",
+        "health": "Uptime every 1 h · Crash alert off",
+        "checks": "Updates every 6 h · Metrics every 30 s",
+        "llm": "qwen3:4b",
+        "backup": "0 of 3 secrets set",
+    }
     assert (await user_client.get("/api/settings")).json()["values"] == NEW_VALUES
 
 

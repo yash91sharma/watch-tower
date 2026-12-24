@@ -8,6 +8,8 @@ import { containersQuery, settingsQuery } from "@/api/queries";
 import type { ConfigImportBody } from "@/api/types";
 import { Field } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
+import { PART_HELP } from "@/components/settings/settingsHelp";
+import { HelpButton } from "@/components/ui/HelpButton";
 import { Section } from "@/components/ui/Section";
 import { Button } from "@/components/ui/button";
 import { useDownload } from "@/lib/download";
@@ -58,7 +60,12 @@ export function ConfigFile() {
     result && !result.valid ? new ApiError(422, "The file has errors.", { fields: result.errors }) : null;
 
   return (
-    <Section title="Export and import" className="space-y-3">
+    <Section
+      title="Export and import"
+      level={3}
+      help={<HelpButton title="Export and import" help={PART_HELP.export} />}
+      className="space-y-3"
+    >
       <p className="text-sm text-muted-foreground">
         The file has the settings and the release sources. It has no secrets.
       </p>

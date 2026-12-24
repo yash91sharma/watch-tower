@@ -13,6 +13,7 @@ import {
 } from "@/test/passkeys";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
+import { openSettingsSections } from "@/test/settings";
 
 let loggedIn = false;
 let hasPasskeys = false;
@@ -100,6 +101,7 @@ test("after the login limit, the page shows the wait time", async () => {
 
 test("adding a passkey on Settings then logging out immediately shows Use a passkey on /login", async () => {
   stubBrowserPasskeys();
+  openSettingsSections();
   loggedIn = true;
   hasPasskeys = false;
   let delayedState = false;

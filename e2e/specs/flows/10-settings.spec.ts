@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 
 import { setUp, useSession } from "../../helpers/admin";
+import { expandSettings } from "../../helpers/settings";
 import { deleteWtData } from "../../helpers/stack";
 
 useSession();
@@ -27,18 +28,19 @@ function normalizeExport(text: string): ExportPayload {
 async function exportFile(page: Page): Promise<{ name: string; text: string }> {
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByRole("button", { name: "Export" }).click(),
+    page.getByRole("button", { name: "Export", exact: true }).click(),
   ]);
   return { name: download.suggestedFilename(), text: readFileSync(await download.path(), "utf8") };
 }
 
 test("export, a new install and an import give the same file", async ({ context, page }) => {
   await page.goto("/settings");
-  await page.getByLabel("Check interval (hours)").fill("12");
-  await page.getByLabel("LLM model").fill("fake-e2e");
+  await expandSettings(page);
+  await page.getByLabel("Check interval (hours)", { exact: true }).fill("12");
+  await page.getByLabel("LLM model", { exact: true }).fill("fake-e2e");
   // 5 s: the metrics flow (14) then gets its values fast.
-  await page.getByLabel("Metrics interval (seconds)").selectOption("5");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByLabel("Metrics interval (seconds)", { exact: true }).selectOption("5");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Saved.")).toBeVisible();
 
   const first = await exportFile(page);
@@ -55,11 +57,12 @@ test("export, a new install and an import give the same file", async ({ context,
 
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  await expandSettings(page);
   await page.getByLabel("Config file").setInputFiles({ name: "wt.json", mimeType: "application/json", buffer: Buffer.from(first.text) });
   await expect(page.getByText(/^\d+ settings, /)).toBeVisible();
-  await page.getByRole("button", { name: "Import" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
   await expect(page.getByText("Imported.")).toBeVisible();
-  await expect(page.getByLabel("Check interval (hours)")).toHaveValue("12");
+  await expect(page.getByLabel("Check interval (hours)", { exact: true })).toHaveValue("12");
 
   const second = await exportFile(page);
   expect(normalizeExport(second.text)).toEqual(normalizeExport(first.text));

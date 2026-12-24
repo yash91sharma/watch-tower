@@ -4,6 +4,7 @@
 import { expect, test } from "@playwright/test";
 
 import { clearPasskeysAfterAll, logInOk, withVirtualAuthenticator } from "../../helpers/admin";
+import { expandSettings } from "../../helpers/settings";
 import { ageSessions } from "../../helpers/stack";
 
 clearPasskeysAfterAll();
@@ -17,6 +18,7 @@ test("new tab and reload require unlock, passkey returns to target route, and ex
     await logInOk(page);
     await page.getByRole("link", { name: "Settings" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+    await expandSettings(page);
 
     const section = page.getByRole("region", { name: "Passkeys" });
     await section.getByLabel("Passkey name").fill("Lock Test Key");

@@ -3,7 +3,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { clearPushAfterAll, useSession } from "../../helpers/admin";
-import { changeSettings } from "../../helpers/settings";
+import { changeSettings, expandSettings } from "../../helpers/settings";
 import {
   addRelease,
   LLM_URL,
@@ -60,11 +60,12 @@ test("with the LLM off, WT shows the notes and the keyword severity", async ({ p
 
 test("Settings Test connection checks the LLM in good and error modes", async ({ page }) => {
   await page.goto("/settings");
+  await expandSettings(page);
   const testButton = page.getByRole("button", { name: "Test connection", exact: true });
   await expect(testButton).toBeDisabled();
 
-  await page.getByLabel("LLM URL").fill(LLM_URL);
-  await page.getByLabel("LLM model").fill("fake");
+  await page.getByLabel("LLM URL", { exact: true }).fill(LLM_URL);
+  await page.getByLabel("LLM model", { exact: true }).fill("fake");
   await expect(testButton).toBeEnabled();
 
   await testButton.click();

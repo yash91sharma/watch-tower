@@ -9,6 +9,8 @@ import type { PushState, PushSubscription } from "@/api/types";
 import { InlineAddForm, SettingsItemRow } from "@/components/settings/SettingsList";
 import { FormError } from "@/components/ui/FormError";
 import { QueryPending } from "@/components/ui/QueryPending";
+import { PART_HELP } from "@/components/settings/settingsHelp";
+import { HelpButton } from "@/components/ui/HelpButton";
 import { Section } from "@/components/ui/Section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,7 +29,7 @@ export function Notifications() {
   const browser = useQuery({ queryKey: browserPushQueryKey, queryFn: readBrowserPushState });
 
   return (
-    <Section title="Notifications" className="space-y-3">
+    <Section title="Devices" level={3} help={<HelpButton title="Devices" help={PART_HELP.devices} />} className="space-y-3">
       {push.data === undefined || browser.data === undefined ? (
         <QueryPending error={push.error ?? browser.error} />
       ) : (

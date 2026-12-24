@@ -46,6 +46,79 @@ class UptimeIntervalOut(BaseModel):
     label: str
 
 
+class SettingsDefaultsOut(BaseModel):
+    """The UI text of the default of each setting, for its help. For example "6 h"."""
+
+    check_interval_hours: str
+    restart_count: str
+    restart_window_minutes: str
+    llm_url: str
+    llm_model: str
+    metrics_interval_seconds: str
+    alert_preset: str
+    traffic_alert_preset: str
+    uptime_interval_minutes: str
+    uptime_failures: str
+    crash_alert: str
+    crash_wait_minutes: str
+
+
+class SettingsSummaryOut(BaseModel):
+    """The short summary of the saved values in the header of each Settings section."""
+
+    alerts: str
+    health: str
+    checks: str
+    llm: str
+    # The secrets of the Secrets and backup section (the LLM API key is in the LLM section).
+    backup: str
+
+
+def _preset_label(key: str) -> str:
+    return next(item.label for item in ALERT_PRESETS if item.key == key)
+
+
+def settings_summary(values: Settings, secrets: SecretState) -> SettingsSummaryOut:
+    """The summary of each Settings section, for example "Uptime every 6 h · Crash alert on"."""
+    crash = "on" if values.crash_alert else "off"
+    backup = [secrets.github_token, secrets.push_token, secrets.secret_key]
+    return SettingsSummaryOut(
+        alerts=(
+            f"System: {_preset_label(values.alert_preset)}"
+            f" · Traffic: {_preset_label(values.traffic_alert_preset)}"
+        ),
+        health=(
+            f"Uptime every {minutes_label(values.uptime_interval_minutes)}"
+            f" · Crash alert {crash}"
+        ),
+        checks=(
+            f"Updates every {values.check_interval_hours} h"
+            f" · Metrics every {values.metrics_interval_seconds} s"
+        ),
+        llm=values.llm_model if values.llm_url and values.llm_model else "Not set",
+        backup=f"{backup.count('set')} of {len(backup)} secrets set",
+    )
+
+
+def default_labels() -> SettingsDefaultsOut:
+    """The defaults of the settings as UI texts."""
+    base = Settings()
+    return SettingsDefaultsOut(
+        check_interval_hours=f"{base.check_interval_hours} h",
+        restart_count=str(base.restart_count),
+        restart_window_minutes=minutes_label(base.restart_window_minutes),
+        llm_url=base.llm_url or "Not set",
+        llm_model=base.llm_model or "Not set",
+        metrics_interval_seconds=f"{base.metrics_interval_seconds} s",
+        alert_preset=_preset_label(base.alert_preset),
+        traffic_alert_preset=_preset_label(base.traffic_alert_preset),
+        uptime_interval_minutes=minutes_label(base.uptime_interval_minutes),
+        uptime_failures=str(base.uptime_failures),
+        crash_alert="On" if base.crash_alert else "Off",
+        crash_wait_minutes=minutes_label(base.crash_wait_minutes),
+    )
+
+
 class SettingsOut(BaseModel):
     values: Settings
     secrets: SecretState
@@ -60,6 +133,10 @@ class SettingsOut(BaseModel):
     access_log: str
     # The values that the admin can select for `uptime_interval_minutes`, with labels.
     uptime_intervals: list[UptimeIntervalOut]
+    # The default of each setting, as a UI text.
+    defaults: SettingsDefaultsOut
+    # The summary of the saved values in the header of each Settings section.
+    summary: SettingsSummaryOut
 
 
 def _secret_state(value: object) -> SecretValue:
@@ -68,14 +145,15 @@ def _secret_state(value: object) -> SecretValue:
 
 def settings_out(ctx: AppContext, values: Settings) -> SettingsOut:
     env = ctx.env
+    secrets = SecretState(
+        github_token=_secret_state(env.github_token),
+        push_token=_secret_state(env.push_token),
+        llm_api_key=_secret_state(env.llm_api_key),
+        secret_key=_secret_state(env.secret_key),
+    )
     return SettingsOut(
         values=values,
-        secrets=SecretState(
-            github_token=_secret_state(env.github_token),
-            push_token=_secret_state(env.push_token),
-            llm_api_key=_secret_state(env.llm_api_key),
-            secret_key=_secret_state(env.secret_key),
-        ),
+        secrets=secrets,
         metrics_intervals=list(METRICS_INTERVALS),
         alert_presets=list(ALERT_PRESETS),
         traffic_presets=list(TRAFFIC_PRESETS),
@@ -84,6 +162,8 @@ def settings_out(ctx: AppContext, values: Settings) -> SettingsOut:
             UptimeIntervalOut(minutes=minutes, label=minutes_label(minutes))
             for minutes in UPTIME_INTERVALS
         ],
+        defaults=default_labels(),
+        summary=settings_summary(values, secrets),
     )
 
 

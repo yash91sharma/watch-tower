@@ -4,6 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 import { clearPasskeysAfterAll, useSession, withVirtualAuthenticator } from "../../helpers/admin";
+import { expandSettings } from "../../helpers/settings";
 import { clearPasskeys, docker, WT } from "../../helpers/stack";
 
 useSession();
@@ -17,6 +18,7 @@ test("register passkey, log in with one click, keep passkey across revoke-sessio
 
   await withVirtualAuthenticator(context, page, async () => {
     await page.goto("/settings");
+    await expandSettings(page);
     const section = page.getByRole("region", { name: "Passkeys" });
     await expect(section.getByText("No passkeys saved.")).toBeVisible();
 

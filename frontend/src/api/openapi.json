@@ -6726,6 +6726,75 @@
         "title": "Settings",
         "description": "UI settings. The admin changes them in the UI. Secrets are env vars (`Env`)."
       },
+      "SettingsDefaultsOut": {
+        "properties": {
+          "check_interval_hours": {
+            "type": "string",
+            "title": "Check Interval Hours"
+          },
+          "restart_count": {
+            "type": "string",
+            "title": "Restart Count"
+          },
+          "restart_window_minutes": {
+            "type": "string",
+            "title": "Restart Window Minutes"
+          },
+          "llm_url": {
+            "type": "string",
+            "title": "Llm Url"
+          },
+          "llm_model": {
+            "type": "string",
+            "title": "Llm Model"
+          },
+          "metrics_interval_seconds": {
+            "type": "string",
+            "title": "Metrics Interval Seconds"
+          },
+          "alert_preset": {
+            "type": "string",
+            "title": "Alert Preset"
+          },
+          "traffic_alert_preset": {
+            "type": "string",
+            "title": "Traffic Alert Preset"
+          },
+          "uptime_interval_minutes": {
+            "type": "string",
+            "title": "Uptime Interval Minutes"
+          },
+          "uptime_failures": {
+            "type": "string",
+            "title": "Uptime Failures"
+          },
+          "crash_alert": {
+            "type": "string",
+            "title": "Crash Alert"
+          },
+          "crash_wait_minutes": {
+            "type": "string",
+            "title": "Crash Wait Minutes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "check_interval_hours",
+          "restart_count",
+          "restart_window_minutes",
+          "llm_url",
+          "llm_model",
+          "metrics_interval_seconds",
+          "alert_preset",
+          "traffic_alert_preset",
+          "uptime_interval_minutes",
+          "uptime_failures",
+          "crash_alert",
+          "crash_wait_minutes"
+        ],
+        "title": "SettingsDefaultsOut",
+        "description": "The UI text of the default of each setting, for its help. For example \"6 h\"."
+      },
       "SettingsOut": {
         "properties": {
           "values": {
@@ -6765,6 +6834,12 @@
             },
             "type": "array",
             "title": "Uptime Intervals"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/SettingsDefaultsOut"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/SettingsSummaryOut"
           }
         },
         "type": "object",
@@ -6775,9 +6850,45 @@
           "alert_presets",
           "traffic_presets",
           "access_log",
-          "uptime_intervals"
+          "uptime_intervals",
+          "defaults",
+          "summary"
         ],
         "title": "SettingsOut"
+      },
+      "SettingsSummaryOut": {
+        "properties": {
+          "alerts": {
+            "type": "string",
+            "title": "Alerts"
+          },
+          "health": {
+            "type": "string",
+            "title": "Health"
+          },
+          "checks": {
+            "type": "string",
+            "title": "Checks"
+          },
+          "llm": {
+            "type": "string",
+            "title": "Llm"
+          },
+          "backup": {
+            "type": "string",
+            "title": "Backup"
+          }
+        },
+        "type": "object",
+        "required": [
+          "alerts",
+          "health",
+          "checks",
+          "llm",
+          "backup"
+        ],
+        "title": "SettingsSummaryOut",
+        "description": "The short summary of the saved values in the header of each Settings section."
       },
       "SetupBeginIn": {
         "properties": {

@@ -1,15 +1,16 @@
 // Shared form controls with linked labels: text input, checkbox, select and TOTP code input.
-import { useId, type ComponentProps } from "react";
+// `help` (for example an (i) button) shows next to the label of a text input or a select.
+import { useId, type ComponentProps, type ReactNode } from "react";
 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
-export function Field({ label, ...props }: { label: string } & ComponentProps<"input">) {
+export function Field({ label, help, ...props }: { label: string; help?: ReactNode } & ComponentProps<"input">) {
   const id = useId();
   return (
     <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
+      <FieldLabel id={id} label={label} help={help} />
       <Input id={id} {...props} />
     </div>
   );
@@ -50,18 +51,20 @@ export function SelectField({
   value,
   options,
   description,
+  help,
   onChange,
 }: {
   label: string;
   value: string | undefined;
   options: { value: string; label: string }[];
   description?: string;
+  help?: ReactNode;
   onChange: (value: string) => void;
 }) {
   const id = useId();
   return (
     <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
+      <FieldLabel id={id} label={label} help={help} />
       <select
         id={id}
         value={value}
@@ -77,6 +80,18 @@ export function SelectField({
         ))}
       </select>
       {description && <p className="text-xs text-muted-foreground">{description}</p>}
+    </div>
+  );
+}
+
+/** The label of a control, with the help button next to it (not in the label, so that a click does not focus
+ * the control). */
+function FieldLabel({ id, label, help }: { id: string; label: string; help?: ReactNode }) {
+  if (!help) return <Label htmlFor={id}>{label}</Label>;
+  return (
+    <div className="flex items-center gap-1">
+      <Label htmlFor={id}>{label}</Label>
+      {help}
     </div>
   );
 }

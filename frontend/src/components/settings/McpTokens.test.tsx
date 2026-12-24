@@ -1,11 +1,17 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 
 import type { McpTokenItem } from "@/api/types";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
+import { openSettingsSections } from "@/test/settings";
+
+// The Settings page opens its sections only on a click: open all of them first.
+beforeEach(() => {
+  openSettingsSections();
+});
 
 function spyClipboard(impl?: () => Promise<void>) {
   const spy = vi.spyOn(navigator.clipboard, "writeText");

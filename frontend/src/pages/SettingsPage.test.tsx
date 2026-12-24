@@ -1,11 +1,17 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 
 import { settingsOut } from "@/test/fixtures";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
+import { openSettingsSections } from "@/test/settings";
+
+// Most tests use the controls: all sections are open. The tests of the sections clear the storage first.
+beforeEach(() => {
+  openSettingsSections();
+});
 
 test("the form shows the values", async () => {
   renderRoute("/settings");
@@ -30,12 +36,11 @@ test("each secret shows as set or not set", async () => {
   };
   expect(within(row("GitHub token")).getByText("not set")).toHaveAttribute("data-variant", "outline");
   expect(within(row("Push token")).getByText("set")).toHaveAttribute("data-variant", "success");
-  expect(within(row("LLM API key")).getByText("not set")).toHaveAttribute("data-variant", "outline");
   expect(within(row("Secret key")).getByText("not set")).toHaveAttribute("data-variant", "outline");
-  expect(row("GitHub token")).toHaveTextContent("GitHub API");
-  expect(row("Push token")).toHaveTextContent("/api/push/send");
-  expect(row("LLM API key")).toHaveTextContent("summaries");
-  expect(row("Secret key")).toHaveTextContent("wt.db");
+  expect(secrets.queryByText("LLM API key")).not.toBeInTheDocument();
+  // The LLM section shows the state of the LLM API key.
+  const llm = within(screen.getByRole("region", { name: "LLM" }));
+  expect(llm.getByText("not set")).toHaveAttribute("data-variant", "outline");
   expect(secrets.queryByRole("textbox")).not.toBeInTheDocument();
 });
 
@@ -308,7 +313,7 @@ test("the health checks section has the uptime check, crash alert and restart lo
   );
   const user = userEvent.setup();
   renderRoute("/settings");
-  const health = within(await screen.findByRole("region", { name: "Health checks" }));
+  const health = within(await screen.findByRole("region", { name: "Health check defaults" }));
 
   const interval = health.getByLabelText("Uptime check: interval");
   expect(within(interval).getAllByRole("option").map((option) => option.textContent)).toEqual([
@@ -338,4 +343,171 @@ test("on a phone, the sticky Save bar stays above the bottom tab bar", async () 
   const save = await screen.findByRole("button", { name: "Save" });
 
   expect(save.closest(".sticky")).toHaveClass("max-md:bottom-tabbar");
+});
+
+test("the sections are closed at the first visit, and Expand all and Collapse all open and close them", async () => {
+  localStorage.clear();
+  const user = userEvent.setup();
+  renderRoute("/settings");
+  const alerts = await screen.findByRole("button", { name: /^Alerts/ });
+
+  expect(alerts).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByLabelText("System alerts")).not.toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Expand all" }));
+
+  for (const name of ["Alerts", "Health check defaults", "Checks", "LLM", "Login and access", "Notifications", "Secrets and backup"]) {
+    const header = within(screen.getByRole("region", { name })).getByRole("button", { name: new RegExp(`^${name}`) });
+    expect(header).toHaveAttribute("aria-expanded", "true");
+  }
+  expect(screen.getByLabelText("System alerts")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Collapse all" }));
+
+  expect(alerts).toHaveAttribute("aria-expanded", "false");
+});
+
+test("the browser remembers the open sections", async () => {
+  localStorage.clear();
+  const user = userEvent.setup();
+  const first = renderRoute("/settings");
+  await user.click(await screen.findByRole("button", { name: /^LLM/ }));
+  first.unmount();
+
+  renderRoute("/settings");
+
+  expect(await screen.findByRole("button", { name: /^LLM/ })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("button", { name: /^Alerts/ })).toHaveAttribute("aria-expanded", "false");
+});
+
+test("each section header shows a summary of its saved values", async () => {
+  localStorage.clear();
+  renderRoute("/settings");
+
+  expect(await screen.findByRole("button", { name: /^Alerts/ })).toHaveTextContent("System: Medium · Traffic: Medium");
+  expect(screen.getByRole("button", { name: /^Health check defaults/ })).toHaveTextContent("Uptime every 6 h · Crash alert on");
+  expect(screen.getByRole("button", { name: /^Checks/ })).toHaveTextContent("Updates every 24 h · Metrics every 10 s");
+  expect(screen.getByRole("button", { name: /^LLM/ })).toHaveTextContent("Not set");
+  expect(screen.getByRole("button", { name: /^Secrets and backup/ })).toHaveTextContent("1 of 3 secrets set");
+});
+
+test("the (i) of a setting tells what it does, when and why to change it, and its default", async () => {
+  const user = userEvent.setup();
+  renderRoute("/settings");
+
+  await user.click(await screen.findByRole("button", { name: "About Metrics interval (seconds)" }));
+
+  const help = screen.getByRole("dialog", { name: "Metrics interval (seconds)" });
+  expect(help).toHaveTextContent("What it does");
+  expect(help).toHaveTextContent("When to change it");
+  expect(help).toHaveTextContent("Why");
+  expect(help).toHaveTextContent("Default: 10 s");
+});
+
+test("each setting and each part of the page has an (i)", async () => {
+  renderRoute("/settings");
+  await screen.findByLabelText("System alerts");
+
+  for (const label of [
+    "System alerts",
+    "Traffic and log alerts",
+    "Uptime check: interval",
+    "Uptime check: failures before alert",
+    "Crash alert",
+    "Crash alert: wait (minutes)",
+    "Restart loop: restarts",
+    "Restart loop: window (minutes)",
+    "Check interval (hours)",
+    "Metrics interval (seconds)",
+    "LLM URL",
+    "LLM model",
+    "LLM API key",
+    "Passkeys",
+    "MCP",
+    "Devices",
+    "GitHub token",
+    "Push token",
+    "Secret key",
+    "Export and import",
+  ]) {
+    expect(await screen.findByRole("button", { name: `About ${label}` })).toBeInTheDocument();
+  }
+});
+
+test("a closed section with a change says Unsaved, and the Save bar at the end of the page saves it", async () => {
+  localStorage.clear();
+  let body: unknown;
+  server.use(
+    http.put("*/api/settings", async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(settingsOut());
+    }),
+  );
+  const user = userEvent.setup();
+  renderRoute("/settings");
+  const checks = await screen.findByRole("button", { name: /^Checks/ });
+  await user.click(checks);
+  const interval = screen.getByLabelText("Check interval (hours)");
+  await user.clear(interval);
+  await user.type(interval, "12");
+  await user.click(checks);
+
+  expect(checks).toHaveTextContent("Unsaved");
+  expect(screen.getByRole("button", { name: /^Alerts/ })).not.toHaveTextContent("Unsaved");
+  // The bar is after the last section, so that it stays in view on all of the page.
+  const save = screen.getByRole("button", { name: "Save" });
+  const last = screen.getByRole("region", { name: "Secrets and backup" });
+  expect(last.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await user.click(save);
+
+  expect(await screen.findByText("Saved.")).toBeInTheDocument();
+  expect(body).toMatchObject({ check_interval_hours: "12" });
+});
+
+test("a save error opens the sections of the fields that are not correct", async () => {
+  localStorage.clear();
+  server.use(
+    http.put("*/api/settings", () =>
+      HttpResponse.json(
+        { error: "Unprocessable Content", detail: [{ field: "check_interval_hours", message: "Give a number of 1 or more" }] },
+        { status: 422 },
+      ),
+    ),
+  );
+  const user = userEvent.setup();
+  renderRoute("/settings");
+  const checks = await screen.findByRole("button", { name: /^Checks/ });
+  await user.click(checks);
+  await user.type(screen.getByLabelText("Check interval (hours)"), "0");
+  await user.click(checks);
+
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Check interval (hours): Give a number of 1 or more");
+  expect(checks).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("button", { name: /^LLM/ })).toHaveAttribute("aria-expanded", "false");
+});
+
+test("a save with no answer from WT shows the error and opens no section", async () => {
+  localStorage.clear();
+  server.use(http.put("*/api/settings", () => HttpResponse.error()));
+  const user = userEvent.setup();
+  renderRoute("/settings");
+  const checks = await screen.findByRole("button", { name: /^Checks/ });
+  await user.click(checks);
+  await user.type(screen.getByLabelText("Check interval (hours)"), "0");
+  await user.click(checks);
+
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  expect(checks).toHaveAttribute("aria-expanded", "false");
+});
+
+test("on a phone, the summary of a section header goes on its own line under the title", async () => {
+  localStorage.clear();
+  renderRoute("/settings");
+
+  const summary = await screen.findByText("Uptime every 6 h · Crash alert on");
+
+  expect(summary).toHaveClass("max-sm:basis-full");
+  expect(summary).not.toHaveClass("truncate");
 });
