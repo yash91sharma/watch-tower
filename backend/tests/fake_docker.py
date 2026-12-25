@@ -13,15 +13,20 @@ from wt.docker.types import (
     DockerUnavailableError,
 )
 
+# None: the stream ends. An error: the stream fails.
+type _EventQueue = asyncio.Queue[DockerEvent | DockerUnavailableError | None]
+
 
 class FakeDocker:
     def __init__(self) -> None:
         self.containers: dict[str, ContainerInfo] = {}
         # True: each call fails as if Docker is not there.
         self.fail = False
+        # Set: each ping waits for this event, as if Docker accepts but does not answer.
+        self.hang: asyncio.Event | None = None
         self.closed = False
         # The queue of the open event stream. None: no stream is open.
-        self._events: asyncio.Queue[DockerEvent | None] | None = None
+        self._events: _EventQueue | None = None
         # Container name -> its log lines.
         self.log_lines: dict[str, list[LogLine]] = {}
         # Container name -> its stats sample.
@@ -44,6 +49,11 @@ class FakeDocker:
         if self._events is not None:
             self._events.put_nowait(None)
 
+    def cut_stream(self) -> None:
+        """As the socket proxy after 10 minutes with no event: the stream has no end."""
+        if self._events is not None:
+            self._events.put_nowait(DockerUnavailableError("The stream is cut (fake)"))
+
     # DockerApi.
 
     def _check(self) -> None:
@@ -52,6 +62,8 @@ class FakeDocker:
 
     async def ping(self) -> None:
         self._check()
+        if self.hang is not None:
+            await self.hang.wait()
 
     async def container_ids(self) -> list[str]:
         self._check()
@@ -74,14 +86,14 @@ class FakeDocker:
     def events(self) -> AsyncIterator[DockerEvent]:
         """As Docker: the stream opens at the call, before the first read."""
         self._check()
-        queue: asyncio.Queue[DockerEvent | None] = asyncio.Queue()
+        queue: _EventQueue = asyncio.Queue()
         self._events = queue
         return self._read_events(queue)
 
-    async def _read_events(
-        self, queue: asyncio.Queue[DockerEvent | None]
-    ) -> AsyncIterator[DockerEvent]:
+    async def _read_events(self, queue: _EventQueue) -> AsyncIterator[DockerEvent]:
         while (event := await queue.get()) is not None:
+            if isinstance(event, DockerUnavailableError):
+                raise event
             yield event
 
     async def logs(

@@ -1,6 +1,8 @@
 """Tests for wt.docker.connection (clock, FakeDocker)."""
 
 import asyncio
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 from datetime import timedelta
 
 import pytest
@@ -10,6 +12,7 @@ from tests.factories import make_info
 from tests.fake_docker import FakeDocker
 from wt.bus import Bus, Subscription, Topic
 from wt.clock import FakeClock
+from wt.docker import connection
 from wt.docker.connection import DockerState, keep_connected
 from wt.docker.inventory import Inventory
 from wt.docker.types import ContainerInfo, DockerEvent
@@ -210,3 +213,111 @@ async def test_an_event_during_the_sync_is_not_lost(
 
     assert message.data == {"name": "db"}
     assert inventory.get("db") is not None
+
+
+@asynccontextmanager
+async def connected_worker(
+    engine: Engine, make_client: Callable[[], FakeDocker]
+) -> AsyncGenerator[tuple[Subscription, Inventory, DockerState]]:
+    """Run the worker. Start the test after the first connect."""
+    inventory, bus, state = Inventory(engine), Bus(), DockerState()
+    subscription = bus.subscribe([Topic.DOCKER])
+    task = asyncio.create_task(keep_connected(make_client, inventory, bus, state))
+    try:
+        assert await next_docker_state(subscription) is False
+        assert await next_docker_state(subscription) is True
+        yield subscription, inventory, state
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("stop", [FakeDocker.cut_stream, FakeDocker.end_stream])
+async def test_a_long_stream_that_stops_connects_again_with_no_disconnect(
+    db_engine: Engine,
+    clock: FakeClock,
+    caplog: pytest.LogCaptureFixture,
+    stop: Callable[[FakeDocker], None],
+) -> None:
+    # The socket proxy cuts a stream with no event for 10 minutes. That is not a fault.
+    caplog.set_level("INFO", logger="wt.docker.connection")
+    fake = FakeDocker()
+    fake.add(WEB)
+    async with connected_worker(db_engine, lambda: fake) as (sub, inventory, state):
+        clock.advance(60)
+        start = clock.now()
+        fake.remove("id-1")
+        stop(fake)
+
+        # "connected" again (the UI gets the new list), and no "disconnected" before it.
+        assert await next_docker_state(sub) is True
+        assert state.connected is True
+        assert clock.now() == start
+        assert inventory.get("web") is None
+
+    assert [r.levelname for r in caplog.records] == ["INFO"] * 3
+
+
+@pytest.mark.parametrize("stop", [FakeDocker.cut_stream, FakeDocker.end_stream])
+async def test_a_short_stream_that_stops_is_a_fault(
+    db_engine: Engine,
+    clock: FakeClock,
+    caplog: pytest.LogCaptureFixture,
+    stop: Callable[[FakeDocker], None],
+) -> None:
+    # Else a stream that stops at once gives a loop with no wait.
+    fake = FakeDocker()
+    async with connected_worker(db_engine, lambda: fake) as (sub, _, _):
+        clock.advance(59)
+        start = clock.now()
+        stop(fake)
+
+        assert await next_docker_state(sub) is False
+        assert await next_docker_state(sub) is True
+        assert clock.now() - start == timedelta(seconds=1)
+
+    assert [r.levelname for r in caplog.records if r.levelname != "INFO"] == ["WARNING"]
+
+
+async def test_docker_that_is_gone_after_a_long_stream_gives_disconnected(
+    db_engine: Engine, clock: FakeClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = FakeDocker()
+    async with connected_worker(db_engine, lambda: fake) as (sub, _, state):
+        clock.advance(600)
+        start = clock.now()
+        fake.fail = True
+        fake.cut_stream()
+
+        assert await next_docker_state(sub) is False
+        assert state.connected is False
+        fake.fail = False
+        # One failed connect at once, then the usual backoff.
+        assert await next_docker_state(sub) is True
+        assert clock.now() - start == timedelta(seconds=1)
+
+    assert "Docker is not there (fake)" in caplog.text
+
+
+async def test_docker_that_does_not_answer_after_a_long_stream_gives_disconnected(
+    db_engine: Engine,
+    clock: FakeClock,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The state must not stay "connected" while WT waits for an answer.
+    monkeypatch.setattr(connection, "RECONNECT_LIMIT", 0.01)
+    fake = FakeDocker()
+    async with connected_worker(db_engine, lambda: fake) as (sub, _, state):
+        clock.advance(600)
+        fake.hang = asyncio.Event()
+        fake.cut_stream()
+
+        assert await next_docker_state(sub) is False
+        assert state.connected is False
+        assert "did not answer" in caplog.text
+
+        # The next connect has no limit: a slow Docker can connect.
+        await asyncio.sleep(0.05)  # noqa: TID251  (longer than the limit)
+        fake.hang.set()
+        assert await next_docker_state(sub) is True
