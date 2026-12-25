@@ -511,3 +511,14 @@ test("on a phone, the summary of a section header goes on its own line under the
   expect(summary).toHaveClass("max-sm:basis-full");
   expect(summary).not.toHaveClass("truncate");
 });
+
+test("the page uses the full width of the main area, the same as the other pages", async () => {
+  renderRoute("/settings");
+
+  const title = await screen.findByRole("heading", { level: 1, name: "Settings" });
+  const main = screen.getByRole("main");
+
+  for (let box = title.parentElement; box !== null && box !== main; box = box.parentElement) {
+    expect(box.className).not.toMatch(/max-w-/);
+  }
+});

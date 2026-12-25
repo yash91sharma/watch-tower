@@ -81,7 +81,7 @@ export function SettingsPage() {
   const { data, error } = useQuery(settingsQuery);
   const sections = useExpanded(SETTINGS_OPEN_KEY);
   return (
-    <div className="max-w-xl space-y-4">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-semibold">Settings</h1>
         <ExpandCollapseAll
