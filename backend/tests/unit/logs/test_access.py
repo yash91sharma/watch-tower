@@ -130,3 +130,15 @@ def test_a_name_beats_an_alias_and_a_shared_alias_finds_no_container() -> None:
     assert book.container("web") == "web"
     assert book.container("shared") is None
     assert book.container("10.0.0.1") is None
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # Too deep for the JSON parser.
+        '{"DownstreamStatus": 200, "x": ' + "[" * 100_000 + "]" * 100_000 + "}",
+        access_json(ServiceURL="http://[bad"),
+    ],
+)
+def test_an_unusual_line_is_not_an_access_line(line: str) -> None:
+    assert parse_access_line(line, TIME) is None

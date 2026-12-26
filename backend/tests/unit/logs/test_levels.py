@@ -536,3 +536,17 @@ def test_line_level(text: str, expected: Level | None) -> None:
 def test_error_and_fatal_are_errors() -> None:
     assert {level for level in Level if is_error(level)} == {E, F}
     assert not is_error(None)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # Too deep for the JSON parser.
+        '{"level": "error", "data": ' + "[" * 100_000 + "]" * 100_000 + "}",
+        # A digit that is not a number, and a number with too many digits.
+        '{"severityNumber": "²"}',
+        '{"severityNumber": "' + "9" * 5000 + '"}',
+    ],
+)
+def test_an_unusual_json_line_has_no_level(line: str) -> None:
+    assert line_level(line) is None

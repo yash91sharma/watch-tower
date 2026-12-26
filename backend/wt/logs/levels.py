@@ -266,11 +266,11 @@ def line_level(text: str) -> Level | None:
     stripped = text.strip()
     if stripped.startswith("{"):
         try:
-            data: object = json.loads(stripped)
-        except ValueError:
-            data = None
-        if isinstance(data, dict):
-            return json_level(data)  # pyright: ignore[reportUnknownArgumentType]
+            # A JSON text that starts with "{" is an object.
+            return json_level(cast("dict[str, object]", json.loads(stripped)))
+        except ValueError, RecursionError:
+            # Not JSON, too deep for the parser, or a bad number: read it as text.
+            pass
     match = _LOGFMT.search(text)
     if match is not None:
         level = _word_level(match.group(1))

@@ -49,11 +49,12 @@ def parse_access_line(text: str, time: datetime) -> AccessLine | None:
     try:
         # A JSON text that starts with "{" is an object.
         fields = cast("dict[str, Any]", json.loads(text))
-    except ValueError:
+        host = urlsplit(_text(fields, "ServiceURL")).hostname
+    except ValueError, RecursionError:
+        # Not JSON, too deep for the parser, or a bad URL.
         return None
     status = _int(fields, "DownstreamStatus")
     duration = _int(fields, "Duration")
-    host = urlsplit(_text(fields, "ServiceURL")).hostname
     if status is None or duration is None or not host:
         return None
     return AccessLine(

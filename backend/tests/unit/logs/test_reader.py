@@ -242,6 +242,22 @@ async def test_wt_answers_while_it_parses_the_lines(
     assert error_types(db_engine) == {"slow": (ErrorSource.LOG, 1)}
 
 
+async def test_an_unusual_line_does_not_stop_the_read(
+    db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
+) -> None:
+    """One bad line must not stop the counts of all containers."""
+    deep = '{"level": "error", "data": ' + "[" * 100_000 + "]" * 100_000 + "}"
+    docker.log_lines["app"] = [log(10, deep), log(11, "ERROR: db down")]
+    docker.log_lines["traefik"] = [log(12, deep), access(13, "photos", 200)]
+
+    await collect_at(reader, clock, 65)
+
+    rows = samples(db_engine)
+    assert (rows["app", at(0)].lines, rows["app", at(0)].errors) == (2, 1)
+    assert rows["traefik", at(0)].lines == 2
+    assert reader.last_access_line == at(13)
+
+
 async def test_max_100_error_types_for_each_container(
     db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
 ) -> None:
