@@ -4,9 +4,10 @@
 # the score is < 80%.
 # A timeout counts as killed. See the survived mutants with: uv run mutmut results
 set -euo pipefail
-cd /workspace/backend
+cd "$(dirname "$0")/../backend"
 # mutmut runs the tests in backend/mutants, where the pytest path "../e2e" is wrong.
-export PYTHONPATH=/workspace/e2e
+PYTHONPATH="$(cd ../e2e && pwd)"
+export PYTHONPATH
 
 rm -rf mutants
 uv run mutmut run

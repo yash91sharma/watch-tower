@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
-# Runs all static checks and tests. Run it in wt_dev. The pre-commit hook calls it.
+# Runs all static checks and tests of its own checkout. Run it in wt_dev. The pre-commit hook calls it.
 # Any failed check stops the script with a non-zero exit code.
 set -euo pipefail
-cd /workspace
+cd "$(dirname "$0")/.."
+
+# In a worktree, .git is a file. A worktree has its own deps, not the volumes of wt_dev.
+# "uv run" installs the backend deps.
+if [ -f .git ]; then
+  echo "== worktree deps"
+  (cd frontend && pnpm install --frozen-lockfile)
+fi
 
 echo "== backend"
 (
