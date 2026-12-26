@@ -1,7 +1,9 @@
 """Tests for wt.logs.reader with FakeDocker, a fake clock and a real DB."""
 
+import asyncio
 import json
 import logging
+import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -178,7 +180,7 @@ async def test_requests_from_the_traefik_access_log(
         FailedLogin(at(8), "203.0.113.7", "POST /login")
     ]
     assert error_types(db_engine) == {
-        "GET /api/assets/<num> → 502": (ErrorSource.REQUEST, 1)
+        "GET /api/assets/<*> → 502": (ErrorSource.REQUEST, 1)
     }
 
     # WT keeps the IP addresses of the failed logins for 15 minutes only.
@@ -201,14 +203,43 @@ async def test_error_types_with_counts_for_each_hour(
     await collect_at(reader, clock, 125)
 
     assert error_types(db_engine) == {
-        "ERROR: timeout after <num> s": (ErrorSource.LOG, 3),
+        "ERROR: timeout after <*> s": (ErrorSource.LOG, 3),
         "ERROR: disk full": (ErrorSource.LOG, 1),
     }
     with Session(db_engine) as session:
         timeout = session.exec(
-            select(ErrorType).where(ErrorType.text == "ERROR: timeout after <num> s")
+            select(ErrorType).where(ErrorType.text == "ERROR: timeout after <*> s")
         ).one()
     assert (timeout.first_seen, timeout.last_seen) == (at(0), at(60))
+
+
+async def test_wt_answers_while_it_parses_the_lines(
+    db_engine: Engine,
+    docker: FakeDocker,
+    reader: LogReader,
+    clock: FakeClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The parsing runs in a thread, so the event loop (API, health checks) continues."""
+    parsing, answered = threading.Event(), threading.Event()
+    in_time: list[bool] = []
+
+    def slow_error_text(_line: str) -> str:
+        parsing.set()
+        in_time.append(answered.wait(timeout=5))
+        return "slow"
+
+    monkeypatch.setattr(reader_module, "error_text", slow_error_text)
+    docker.log_lines["app"] = [log(10, "ERROR: db down")]
+
+    async def answer() -> None:
+        await asyncio.to_thread(parsing.wait, 5)
+        answered.set()
+
+    await asyncio.gather(collect_at(reader, clock, 65), answer())
+
+    assert in_time == [True]
+    assert error_types(db_engine) == {"slow": (ErrorSource.LOG, 1)}
 
 
 async def test_max_100_error_types_for_each_container(

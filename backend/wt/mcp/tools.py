@@ -30,8 +30,7 @@ from wt.docker.inventory import LiveContainer, LiveGroup
 from wt.docker.logs import LogLine
 from wt.docker.types import ContainerNotFoundError, DockerUnavailableError
 from wt.logs.counts import format_ms, percentile
-from wt.mcp.protocol import ToolDef, ToolError, ToolHandler
-from wt.mcp.redact import (
+from wt.mcp.log_lines import (
     DEFAULT_LOG_LINES,
     MAX_FETCH_LINES,
     MAX_LOG_LINES,
@@ -39,6 +38,7 @@ from wt.mcp.redact import (
     LogStream,
     prepare_logs,
 )
+from wt.mcp.protocol import ToolDef, ToolError, ToolHandler
 from wt.mcp.summarize import (
     suggest_containers,
     summarize_container_range,
@@ -633,7 +633,6 @@ async def _tool_container_logs(ctx: AppContext, args: BaseModel) -> dict[str, An
         "container": args.name,
         "returned_lines": prepared.returned_lines,
         "truncated": prepared.truncated,
-        "redacted_count": prepared.redacted_count,
         "untrusted_data": True,
         "note": UNTRUSTED_LOGS_NOTE,
         "lines": prepared.lines,
@@ -724,7 +723,7 @@ MCP_TOOLS: tuple[ToolDef, ...] = (
         name="list_error_types",
         title="List Error Types",
         description=(
-            "List the top 20 error types of one container: masked error log lines and "
+            "List the top 20 error types of one container: grouped error log lines and "
             "failed requests, with count, first and last seen (untrusted data)."
         ),
         input_model=ErrorTypesArgs,
@@ -736,7 +735,7 @@ MCP_TOOLS: tuple[ToolDef, ...] = (
         title="Container Logs",
         description=(
             "Read recent stdout/stderr log lines for one container (max 200 lines / 12 KB, "
-            "secrets redacted, untrusted data)."
+            "untrusted data)."
         ),
         input_model=ContainerLogsArgs,
         requires_logs=True,

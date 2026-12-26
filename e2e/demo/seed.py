@@ -317,7 +317,7 @@ def seed_traffic(session: Session, ids: dict[str, int]) -> None:
 
 
 def seed_error_types(session: Session, ids: dict[str, int], now: datetime) -> None:
-    """The error types of the last 7 days, with the masked texts of the live lines."""
+    """The error types of the last 7 days, with the grouped texts of the live lines."""
     timeout = error_text("ERROR db query failed: timeout after 5000 ms (query id 42)")
     items = [
         (

@@ -501,7 +501,7 @@ ERROR_TYPE_MAX_AGE = timedelta(days=7)
 
 
 class ErrorType(SQLModel, table=True):
-    """Error lines (or failed requests) that give the same text after the masking."""
+    """Error lines (or failed requests) that give the same text (see wt.logs.error_types)."""
 
     __tablename__ = "error_type"  # pyright: ignore[reportAssignmentType]
     # The cleanup deletes by last_seen.

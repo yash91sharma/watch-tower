@@ -1,6 +1,6 @@
 // Flow 17: Read-only MCP server end-to-end CUJs against real Docker test containers
 // (Traefik HTTPS + internal Docker network, Settings UI token management, stateless
-// Open WebUI handshake, all 8 tools, per-token log guardrails, secret redaction,
+// Open WebUI handshake, all 8 tools, per-token log guardrails, log caps,
 // revocation, session-revoke isolation, rate limiting, and audit log privacy).
 import AxeBuilder from "@axe-core/playwright";
 import { type APIRequestContext, expect, test } from "@playwright/test";
@@ -13,7 +13,7 @@ useSession();
 clearMcpTokensAfterAll();
 
 const DIRECT_WT_URL = "http://wt:8000";
-const SECRET_CONTAINER = "wt_test_mcp_secret";
+const LOG_CONTAINER = "wt_test_mcp_logs";
 
 interface ToolCallResult {
   isError: boolean;
@@ -66,7 +66,7 @@ test("full MCP CUJs across Settings UI, Traefik HTTPS, internal Docker net, and 
   });
 
   const secretsCreated: string[] = [];
-  let secretContainerStarted = false;
+  let logContainerStarted = false;
 
   try {
     // CUJ 1: Default-off state and unauthenticated / transport security checks.
@@ -265,7 +265,7 @@ test("full MCP CUJs across Settings UI, Traefik HTTPS, internal Docker net, and 
     expect(notifications.isError).toBe(false);
     expect(typeof notifications.structuredContent?.unread_count).toBe("number");
 
-    // CUJ 5: Per-token Allow logs toggle, isolation, real container logs, secret redaction & caps.
+    // CUJ 5: Per-token Allow logs toggle, isolation, real container logs & caps.
     await mcpSection.getByLabel("Token name").fill("Cloud Agent");
     await mcpSection.getByRole("button", { name: "Create token" }).click();
     await expect(revealBox).toBeVisible();
@@ -310,45 +310,39 @@ test("full MCP CUJs across Settings UI, Traefik HTTPS, internal Docker net, and 
     expect(ttyLogs.isError).toBe(false);
     expect(Number(ttyLogs.structuredContent?.returned_lines)).toBeGreaterThan(0);
 
-    // Spawn a short-lived container emitting >220 lines with synthetic secrets to test live redaction and caps.
-    const syntheticBearer = "fake_e2e_secret_bearer_12345";
-    const syntheticApiKey = "fake_e2e_apikey_99999";
+    // Spawn a short-lived container emitting >220 lines to test the caps. WT sends the text as it is.
+    const lastLine = "api_key=fake_e2e_apikey_99999 done";
     docker(
       "run",
       "-d",
       "--name",
-      SECRET_CONTAINER,
+      LOG_CONTAINER,
       "--entrypoint",
       "sh",
       "wt_test/e2e-app:1.0.0",
       "-c",
       `i=0; while [ $i -lt 230 ]; do echo "row-$i ok"; i=$((i+1)); done; ` +
-        `echo "Authorization: Bearer ${syntheticBearer}"; ` +
-        `echo "api_key=${syntheticApiKey} done"; sleep 60`,
+        `echo "${lastLine}"; sleep 60`,
     );
-    secretContainerStarted = true;
+    logContainerStarted = true;
 
     await expect
       .poll(async () => {
         const res = await callTool(httpsClient, homeSecret, "get_container_logs", {
-          name: SECRET_CONTAINER,
+          name: LOG_CONTAINER,
           lines: 200,
         });
-        return !res.isError && Number(res.structuredContent?.redacted_count ?? 0) >= 2;
+        return !res.isError && JSON.stringify(res.structuredContent).includes(lastLine);
       })
       .toBe(true);
 
-    const secretLogs = await callTool(httpsClient, homeSecret, "get_container_logs", {
-      name: SECRET_CONTAINER,
+    const cappedLogs = await callTool(httpsClient, homeSecret, "get_container_logs", {
+      name: LOG_CONTAINER,
       lines: 200,
     });
-    expect(secretLogs.isError).toBe(false);
-    expect(Number(secretLogs.structuredContent?.returned_lines)).toBeLessThanOrEqual(200);
-    expect(secretLogs.structuredContent?.truncated).toBe(true);
-    const serialized = JSON.stringify(secretLogs.structuredContent);
-    expect(serialized).toContain("[REDACTED]");
-    expect(serialized).not.toContain(syntheticBearer);
-    expect(serialized).not.toContain(syntheticApiKey);
+    expect(cappedLogs.isError).toBe(false);
+    expect(Number(cappedLogs.structuredContent?.returned_lines)).toBeLessThanOrEqual(200);
+    expect(cappedLogs.structuredContent?.truncated).toBe(true);
 
     // Excluded container logs are blocked.
     const excludedLogs = await callTool(httpsClient, homeSecret, "get_container_logs", {
@@ -400,12 +394,11 @@ test("full MCP CUJs across Settings UI, Traefik HTTPS, internal Docker net, and 
     for (const secret of secretsCreated) {
       expect(wtLogs).not.toContain(secret);
     }
-    expect(wtLogs).not.toContain(syntheticBearer);
-    expect(wtLogs).not.toContain(syntheticApiKey);
+    expect(wtLogs).not.toContain(lastLine);
   } finally {
-    if (secretContainerStarted) {
+    if (logContainerStarted) {
       try {
-        docker("rm", "-f", SECRET_CONTAINER);
+        docker("rm", "-f", LOG_CONTAINER);
       } catch {
         // Ignore if already removed.
       }

@@ -287,7 +287,7 @@ async def test_the_texts_use_the_normal_the_top_error_and_the_failed_logins(
         assert wiki.id is not None
         hour = clock.now().replace(minute=0, second=0, microsecond=0)
         for text, first_seen, count in [
-            ("timeout after <num> s", hour - timedelta(days=2), 3),
+            ("timeout after <*> s", hour - timedelta(days=2), 3),
             ("disk full", clock.now() - timedelta(minutes=5), 20),
             # The same count: the first text wins.
             ("zzz", clock.now() - timedelta(minutes=5), 20),
@@ -412,7 +412,7 @@ async def test_1_llm_call_gives_the_push_summary_and_the_line_of_each_alert(
         assert wiki.id is not None
         hour = clock.now().replace(minute=0, second=0, microsecond=0)
         for text, first_seen, count in [
-            ("timeout after <num> s", old, 1),
+            ("timeout after <*> s", old, 1),
             ("disk full", clock.now() - timedelta(minutes=5), 20),
             ("db locked", old, 9),
             # The same count as number 3: the first text wins, and number 4 is not in
@@ -450,7 +450,7 @@ async def test_1_llm_call_gives_the_push_summary_and_the_line_of_each_alert(
     prompt = json.loads(route.calls.last.request.content)["messages"][1]["content"]
     assert (
         'Top error types: "disk full" (20 lines, new); "db locked" (9 lines); '
-        '"timeout after <num> s" (1 line)'
+        '"timeout after <*> s" (1 line)'
     ) in prompt
     with Session(db_engine) as session:
         alerts = {alert.alert_key: alert for alert in active_alerts(session)}

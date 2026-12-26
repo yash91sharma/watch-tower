@@ -2,14 +2,14 @@
 
 ## Goal
 
-Watch Tower (WT) exposes a strictly read-only Model Context Protocol (MCP) server at `/mcp`. Open WebUI (local or LAN/Tailscale) and custom AI agents call this endpoint with a named Bearer token to query home-lab metrics, container status, updates, alerts, notifications, and optional redacted container logs in chat.
+Watch Tower (WT) exposes a strictly read-only Model Context Protocol (MCP) server at `/mcp`. Open WebUI (local or LAN/Tailscale) and custom AI agents call this endpoint with a named Bearer token to query home-lab metrics, container status, updates, alerts, notifications, and optional container logs in chat.
 
 ### Scope
 
 - Add an `mcp_token` table in SQLite (Alembic revision `0008`) that stores only SHA-256 token hashes, short prefixes, labels, per-token `allow_logs` flags, creation times, and last-used times.
 - Add protected token management routes at `/api/mcp-tokens` (`GET`, `POST`, `PATCH /{id}`, `DELETE /{id}`) and an **MCP** section (`McpTokens.tsx`) on the Settings page.
 - Add a zero-dependency, stateless JSON-RPC 2.0 Streamable HTTP handler at `/mcp` (`wt/mcp/`) with 7 base read-only tools plus 1 log-gated tool (`get_container_logs`).
-- Enforce transport and data safety: `wt-socket-proxy` stays `POST=0`, auth and call rate limits isolate MCP from web login, `Origin`/`Sec-Fetch-Site` checks block cross-origin browser calls, log output is capped and secret-redacted, and `wt.enable=false` containers stay hidden.
+- Enforce transport and data safety: `wt-socket-proxy` stays `POST=0`, auth and call rate limits isolate MCP from web login, `Origin`/`Sec-Fetch-Site` checks block cross-origin browser calls, log output is capped, and `wt.enable=false` containers stay hidden.
 - Update `wt reset-admin` to delete all MCP tokens. Keep MCP tokens on `wt revoke-sessions`.
 
 ### Not in Scope
@@ -26,7 +26,7 @@ Watch Tower (WT) exposes a strictly read-only Model Context Protocol (MCP) serve
 | D2 | Transport | Stateless Streamable HTTP at `POST /mcp` returning JSON (`200`) for requests and `202` empty for notifications. Authenticated `GET`/`DELETE /mcp` return `405` with `Allow: POST`. |
 | D3 | Protocol versions | Support `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05`. Echo a supported version on `initialize`, else return `2025-11-25`. |
 | D4 | Auth and tokens | Named Bearer tokens (`wtm_` + 32 random URL-safe bytes) managed in Settings (`MAX_MCP_TOKENS = 20`). Shown once at creation; stored as SHA-256 hashes. No expiry until revoked. `/mcp` rejects all calls when no tokens exist. |
-| D5 | Log access control | Per-token `allow_logs` flag (default `false`), editable in Settings. When `false`, WT omits `get_container_logs` from `tools/list` and blocks direct calls. When `true`, WT caps logs to `200` lines / `12 KB`, redacts secrets, and marks lines as untrusted data. |
+| D5 | Log access control | Per-token `allow_logs` flag (default `false`), editable in Settings. When `false`, WT omits `get_container_logs` from `tools/list` and blocks direct calls. When `true`, WT caps logs to `200` lines / `12 KB` and marks lines as untrusted data. WT does not remove secrets: an app must not write them to its log. |
 | D6 | Model tuning | Optimize for 7B–32B local models: 7–8 orthogonal tools, flat schemas (`additionalProperties: false`), pre-computed metric stats (`min`, `avg`, `p95`, `max`, peak time), and typo suggestions on unknown container names. |
 | D7 | Security and limits | Dedicated `mcp_limit` (`LoginLimit`, 5 failures -> 15 min block) and `mcp_call_limit` (`WindowLimit`, 120 calls/min), max `4` concurrent log reads, `64 KiB` max body (`413`), `Origin`/`Sec-Fetch-Site` check (`403`), `Content-Type: application/json` (`415`), `Cache-Control: no-store, private`, and audit logs with `token_prefix` only. |
 | D8 | Admin reset vs session revoke | `wt reset-admin` deletes `McpToken` rows. `wt revoke-sessions` keeps `McpToken` rows. |
@@ -70,4 +70,4 @@ All tools set `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: t
 5. `list_updates`: available updates filtered by `severity`, plus last check status.
 6. `list_alerts`: active or resolved resource alerts (up to 30 days).
 7. `list_notifications`: recent notifications with unread count and `kind`/`unread_only` filters.
-8. `get_container_logs` *(only when `allow_logs=true`)*: bounded (`<= 200` lines, `<= 12 KB`), secret-redacted, stream/text-filtered logs marked as untrusted data.
+8. `get_container_logs` *(only when `allow_logs=true`)*: bounded (`<= 200` lines, `<= 12 KB`), stream/text-filtered logs marked as untrusted data.

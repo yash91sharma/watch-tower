@@ -181,9 +181,9 @@ def test_slow_responses_close_below_70_percent_of_the_limit() -> None:
 
 def test_error_lines_alert_with_the_top_error_type() -> None:
     extra = Extra(
-        top_error="connect to <ip>:<num> refused",
+        top_error="connect to <*> refused",
         top_error_new=True,
-        error_types=('"connect to <ip>:<num> refused" (120 lines, new)',),
+        error_types=('"connect to <*> refused" (120 lines, new)',),
     )
 
     finding = run(
@@ -193,7 +193,7 @@ def test_error_lines_alert_with_the_top_error_type() -> None:
     assert finding is not None
     assert finding.title == "photos: many error lines"
     assert finding.message == (
-        '120 error lines in 10 min. Normal: 3. Top: "connect to <ip>:<num> refused" (new).'
+        '120 error lines in 10 min. Normal: 3. Top: "connect to <*> refused" (new).'
     )
     assert finding.error_types == extra.error_types
 

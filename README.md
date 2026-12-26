@@ -77,7 +77,9 @@ Traefik writes the access log on stdout. Do not exclude Traefik from WT (`wt.ena
 
 Set the alerts in **Traffic and log alerts** on the Settings page (Off, Low, Medium or High). Change them for one app in **Alerts for this app** on the container page.
 
-WT saves only counts and error types. An error type is an error line with no numbers, IDs, IP addresses or secrets. WT deletes error types after 7 days. The client IP addresses of failed logins stay in memory for 15 minutes.
+WT saves only counts and error types. An error type is an error line with `<*>` in place of the numbers, IDs and IP addresses. WT deletes error types after 7 days. The client IP addresses of failed logins stay in memory for 15 minutes.
+
+WT does not look for secrets in the logs. An error type can contain a secret that an app wrote to its log.
 
 ## Security
 
@@ -127,7 +129,7 @@ curl -fsS -X POST https://wt.example.com/api/push/send \
 1. On the Settings page, in **MCP**, create a token. Copy it, because WT shows it only 1 time.
 2. In your MCP client, add a Streamable HTTP server with the URL `https://wt.example.com/mcp` and the token as a Bearer token.
 
-The tools are read-only. Logs are off by default. To let a client read logs and error types, turn on **Allow logs** for its token. WT removes secrets from the logs that it sends.
+The tools are read-only. Logs are off by default. To let a client read logs and error types, turn on **Allow logs** for its token. WT sends the log lines as they are, with any secrets in them.
 
 ## Maintenance
 

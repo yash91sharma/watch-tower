@@ -108,7 +108,7 @@ source_paths = [
     "wt/auth/",
     "wt/crypto.py",
     "wt/mcp/protocol.py",
-    "wt/mcp/redact.py",
+    "wt/mcp/log_lines.py",
     "wt/mcp/router.py",
     "wt/net.py",
     "wt/api/headers.py",

@@ -676,8 +676,9 @@ async def test_mcp_logs_guardrails_concurrency_and_docker_errors(
     data = logs["structuredContent"]
     assert data["untrusted_data"] is True
     assert data["returned_lines"] == 1
-    assert data["redacted_count"] >= 1
-    assert "leak999" not in json.dumps(data)
+    # WT sends the text as it is in the log.
+    assert [line["text"] for line in data["lines"]] == ["timeout error api_key=leak999"]
+    assert "redacted_count" not in data
     assert "topsecret123" not in caplog.text
     assert "leak999" not in caplog.text
 
@@ -806,7 +807,7 @@ def _add_traffic(ctx: AppContext, now: Any) -> None:
             container_id=web.id,
             source=ErrorSource.LOG,
             key="k1",
-            text="db timeout after <num> ms",
+            text="db timeout after <*> ms",
             first_seen=minute - timedelta(minutes=2),
             last_seen=minute - timedelta(minutes=1),
         )
@@ -882,7 +883,7 @@ async def test_mcp_traffic_summary_and_error_types(
     )
     assert content["error_types"] == [
         {
-            "text": "db timeout after <num> ms",
+            "text": "db timeout after <*> ms",
             "source": "log",
             "count": 6,
             "first_seen": content["error_types"][0]["first_seen"],

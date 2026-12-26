@@ -9,6 +9,9 @@ crash.
 
 A line goes into the minute of its time. A line of a minute that WT already saved (a
 late line) goes into the oldest minute that is still open.
+
+The parsing runs in a thread, so that many or long lines do not stop the API and the
+other workers.
 """
 
 import asyncio
@@ -128,9 +131,9 @@ class LogReader:
         container (for example an app on an other machine), sorted.
         """
         start = clock.now() - _UNKNOWN_HOST_AGE
-        return sorted(
-            host for host, time in self._unknown_hosts.items() if time > start
-        )
+        # A copy: the thread of the log read can add a host at the same time.
+        hosts = self._unknown_hosts.copy()
+        return sorted(host for host, time in hosts.items() if time > start)
 
     def access_log_label(self) -> str:
         """The access log status for Settings. "Found" needs an access line in the last
@@ -209,6 +212,13 @@ class LogReader:
                 MAX_LINES,
             )
             lines = lines[-MAX_LINES:]
+        await asyncio.to_thread(self._parse, info, lines, book)
+        return True
+
+    def _parse(
+        self, info: ContainerInfo, lines: list[tuple[datetime, str]], book: AddressBook
+    ) -> None:
+        """Add the lines of one container to the open minutes. It runs in a thread."""
         traefik = is_traefik(info.image)
         for time, text in lines:
             minute = self._minute(info.name, time)
@@ -220,7 +230,6 @@ class LogReader:
                 self._add_access_line(info.name, text, time, book)
         if lines:
             self._last_line[info.name] = lines[-1][0]
-        return True
 
     def _minute(self, name: str, time: datetime) -> _Minute:
         start = max(_minute_start(time), self._saved_until)
@@ -232,8 +241,9 @@ class LogReader:
         request = parse_access_line(text, time)
         if request is None:
             return
-        self.last_access_line = time
+        # The source first: another thread can read the status between the two lines.
         self.access_source = source
+        self.last_access_line = time
         name = book.container(request.host)
         if name is None:
             self._unknown_hosts[request.host] = time

@@ -243,7 +243,7 @@ test("the Errors section shows the top error types with a link to their lines", 
   const firstSeen = new Date(Date.now() - 3 * 3600_000).toISOString();
   const top = [
     {
-      text: "db timeout after <num> ms",
+      text: "db timeout after <*> ms",
       source: "log" as const,
       count: 42,
       first_seen: firstSeen,
@@ -252,7 +252,7 @@ test("the Errors section shows the top error types with a link to their lines", 
       logs_path: "/containers/web/logs?since=a&until=b",
     },
     {
-      text: "GET /api/assets/<num> → 502",
+      text: "GET /api/assets/<*> → 502",
       source: "request" as const,
       count: 3,
       first_seen: firstSeen,
@@ -276,7 +276,7 @@ test("the Errors section shows the top error types with a link to their lines", 
     "Lines",
   ]);
   const first = within(firstRow);
-  expect(first.getByText("db timeout after <num> ms")).toBeInTheDocument();
+  expect(first.getByText("db timeout after <*> ms")).toBeInTheDocument();
   expect(first.getByText("new")).toBeInTheDocument();
   expect(first.getByText("42")).toBeInTheDocument();
   expect(first.getByText("10 minutes ago")).toBeInTheDocument();

@@ -172,12 +172,12 @@ async def test_errors_chart_and_top_error_types(
     with Session(ctx.engine) as session:
         for text, source, first_seen, count in [
             (
-                "connect to <ip>:<num> refused",
+                "connect to <*> refused",
                 ErrorSource.LOG,
                 END - timedelta(hours=2),
                 9,
             ),
-            ("GET /api/<num> → 502", ErrorSource.REQUEST, END - timedelta(days=3), 3),
+            ("GET /api/<*> → 502", ErrorSource.REQUEST, END - timedelta(days=3), 3),
         ]:
             item = ErrorType(
                 container_id=container_id,
@@ -206,8 +206,8 @@ async def test_errors_chart_and_top_error_types(
     assert [item["values"][-1] for item in errors["series"]] == [4, 2]
     top = body["top"]
     assert [item["text"] for item in top] == [
-        "connect to <ip>:<num> refused",
-        "GET /api/<num> → 502",
+        "connect to <*> refused",
+        "GET /api/<*> → 502",
     ]
     first = top[0]
     assert (first["count"], first["source"], first["new"]) == (9, "log", True)
