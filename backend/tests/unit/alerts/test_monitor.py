@@ -32,6 +32,7 @@ from wt.db.models import (
 from wt.docker.inventory import Inventory
 from wt.docker.logs import LogLine
 from wt.notify.push import save_subscription
+from wt.notify.queue import PushQueue
 
 pytestmark = pytest.mark.anyio
 
@@ -136,6 +137,7 @@ async def test_monitor_opens_notifies_deduplicates_resolves_and_respects_cooldow
     monitor = AlertMonitor(
         db_engine,
         ENV,
+        PushQueue(db_engine, ENV),
         inventory,
         bus,
         lambda: fake_docker,
@@ -207,7 +209,13 @@ async def test_monitor_off_preset_resolves_active_alerts_silently(
     await inventory.sync_all(fake_docker)
 
     monitor = AlertMonitor(
-        db_engine, ENV, inventory, bus, lambda: fake_docker, Settings()
+        db_engine,
+        ENV,
+        PushQueue(db_engine, ENV),
+        inventory,
+        bus,
+        lambda: fake_docker,
+        Settings(),
     )
     # Trigger container memory alert (explicit mem_limit < vm mem_total) + disk alert.
     add_vm_samples(db_engine, clock, 3, disk_used=90 * GIB, disk_total=100 * GIB)
@@ -257,7 +265,13 @@ async def test_monitor_swap_stopped_container_and_multiple_resolved_rows(
     await inventory.sync_all(fake_docker)
 
     monitor = AlertMonitor(
-        db_engine, ENV, inventory, bus, lambda: fake_docker, Settings()
+        db_engine,
+        ENV,
+        PushQueue(db_engine, ENV),
+        inventory,
+        bus,
+        lambda: fake_docker,
+        Settings(),
     )
     # 3 resolved alerts (20m, 10m, 15m ago) to test newest timestamp tracking.
     now = clock.now()
@@ -312,6 +326,7 @@ async def test_monitor_runs_llm_triage_with_container_logs(
     monitor = AlertMonitor(
         db_engine,
         ENV,
+        PushQueue(db_engine, ENV),
         inventory,
         bus,
         lambda: fake_docker,

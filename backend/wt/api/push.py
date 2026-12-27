@@ -5,13 +5,13 @@ import logging
 from datetime import datetime
 from typing import Annotated, Self
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from wt.api.deps import Ctx, LabelStr, ResourceId, bearer_token
 from wt.api.errors import too_many_attempts
-from wt.bus import Topic
 from wt.crypto import SecretKeyError
+from wt.notify.dispatch import notify_custom
 from wt.notify.messages import PushSendIn, push_test_message
 from wt.notify.push import (
     MAX_SUBSCRIPTIONS,
@@ -20,8 +20,6 @@ from wt.notify.push import (
     get_or_create_vapid,
     list_subscriptions,
     save_subscription,
-    send_all,
-    send_custom,
 )
 from wt.notify.webpush import (
     MAX_ENDPOINT_LENGTH,
@@ -66,6 +64,8 @@ class PushSubscriptionOut(BaseModel):
     endpoint_hash: str
     label: str
     created: datetime
+    # The text for the device list, for example "2 waiting". Null: there is no problem.
+    delivery_status: str | None = None
 
 
 class PushStateOut(BaseModel):
@@ -101,11 +101,17 @@ def get_push_state(ctx: Ctx) -> PushStateOut:
         raise HTTPException(
             500, "Cannot read the VAPID key. Check WT_SECRET_KEY."
         ) from None
-    items = list_subscriptions(ctx.engine)
-    return PushStateOut(
-        vapid_public_key=vapid.public_key,
-        subscriptions=[PushSubscriptionOut.model_validate(item) for item in items],
-    )
+    subscriptions = [
+        PushSubscriptionOut(
+            id=item.id,
+            endpoint_hash=item.endpoint_hash,
+            label=item.label,
+            created=item.created,
+            delivery_status=ctx.push_queue.delivery_status(item.endpoint_hash),
+        )
+        for item in list_subscriptions(ctx.engine)
+    ]
+    return PushStateOut(vapid_public_key=vapid.public_key, subscriptions=subscriptions)
 
 
 @router.post("/subscriptions", status_code=201)
@@ -138,7 +144,7 @@ def remove_subscription(subscription_id: ResourceId, ctx: Ctx) -> None:
 
 @router.post("/test", status_code=204)
 async def send_test_push(ctx: Ctx) -> None:
-    status = await send_all(push_test_message(), ctx.engine, ctx.env)
+    status = await ctx.push_queue.send(push_test_message(), retry=False)
     if status == "no_subscriptions":
         raise HTTPException(400, "Enable notifications on a device first.")
     if status == "failed":
@@ -146,13 +152,15 @@ async def send_test_push(ctx: Ctx) -> None:
 
 
 @public_router.post(
-    "/send", status_code=204, dependencies=[Depends(_require_push_token)]
+    "/send",
+    status_code=204,
+    dependencies=[Depends(_require_push_token)],
+    responses={202: {"description": "No device has it yet. WT tries again."}},
 )
-async def send_script_push(body: PushSendIn, ctx: Ctx) -> None:
-    message = body.to_message()
-    status = await send_custom(message, ctx.engine, ctx.env)
+async def send_script_push(body: PushSendIn, ctx: Ctx) -> Response:
+    status = await notify_custom(body.to_message(), ctx.push_queue, ctx.engine, ctx.bus)
     if status == "no_subscriptions":
         raise HTTPException(409, "No device is subscribed to notifications.")
     if status == "failed":
         raise HTTPException(502, "No device accepted the notification.")
-    ctx.bus.publish(Topic.NOTIFICATION)
+    return Response(status_code=202 if status == "queued" else 204)

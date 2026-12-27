@@ -144,17 +144,29 @@ def is_valid_push_endpoint(
     docker_host: str | None = None,
     push_test_url: str | None = None,
 ) -> bool:
-    """True when `endpoint` is a safe browser push URL (or matches `push_test_url`)."""
+    """True when `endpoint` is a safe browser push URL (or matches `push_test_url`).
+
+    It resolves the host: a DNS fault gives False.
+    """
+    if not is_allowed_push_endpoint(endpoint, push_test_url):
+        return False
+    return push_test_url is not None or is_safe_outbound_url(
+        endpoint_origin(endpoint), docker_host
+    )
+
+
+def is_allowed_push_endpoint(endpoint: str, push_test_url: str | None = None) -> bool:
+    """True when the host is on the push server allowlist (or matches `push_test_url`).
+
+    No DNS. `safe_async_client` checks the IP when it connects.
+    """
     parsed = _parse_endpoint(endpoint)
     if parsed is None or parsed.hostname is None:
         return False
-    base = format_origin(parsed)
     if push_test_url is not None:
-        return same_origin(base, push_test_url)
+        return same_origin(format_origin(parsed), push_test_url)
     host = parsed.hostname.rstrip(".").lower()
-    if parsed.scheme != "https" or not _is_allowed_push_host(host):
-        return False
-    return is_safe_outbound_url(base, docker_host)
+    return parsed.scheme == "https" and _is_allowed_push_host(host)
 
 
 def _hkdf(length: int, salt: bytes, info: bytes, secret: bytes) -> bytes:

@@ -24,7 +24,7 @@ from wt.notify.messages import (
     resource_alert_message,
     update_message,
 )
-from wt.notify.push import SendStatus, send_all
+from wt.notify.queue import OnSent, PushQueue, SendStatus
 from wt.versions.cache import status_caches
 from wt.versions.updates import current_updates
 
@@ -37,23 +37,19 @@ class PendingUpdate:
     info: UpdateInfo
 
 
-async def _record_and_send(
-    *,
-    kind: NotificationKind,
-    message: Message,
-    engine: Engine,
-    env: Env,
-    bus: Bus | None,
-) -> SendStatus:
+async def _record(
+    kind: NotificationKind, message: Message, engine: Engine, bus: Bus | None
+) -> None:
+    """Add the message to the bell."""
     await asyncio.to_thread(record_notification, engine, kind=kind, message=message)
     if bus is not None:
         bus.publish(Topic.NOTIFICATION)
-    return await send_all(message, engine, env)
 
 
 async def notify_health(
     name: str,
     kind: EventKind,
+    queue: PushQueue,
     engine: Engine,
     env: Env,
     bus: Bus | None = None,
@@ -68,14 +64,8 @@ async def notify_health(
         text = await health_text(name, kind, detail, engine, env, docker_factory)
         if text is not None:
             message = replace(message, body=text)
-    status = await _record_and_send(
-        kind=NotificationKind.HEALTH,
-        message=message,
-        engine=engine,
-        env=env,
-        bus=bus,
-    )
-    if status == "failed":
+    await _record(NotificationKind.HEALTH, message, engine, bus)
+    if await queue.send(message) == "failed":
         log.warning("The health message for %s is not sent (%s)", name, kind.value)
 
 
@@ -85,39 +75,62 @@ async def notify_resource_alert(
     body: str,
     severity: Severity,
     container_name: str | None,
+    queue: PushQueue,
     engine: Engine,
-    env: Env,
     bus: Bus | None = None,
-) -> bool:
-    """Record a resource alert notification and send Web Push. True if push succeeded."""
-    status = await _record_and_send(
-        kind=NotificationKind.ALERT,
-        message=resource_alert_message(title, body, severity, container_name),
-        engine=engine,
-        env=env,
-        bus=bus,
-    )
-    if status == "failed":
+    on_sent: OnSent | None = None,
+) -> None:
+    """Record a resource alert notification and send Web Push. `on_sent` runs when the
+    first device gets it.
+    """
+    message = resource_alert_message(title, body, severity, container_name)
+    await _record(NotificationKind.ALERT, message, engine, bus)
+    if await queue.send(message, on_sent=on_sent) == "failed":
         log.warning("The resource alert message %r is not sent", title)
-    return status == "sent"
 
 
-async def notify_updates(engine: Engine, env: Env, bus: Bus | None = None) -> None:
-    """Send pending updates (single message or digest) and mark them notified on success."""
-    pending = await asyncio.to_thread(pending_updates, engine)
+async def notify_custom(
+    message: Message,
+    queue: PushQueue,
+    engine: Engine,
+    bus: Bus | None = None,
+    *,
+    retry: bool = True,
+) -> SendStatus:
+    """Send a message of a script (`wt notify`, `POST /api/push/send`) to all devices.
+
+    Record it if a device got it or WT tries again.
+    """
+    status = await queue.send(message, retry=retry)
+    if status in ("sent", "queued"):
+        await _record(NotificationKind.CUSTOM, message, engine, bus)
+    return status
+
+
+async def notify_updates(
+    queue: PushQueue, engine: Engine, bus: Bus | None = None
+) -> None:
+    """Send pending updates (single message or digest). Record them and mark them notified
+    when the first device gets the message.
+    """
+    waiting = queue.waiting_update_ids()
+    pending = [
+        item
+        for item in await asyncio.to_thread(pending_updates, engine)
+        if item.update_id not in waiting
+    ]
     if not pending:
         return
     infos = [item.info for item in pending]
     message = update_message(infos[0]) if len(infos) == 1 else digest_message(infos)
-    if await send_all(message, engine, env) == "sent":
-        await asyncio.to_thread(
-            _record_and_mark_notified,
-            engine,
-            message,
-            [item.update_id for item in pending],
-        )
+    update_ids = frozenset(item.update_id for item in pending)
+
+    async def on_sent() -> None:
+        await asyncio.to_thread(_record_and_mark_notified, engine, message, update_ids)
         if bus is not None:
             bus.publish(Topic.NOTIFICATION)
+
+    await queue.send(message, on_sent=on_sent, update_ids=update_ids)
 
 
 def pending_updates(engine: Engine) -> list[PendingUpdate]:
@@ -147,7 +160,7 @@ def pending_updates(engine: Engine) -> list[PendingUpdate]:
 
 
 def _record_and_mark_notified(
-    engine: Engine, message: Message, update_ids: list[int]
+    engine: Engine, message: Message, update_ids: frozenset[int]
 ) -> None:
     now = clock.now()
     with Session(engine) as session:

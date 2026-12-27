@@ -68,6 +68,7 @@ from wt.logs.reader import FailedLogin
 from wt.metrics.calc import cores_used, disk_io_bps, mean
 from wt.metrics.store import HOUR, select_samples
 from wt.notify.dispatch import notify_resource_alert
+from wt.notify.queue import PushQueue
 
 log = logging.getLogger(__name__)
 
@@ -483,6 +484,7 @@ class AlertMonitor:
         self,
         engine: Engine,
         env: Env,
+        push_queue: PushQueue,
         inventory: Inventory,
         bus: Bus,
         docker_factory: Callable[[], DockerApi],
@@ -491,6 +493,7 @@ class AlertMonitor:
     ) -> None:
         self._engine = engine
         self._env = env
+        self._push_queue = push_queue
         self._inventory = inventory
         self._bus = bus
         self._docker_factory = docker_factory
@@ -688,21 +691,25 @@ class AlertMonitor:
                 if text is not None
                 else alert_lines([item.title for item in ordered])
             )
-        if await notify_resource_alert(
-            title=title,
-            body=body,
-            severity=Severity.CRITICAL if critical else Severity.NORMAL,
-            container_name=container,
-            engine=self._engine,
-            env=self._env,
-            bus=self._bus,
-        ):
+
+        async def on_sent() -> None:
             await asyncio.to_thread(
                 _mark_alerts_notified,
                 self._engine,
                 [item.alert_id for item in ordered],
-                now,
+                clock.now(),
             )
+
+        await notify_resource_alert(
+            title=title,
+            body=body,
+            severity=Severity.CRITICAL if critical else Severity.NORMAL,
+            container_name=container,
+            queue=self._push_queue,
+            engine=self._engine,
+            bus=self._bus,
+            on_sent=on_sent,
+        )
 
 
 def _evaluate_signals(snapshot: _Snapshot, rules: PresetRules) -> dict[str, SignalEval]:

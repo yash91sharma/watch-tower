@@ -120,7 +120,12 @@ function NotificationsBody({ state, browser }: { state: PushState; browser: Brow
               key={item.id}
               label={item.label}
               created={item.created}
-              meta={currentEndpointHash === item.endpoint_hash && <Badge variant="success">This device</Badge>}
+              meta={
+                <>
+                  {currentEndpointHash === item.endpoint_hash && <Badge variant="success">This device</Badge>}
+                  {item.delivery_status && <Badge variant="warning">{item.delivery_status}</Badge>}
+                </>
+              }
               removing={remove.isPending}
               onRemove={() => {
                 clearFeedback();

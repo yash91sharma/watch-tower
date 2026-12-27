@@ -1,5 +1,5 @@
 // Flow 13: Web Push notifications on Settings (enable device, test push, 502 error, 410
-// auto-removal) and both script push paths (`POST /api/push/send` and `wt notify` CLI).
+// auto-removal), the push queue and both script push paths (`POST /api/push/send` and `wt notify` CLI).
 import { expect, test } from "@playwright/test";
 
 import { clearPushAfterAll, useSession } from "../../helpers/admin";
@@ -156,6 +156,30 @@ test("enable and remove device in UI, send test, run script push paths and prune
   await setPushMode("error");
   await section.getByRole("button", { name: "Send test notification" }).click();
   await expect(section.getByRole("alert")).toContainText("No device accepted the test notification.");
+
+  // Relay 500 on a script push -> 202, and the push waits. The next push sends it first.
+  await resetPush();
+  await setPushMode("error");
+  const queueClient = await playwright.request.newContext({
+    baseURL: BASE_URL,
+    ignoreHTTPSErrors: true,
+    storageState: { cookies: [], origins: [] },
+  });
+  try {
+    const send = (title: string) =>
+      queueClient.post("/api/push/send", {
+        headers: { Authorization: `Bearer ${PUSH_TOKEN}` },
+        data: { title, body: "Body" },
+      });
+    expect((await send("Disk is full")).status()).toBe(202);
+    await section.getByRole("button", { name: "Send test notification" }).click();
+    await expect(section.getByText("1 waiting")).toBeVisible();
+    await setPushMode("good");
+    expect((await send("Disk is OK")).status()).toBe(204);
+  } finally {
+    await queueClient.dispose();
+  }
+  expect((await pushMessages(CHANNEL)).map((item) => item.title)).toEqual(["Disk is full", "Disk is OK"]);
 
   // Relay 410 Gone -> prunes stale subscription automatically.
   await setPushMode("gone");

@@ -124,6 +124,8 @@ curl -fsS -X POST https://wt.example.com/api/push/send \
   -d '{"title": "Backup failed", "body": "restic exited with code 1", "priority": "high"}'
 ```
 
+If no device gets the notification because of a temporary fault, the HTTP API answers `202` and WT tries again. `wt notify` does not try again: it exits with 1.
+
 ## MCP
 
 1. On the Settings page, in **MCP**, create a token. Copy it, because WT shows it only 1 time.

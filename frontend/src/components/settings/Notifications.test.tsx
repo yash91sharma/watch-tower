@@ -154,6 +154,27 @@ test("removing a different device does not unsubscribe this browser, and test er
   expect(await section.findByRole("alert")).toHaveTextContent("No device accepted the test notification.");
 });
 
+test("a device shows its delivery status", async () => {
+  mockBrowserPush({ supported: false });
+  const device = { endpoint_hash: "hash", created: "2026-12-01T10:00:00Z" };
+  server.use(
+    http.get("*/api/push", () =>
+      HttpResponse.json({
+        vapid_public_key: "SGVsbG8tX34",
+        subscriptions: [
+          { ...device, id: 1, label: "Pixel", delivery_status: "2 waiting" },
+          { ...device, id: 2, label: "Laptop", delivery_status: null },
+        ],
+      }),
+    ),
+  );
+  renderRoute("/settings");
+
+  const section = within(await screen.findByRole("region", { name: "Notifications" }));
+  const rows = (await section.findAllByRole("listitem")).map((row) => row.textContent);
+  expect(rows).toEqual([expect.stringMatching(/^Pixel2 waiting/), expect.stringMatching(/^LaptopAdded/)]);
+});
+
 test("push load error shows inside the Notifications section", async () => {
   server.use(
     http.get("*/api/push", () =>

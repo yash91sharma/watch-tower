@@ -24,7 +24,12 @@ from wt.db.models import (
     Severity,
     Update,
 )
-from wt.notify.dispatch import notify_health, notify_resource_alert, notify_updates
+from wt.notify.dispatch import (
+    notify_custom,
+    notify_health,
+    notify_resource_alert,
+    notify_updates,
+)
 from wt.notify.history import (
     MAX_LIST_ITEMS,
     add_notification,
@@ -36,6 +41,7 @@ from wt.notify.history import (
 )
 from wt.notify.messages import Message
 from wt.notify.push import save_subscription
+from wt.notify.queue import PushQueue
 
 
 def test_record_list_read_delete_and_clear(db_engine: Engine, clock: FakeClock) -> None:
@@ -84,20 +90,26 @@ async def test_dispatch_publishes_notification_topic_and_logs_failures(
 
     with respx.mock, bus.subscribe([Topic.NOTIFICATION]) as sub:
         respx.post(endpoint).mock(return_value=httpx.Response(500))
-        await notify_health("web", EventKind.BECAME_UNHEALTHY, db_engine, env, bus)
+        await notify_health(
+            "web",
+            EventKind.BECAME_UNHEALTHY,
+            PushQueue(db_engine, env),
+            db_engine,
+            env,
+            bus,
+        )
         assert (
             await asyncio.wait_for(sub.get(), timeout=1)
         ).topic is Topic.NOTIFICATION
 
-        sent = await notify_resource_alert(
+        await notify_resource_alert(
             title="VM CPU high",
             body="90%",
             severity=Severity.CRITICAL,
             container_name=None,
+            queue=PushQueue(db_engine, env),
             engine=db_engine,
-            env=env,
         )
-        assert sent is False
 
     with Session(db_engine) as session:
         c = Container(
@@ -121,7 +133,7 @@ async def test_dispatch_publishes_notification_topic_and_logs_failures(
 
     with respx.mock, bus.subscribe([Topic.NOTIFICATION]) as sub:
         respx.post(endpoint).mock(return_value=httpx.Response(201))
-        await notify_updates(db_engine, env, bus)
+        await notify_updates(PushQueue(db_engine, env), db_engine, bus)
         assert (
             await asyncio.wait_for(sub.get(), timeout=1)
         ).topic is Topic.NOTIFICATION
@@ -158,3 +170,50 @@ def test_the_filters_and_the_limit_apply_to_all_rows(
     assert [row.title for row in alerts] == ["Old alert"]
     assert [row.title for row in unread_rows] == ["Old alert"]
     assert [row.title for row in newest] == ["Update 99", "Update 98"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("reply", "status", "saved"),
+    [(201, "sent", True), (500, "queued", True), (403, "failed", False)],
+)
+async def test_notify_custom_saves_a_sent_or_queued_message(
+    db_engine: Engine, clock: FakeClock, reply: int, status: str, saved: bool
+) -> None:
+    push_url = "http://push.test:8000"
+    env = Env(data_dir=Path("."), push_test_url=push_url)
+    _, pub, auth = make_subscriber()
+    save_subscription(db_engine, f"{push_url}/sub/1", pub, auth, "Pixel", None)
+    message = Message(title="Backup failed", body="exit 1")
+    queue = PushQueue(db_engine, env)
+
+    with respx.mock:
+        respx.post(f"{push_url}/sub/1").mock(return_value=httpx.Response(reply))
+        assert await notify_custom(message, queue, db_engine) == status
+
+    _, rows = list_notifications(db_engine)
+    expected = [(NotificationKind.CUSTOM, "Backup failed")] if saved else []
+    assert [(row.kind, row.title) for row in rows] == expected
+
+
+@pytest.mark.anyio
+async def test_a_permanent_fault_of_an_alert_push_is_logged(
+    db_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    push_url = "http://push.test:8000"
+    env = Env(data_dir=Path("."), push_test_url=push_url)
+    _, pub, auth = make_subscriber()
+    save_subscription(db_engine, f"{push_url}/sub/1", pub, auth, "Pixel", None)
+
+    with respx.mock:
+        respx.post(f"{push_url}/sub/1").mock(return_value=httpx.Response(403))
+        await notify_resource_alert(
+            title="VM CPU high",
+            body="90%",
+            severity=Severity.NORMAL,
+            container_name=None,
+            queue=PushQueue(db_engine, env),
+            engine=db_engine,
+        )
+
+    assert "The resource alert message 'VM CPU high' is not sent" in caplog.text

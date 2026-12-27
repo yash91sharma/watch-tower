@@ -1,5 +1,6 @@
 """Tests for update notifications after a check run (respx, clock)."""
 
+import asyncio
 import json
 from datetime import timedelta
 from pathlib import Path
@@ -12,12 +13,15 @@ from fakes.push.crypto import decrypt_aes128gcm, make_subscriber
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
+from wt.bus import Bus, Topic
 from wt.clock import FakeClock
 from wt.config import Env
 from wt.db import LOCAL_HOST_ID
 from wt.db.models import Container, RepoCache, Severity, SummaryStatus, Update
 from wt.notify.dispatch import notify_updates
+from wt.notify.history import list_notifications
 from wt.notify.push import save_subscription
+from wt.notify.queue import PushQueue
 
 pytestmark = pytest.mark.anyio
 
@@ -86,7 +90,7 @@ async def test_one_update_sends_one_message(
     with respx.mock:
         route = respx.post(ENDPOINT).mock(return_value=httpx.Response(201))
 
-        await notify_updates(db_engine, ENV)
+        await notify_updates(PushQueue(db_engine, ENV), db_engine)
 
     request = route.calls.last.request
     assert route.call_count == 1
@@ -96,6 +100,7 @@ async def test_one_update_sends_one_message(
         "title": "Update: web 1.0 -> 1.2",
         "body": "Summary web",
         "path": "/containers/web",
+        "timestamp": 1_767_225_600_000,
     }
     assert notified(db_engine) == {"web:1.2": True}
 
@@ -116,7 +121,7 @@ async def test_failed_summary_notifies_summary_not_available(
     with respx.mock:
         route = respx.post(ENDPOINT).mock(return_value=httpx.Response(201))
 
-        await notify_updates(db_engine, ENV)
+        await notify_updates(PushQueue(db_engine, ENV), db_engine)
 
     payload = json.loads(
         decrypt_aes128gcm(route.calls.last.request.content, priv, auth)
@@ -135,7 +140,7 @@ async def test_two_updates_send_one_digest(
     with respx.mock:
         route = respx.post(ENDPOINT).mock(return_value=httpx.Response(201))
 
-        await notify_updates(db_engine, ENV)
+        await notify_updates(PushQueue(db_engine, ENV), db_engine)
 
     request = route.calls.last.request
     assert route.call_count == 1
@@ -153,27 +158,60 @@ async def test_a_second_run_sends_nothing(
     with respx.mock:
         route = respx.post(ENDPOINT).mock(return_value=httpx.Response(201))
 
-        await notify_updates(db_engine, ENV)
+        await notify_updates(PushQueue(db_engine, ENV), db_engine)
         clock.advance(timedelta(hours=24).total_seconds())
-        await notify_updates(db_engine, ENV)
+        await notify_updates(PushQueue(db_engine, ENV), db_engine)
 
     assert route.call_count == 1
 
 
-async def test_a_failed_send_goes_out_on_the_next_run(
+async def test_a_waiting_update_is_not_sent_twice(
+    db_engine: Engine,
+    clock: FakeClock,
+    subscriber: tuple[ec.EllipticCurvePrivateKey, str],
+) -> None:
+    priv, auth = subscriber
+    queue = PushQueue(db_engine, ENV)
+    bus = Bus()
+    add_update(db_engine, clock, "web")
+    with respx.mock, bus.subscribe([Topic.NOTIFICATION]) as events:
+        route = respx.post(ENDPOINT).mock(return_value=httpx.Response(500))
+        await notify_updates(queue, db_engine, bus)
+        assert notified(db_engine) == {"web:1.2": False}
+        assert list_notifications(db_engine) == (0, [])
+
+        # The next check run finds a new update. It sends only this one.
+        route.mock(return_value=httpx.Response(201))
+        add_update(db_engine, clock, "db")
+        await notify_updates(queue, db_engine, bus)
+        assert (await asyncio.wait_for(events.get(), 1)).topic is Topic.NOTIFICATION
+
+    # The failed try of "web", then "web" from the queue, then "db".
+    assert route.call_count == 3
+    last = json.loads(decrypt_aes128gcm(route.calls.last.request.content, priv, auth))
+    assert last["title"] == "Update: db 1.0 -> 1.2"
+    assert notified(db_engine) == {"web:1.2": True, "db:1.2": True}
+    unread, _ = list_notifications(db_engine)
+    assert unread == 2
+
+
+async def test_the_next_check_sends_an_update_that_the_queue_dropped(
     db_engine: Engine, clock: FakeClock, subscriber: tuple[object, str]
 ) -> None:
+    queue = PushQueue(db_engine, ENV)
     add_update(db_engine, clock, "web")
     with respx.mock:
-        route = respx.post(ENDPOINT).mock(
-            side_effect=[httpx.Response(500), httpx.Response(201)]
-        )
-
-        await notify_updates(db_engine, ENV)
+        route = respx.post(ENDPOINT).mock(return_value=httpx.Response(500))
+        await notify_updates(queue, db_engine)
+        for minutes in (1, 15, 60):
+            clock.advance(minutes * 60)
+            await queue.retry_due()
         assert notified(db_engine) == {"web:1.2": False}
-        await notify_updates(db_engine, ENV)
 
-    assert route.call_count == 2
+        route.mock(return_value=httpx.Response(201))
+        await notify_updates(queue, db_engine)
+
+    assert route.call_count == 5
     assert notified(db_engine) == {"web:1.2": True}
 
 
@@ -182,7 +220,7 @@ async def test_no_subscriptions_keeps_updates_pending(
 ) -> None:
     add_update(db_engine, clock, "web")
     with respx.mock:
-        await notify_updates(db_engine, ENV)
+        await notify_updates(PushQueue(db_engine, ENV), db_engine)
 
     assert notified(db_engine) == {"web:1.2": False}
 
@@ -194,7 +232,7 @@ async def test_a_stale_row_is_not_sent(
     with respx.mock(assert_all_called=False) as mock:
         route = mock.post(ENDPOINT).mock(return_value=httpx.Response(201))
 
-        await notify_updates(db_engine, ENV)
+        await notify_updates(PushQueue(db_engine, ENV), db_engine)
 
     assert not route.called
     assert notified(db_engine) == {"web:1.1": False}
@@ -216,7 +254,7 @@ async def test_an_excluded_container_gets_no_message(
     with respx.mock:
         route = respx.post(ENDPOINT).mock(return_value=httpx.Response(201))
 
-        await notify_updates(db_engine, ENV)
+        await notify_updates(PushQueue(db_engine, ENV), db_engine)
 
     assert route.call_count == 1
     payload = json.loads(

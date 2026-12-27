@@ -33,6 +33,7 @@ from wt.mcp.router import router as mcp_router
 from wt.metrics.sampler import Sampler
 from wt.metrics.worker import run_metrics
 from wt.notify.dispatch import notify_health, notify_updates
+from wt.notify.queue import PushQueue
 from wt.versions.check import CheckRunner, run_scheduler
 
 log = logging.getLogger(__name__)
@@ -75,6 +76,10 @@ async def metrics_worker(ctx: AppContext) -> None:
     await run_metrics(ctx.sampler.poll, ctx.docker_factory, ctx.engine, ctx.bus)
 
 
+async def push_worker(ctx: AppContext) -> None:
+    await ctx.push_queue.run()
+
+
 # The workers that WT starts.
 WORKERS: list[Worker] = [
     cleanup_worker,
@@ -83,6 +88,7 @@ WORKERS: list[Worker] = [
     alerts_worker,
     scheduler_worker,
     metrics_worker,
+    push_worker,
 ]
 
 
@@ -121,10 +127,12 @@ def create_app(
         def docker_factory() -> DockerClient:
             return DockerClient(env.docker_host)
 
+        push_queue = PushQueue(engine, env)
         reader = LogReader(engine, inventory, docker_factory)
         alerts = AlertMonitor(
             engine,
             env,
+            push_queue,
             inventory,
             bus,
             docker_factory,
@@ -141,11 +149,12 @@ def create_app(
                 engine,
                 initial_settings,
                 on_change=lambda name, kind, detail: notify_health(
-                    name, kind, engine, env, bus, detail, docker_factory
+                    name, kind, push_queue, engine, env, bus, detail, docker_factory
                 ),
                 probe=make_probe(env.docker_host),
             ),
             alerts=alerts,
+            push_queue=push_queue,
             logs=reader,
             docker_factory=docker_factory,
             sampler=Sampler(
@@ -160,7 +169,7 @@ def create_app(
                 env,
                 inventory,
                 bus,
-                after_run=lambda: notify_updates(engine, env, bus),
+                after_run=lambda: notify_updates(push_queue, engine, bus),
             ),
         )
         app.state.ctx = ctx

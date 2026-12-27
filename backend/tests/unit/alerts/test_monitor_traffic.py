@@ -37,6 +37,7 @@ from wt.db.models import (
 from wt.docker.inventory import Inventory
 from wt.logs.reader import FailedLogin
 from wt.notify.push import save_subscription
+from wt.notify.queue import PushQueue
 
 pytestmark = pytest.mark.anyio
 
@@ -111,10 +112,13 @@ def monitor_for(
     failed_logins: dict[str, list[FailedLogin]] | None = None,
 ) -> AlertMonitor:
     if failed_logins is None:
-        return AlertMonitor(engine, ENV, inventory, Bus(), FakeDocker, settings)
+        return AlertMonitor(
+            engine, ENV, PushQueue(engine, ENV), inventory, Bus(), FakeDocker, settings
+        )
     return AlertMonitor(
         engine,
         ENV,
+        PushQueue(engine, ENV),
         inventory,
         Bus(),
         FakeDocker,

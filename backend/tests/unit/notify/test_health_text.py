@@ -28,6 +28,7 @@ from wt.docker.inventory import Inventory
 from wt.docker.logs import LogLine
 from wt.notify.dispatch import notify_health
 from wt.notify.health_text import health_facts
+from wt.notify.queue import PushQueue
 
 pytestmark = pytest.mark.anyio
 
@@ -173,6 +174,7 @@ async def test_notify_health_sends_the_llm_text(
         await notify_health(
             "photos",
             EventKind.CRASHED,
+            PushQueue(db_engine, ENV),
             db_engine,
             ENV,
             detail="Exit code 137.",
@@ -208,6 +210,7 @@ async def test_notify_health_uses_the_fixed_text_when_the_llm_fails(
         await notify_health(
             "photos",
             EventKind.DOWN,
+            PushQueue(db_engine, ENV),
             db_engine,
             ENV,
             detail="HTTP 502",
@@ -223,7 +226,12 @@ async def test_notify_health_with_no_llm_uses_the_fixed_text(
     db_engine: Engine, docker: FakeDocker
 ) -> None:
     await notify_health(
-        "photos", EventKind.UP, db_engine, ENV, docker_factory=lambda: docker
+        "photos",
+        EventKind.UP,
+        PushQueue(db_engine, ENV),
+        db_engine,
+        ENV,
+        docker_factory=lambda: docker,
     )
 
     with Session(db_engine) as session:

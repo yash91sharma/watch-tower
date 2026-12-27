@@ -9,12 +9,12 @@ import respx
 from fakes.push.crypto import decrypt_aes128gcm, make_subscriber
 from pydantic import SecretStr
 from sqlalchemy import Engine
-from sqlmodel import Session, select
+from sqlmodel import Session
 
 from wt.clock import FakeClock
 from wt.config import Env
 from wt.crypto import ENCRYPTED_PREFIX
-from wt.db.models import Notification, NotificationKind, PushSubscription, Setting
+from wt.db.models import PushSubscription, Setting
 from wt.notify.messages import Message
 from wt.notify.push import (
     MAX_SUBSCRIPTIONS,
@@ -24,9 +24,8 @@ from wt.notify.push import (
     get_or_create_vapid,
     list_subscriptions,
     save_subscription,
-    send_all,
-    send_custom,
 )
+from wt.notify.queue import PushQueue, SendStatus
 from wt.notify.webpush import VAPID_SETTING_KEY
 
 pytestmark = pytest.mark.anyio
@@ -49,6 +48,10 @@ def make_env(
         secret_key=secret_key,
         push_test_url=push_test_url,
     )
+
+
+async def send_once(message: Message, engine: Engine, env: Env) -> SendStatus:
+    return await PushQueue(engine, env).send(message, retry=False)
 
 
 def test_vapid_created_once_and_sealed_with_secret_key(db_engine: Engine) -> None:
@@ -107,11 +110,11 @@ def test_subscription_crud_upsert_sealing_and_limit(
 
 async def test_zero_subscriptions_makes_no_http_calls(db_engine: Engine) -> None:
     with respx.mock:
-        assert await send_all(MESSAGE, db_engine, make_env()) == "no_subscriptions"
+        assert await send_once(MESSAGE, db_engine, make_env()) == "no_subscriptions"
 
 
-async def test_send_all_encrypts_sets_headers_and_prunes_stale_rows(
-    db_engine: Engine,
+async def test_a_push_is_encrypted_sets_headers_and_prunes_stale_rows(
+    db_engine: Engine, clock: FakeClock
 ) -> None:
     key = SecretStr("my-secret-key-with-32-chars-min!")
     env = make_env(secret_key=key)
@@ -136,7 +139,7 @@ async def test_send_all_encrypts_sets_headers_and_prunes_stale_rows(
         respx.post(f"{TEST_URL}/sub/gone").mock(return_value=httpx.Response(410))
         respx.post(f"{TEST_URL}/sub/missing").mock(return_value=httpx.Response(404))
 
-        sent = await send_all(MESSAGE, db_engine, env)
+        sent = await send_once(MESSAGE, db_engine, env)
 
     assert sent == "sent"
     request = ok_route.calls.last.request
@@ -150,6 +153,7 @@ async def test_send_all_encrypts_sets_headers_and_prunes_stale_rows(
         "title": "web is unhealthy",
         "body": "web is unhealthy",
         "path": "/containers/web",
+        "timestamp": 1_767_225_600_000,
     }
     assert [item.id for item in list_subscriptions(db_engine)] == [ok_sub.id]
 
@@ -163,7 +167,7 @@ async def test_default_priority_also_uses_high_urgency(db_engine: Engine) -> Non
     with respx.mock:
         route = respx.post(f"{TEST_URL}/sub/1").mock(return_value=httpx.Response(201))
 
-        assert await send_all(normal, db_engine, make_env()) == "sent"
+        assert await send_once(normal, db_engine, make_env()) == "sent"
 
     assert route.calls.last.request.headers["Urgency"] == "high"
 
@@ -189,7 +193,7 @@ async def test_all_failed_deliveries_return_false(
                 side_effect=httpx.ReadTimeout("timeout")
             )
 
-        assert await send_all(MESSAGE, db_engine, make_env()) == "failed"
+        assert await send_once(MESSAGE, db_engine, make_env()) == "failed"
 
     if failure == "410":
         assert list_subscriptions(db_engine) == []
@@ -211,7 +215,7 @@ async def test_wrong_secret_key_returns_false_and_logs_error(
         SecretStr("right-secret-key-with-32-chars!!"),
     )
 
-    sent = await send_all(
+    sent = await send_once(
         MESSAGE, db_engine, make_env(SecretStr("wrong-secret-key-with-32-chars!!"))
     )
 
@@ -226,7 +230,7 @@ async def test_blocked_endpoint_at_send_time_is_skipped(
     save_subscription(db_engine, f"{TEST_URL}/sub/1", pub, auth, "Pixel", None)
 
     # Without push_test_url, an http:// endpoint is blocked.
-    sent = await send_all(MESSAGE, db_engine, make_env(push_test_url=None))
+    sent = await send_once(MESSAGE, db_engine, make_env(push_test_url=None))
 
     assert sent == "failed"
     assert "Blocked Web Push endpoint" in caplog.text
@@ -251,26 +255,8 @@ async def test_corrupt_subscription_keys_do_not_abort_other_devices(
         ok_route = respx.post(f"{TEST_URL}/sub/ok").mock(
             return_value=httpx.Response(201)
         )
-        sent = await send_all(MESSAGE, db_engine, make_env())
+        sent = await send_once(MESSAGE, db_engine, make_env())
 
     assert sent == "sent"
     assert ok_route.called
     assert "Cannot encrypt Web Push message" in caplog.text
-
-
-@pytest.mark.parametrize(("reply", "status"), [(201, "sent"), (500, "failed")])
-async def test_send_custom_saves_only_a_sent_message_in_the_inbox(
-    db_engine: Engine, clock: FakeClock, reply: int, status: str
-) -> None:
-    _, pub, auth = make_subscriber()
-    save_subscription(db_engine, f"{TEST_URL}/sub/1", pub, auth, "Pixel", None)
-
-    with respx.mock:
-        respx.post(f"{TEST_URL}/sub/1").mock(return_value=httpx.Response(reply))
-
-        assert await send_custom(MESSAGE, db_engine, make_env()) == status
-
-    with Session(db_engine) as session:
-        rows = session.exec(select(Notification)).all()
-    expected = [(NotificationKind.CUSTOM, MESSAGE.title)] if status == "sent" else []
-    assert [(row.kind, row.title) for row in rows] == expected

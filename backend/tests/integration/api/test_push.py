@@ -11,8 +11,10 @@ from fastapi import FastAPI
 from pydantic import SecretStr
 
 from wt.auth import sessions
+from wt.clock import FakeClock
 from wt.context import AppContext
 from wt.notify.push import MAX_SUBSCRIPTIONS, endpoint_hash, get_or_create_vapid
+from wt.notify.queue import PushQueue
 
 pytestmark = pytest.mark.anyio
 
@@ -30,7 +32,7 @@ def allow_test_push(app: FastAPI) -> None:
             "push_token": SecretStr(PUSH_TOKEN),
         }
     )
-    app.state.ctx = replace(ctx, env=env)
+    app.state.ctx = replace(ctx, env=env, push_queue=PushQueue(ctx.engine, env))
 
 
 def sub_body(
@@ -146,7 +148,9 @@ async def test_subscribe_validation_and_limit(
     assert over_limit.status_code == 409
 
 
-async def test_push_test_button_flow(user_client: httpx.AsyncClient) -> None:
+async def test_push_test_button_flow(
+    user_client: httpx.AsyncClient, clock: FakeClock
+) -> None:
     no_subs = await user_client.post("/api/push/test")
     assert no_subs.status_code == 400
 
@@ -168,6 +172,7 @@ async def test_push_test_button_flow(user_client: httpx.AsyncClient) -> None:
         "title": "WT test notification",
         "body": "Web Push works. WT can send notifications.",
         "path": "/settings",
+        "timestamp": 1_767_225_600_000,
     }
 
     with respx.mock:
@@ -175,6 +180,9 @@ async def test_push_test_button_flow(user_client: httpx.AsyncClient) -> None:
         failed = await user_client.post("/api/push/test")
 
     assert failed.status_code == 502
+    # The test push does not wait for a retry.
+    (device,) = (await user_client.get("/api/push")).json()["subscriptions"]
+    assert device["delivery_status"] == "Last push failed"
 
 
 async def test_script_push_send_auth_validation_and_delivery(
@@ -246,17 +254,28 @@ async def test_script_push_send_auth_validation_and_delivery(
     assert sent.status_code == 204
     request = route.calls.last.request
     assert request.headers["Urgency"] == "high"
-    assert json.loads(decrypt_aes128gcm(request.content, priv, auth)) == {
+    payload = json.loads(decrypt_aes128gcm(request.content, priv, auth))
+    del payload["timestamp"]
+    assert payload == {
         "title": "Backup failed",
         "body": "restic exit 1",
         "path": "/apps",
     }
 
     with respx.mock:
-        respx.post(ENDPOINT).mock(return_value=httpx.Response(500))
+        respx.post(ENDPOINT).mock(return_value=httpx.Response(403))
         failed = await client.post("/api/push/send", json=good_payload, headers=headers)
 
     assert failed.status_code == 502
+
+    # A temporary fault -> 202: WT tries again later.
+    with respx.mock:
+        respx.post(ENDPOINT).mock(return_value=httpx.Response(500))
+        queued = await client.post("/api/push/send", json=good_payload, headers=headers)
+
+    assert queued.status_code == 202
+    (device,) = (await user_client.get("/api/push")).json()["subscriptions"]
+    assert device["delivery_status"] == "1 waiting"
 
     # When WT_PUSH_TOKEN is not configured, any token gives 401.
     ctx: AppContext = app.state.ctx

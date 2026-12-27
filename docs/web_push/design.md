@@ -24,7 +24,7 @@ WT sends end-to-end encrypted Web Push notifications to browsers and to the Andr
 | D2 | VAPID keypair and `sub` | Generated on first read and saved in the `setting` table under key `"vapid"`. `sub` is `"https://github.com/yash91sharma/watch-tower"` (valid `https:` URI for Google FCM, Apple and Mozilla; leaks no private host or email). |
 | D3 | Endpoint allowlist | Accept only `https://` endpoints on `fcm.googleapis.com`, `*.push.apple.com`, `updates.push.services.mozilla.com` and `*.notify.windows.com` whose host resolves to safe public IPs (`wt.net`). `WT_PUSH_TEST_URL` allows a fake HTTP(S) origin in tests only. |
 | D4 | Encryption at rest | Extract Fernet `seal_secret` / `open_secret` into `wt/crypto.py`. Seal the VAPID private key and each subscription's `endpoint`, `p256dh` and `auth` when `WT_SECRET_KEY` is set. |
-| D5 | Delivery and stale rows | Send to all subscriptions concurrently (max 10 at once). `2xx` = delivered. `404` or `410` = expired subscription; WT deletes that row. `send_all` returns `True` when at least one device accepts the push, else `False`. |
+| D5 | Delivery and stale rows | Send to all subscriptions concurrently (max 10 at once). `2xx` = delivered. `404` or `410` = expired subscription; WT deletes that row. A temporary fault gets a retry: see `docs/push_queue/design.md`. |
 | D6 | Android wake and TTL | All pushes send HTTP header `Urgency: high`, because each push shows a notification. With `Urgency: normal`, Android can keep the push in Doze until the phone wakes. `priority` sets only the inbox priority. All pushes set `TTL: 86400` (24 h). |
 | D7 | Links in the PWA | Payloads carry a relative `path` (`/containers/<name>`, `/apps`, `/settings`, `/`). The Service Worker resolves `path` against `self.registration.scope`, focuses an open WT window or opens a new one. `Settings.public_url` is removed. |
 | D8 | Script push paths | Host scripts run `docker exec wt wt notify ...` (no token needed). Remote or container scripts call `POST /api/push/send` with `Authorization: Bearer <WT_PUSH_TOKEN>`. |
@@ -102,7 +102,7 @@ Script route (`/api/push/send`, public router, Bearer token needed):
 
 | Route | Action |
 |---|---|
-| `POST /api/push/send` | Checks `Authorization: Bearer <WT_PUSH_TOKEN>` with `hmac.compare_digest` (`401` if `WT_PUSH_TOKEN` is unset or does not match). Body: `{title, body, priority="default", path="/"}`. Validates `title` (`1..120`), `body` (`1..500`) and `path` (starts with `/`, not `//`, max `200`). Returns `204` on delivery, `409` if no device is subscribed, `502` if delivery fails. |
+| `POST /api/push/send` | Checks `Authorization: Bearer <WT_PUSH_TOKEN>` with `hmac.compare_digest` (`401` if `WT_PUSH_TOKEN` is unset or does not match). Body: `{title, body, priority="default", path="/"}`. Validates `title` (`1..120`), `body` (`1..500`) and `path` (starts with `/`, not `//`, max `200`). Returns `204` on delivery, `202` if WT will try again, `409` if no device is subscribed, `502` on a permanent fault. |
 
 Settings API (`/api/settings`):
  - `Settings` keeps `check_interval_hours`, `restart_count`, `restart_window_minutes`, `llm_url`, `llm_model`, `metrics_interval_seconds`.

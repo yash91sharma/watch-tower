@@ -1893,6 +1893,8 @@ export interface components {
              * Format: date-time
              */
             created: string;
+            /** Delivery Status */
+            delivery_status?: string | null;
         };
         /** RangeOut */
         RangeOut: {
@@ -2846,6 +2848,13 @@ export interface operations {
             };
         };
         responses: {
+            /** @description No device has it yet. WT tries again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Successful Response */
             204: {
                 headers: {

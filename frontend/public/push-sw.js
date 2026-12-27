@@ -10,12 +10,14 @@ function parsePushPayload(rawText) {
   let title = "Watch Tower";
   let body = "";
   let path = "/";
+  let timestamp;
   if (rawText) {
     try {
       const parsed = JSON.parse(rawText);
       if (typeof parsed.title === "string" && parsed.title.length > 0) title = parsed.title;
       if (typeof parsed.body === "string") body = parsed.body;
       path = safePushPath(parsed.path);
+      if (Number.isFinite(parsed.timestamp)) timestamp = parsed.timestamp;
     } catch {
       // Keep default fallback fields on malformed payloads.
     }
@@ -27,6 +29,8 @@ function parsePushPayload(rawText) {
       icon: "/pwa-192.png",
       badge: "/badge-96.png",
       data: { path },
+      // The time of the event: WT can send a push later, after a fault.
+      ...(timestamp !== undefined && { timestamp }),
     },
   };
 }

@@ -96,6 +96,11 @@ test("parsePushPayload formats valid JSON and falls back on bad input", () => {
     },
   });
 
+  expect(
+    parsePushPayload(JSON.stringify({ title: "web crashed", body: "Exit code 1.", path: "/", timestamp: 1767225600000 })).options,
+  ).toHaveProperty("timestamp", 1767225600000);
+  expect(parsePushPayload(JSON.stringify({ title: "a", timestamp: "soon" })).options).not.toHaveProperty("timestamp");
+
   expect(parsePushPayload("not-json")).toEqual({
     title: "Watch Tower",
     options: {

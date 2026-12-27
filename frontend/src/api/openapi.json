@@ -788,6 +788,9 @@
                 }
               }
             }
+          },
+          "202": {
+            "description": "No device has it yet. WT tries again."
           }
         }
       }
@@ -6248,6 +6251,17 @@
             "type": "string",
             "format": "date-time",
             "title": "Created"
+          },
+          "delivery_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Status"
           }
         },
         "type": "object",

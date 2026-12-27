@@ -67,8 +67,9 @@ def revoke_sessions(_args: argparse.Namespace) -> None:
 
 def notify(args: argparse.Namespace) -> None:
     """Send a Web Push notification to all subscribed devices."""
+    from wt.notify.dispatch import notify_custom
     from wt.notify.messages import PushSendIn
-    from wt.notify.push import send_custom
+    from wt.notify.queue import PushQueue
 
     try:
         payload = PushSendIn(
@@ -84,7 +85,9 @@ def notify(args: argparse.Namespace) -> None:
     env = Env()
     message = payload.to_message()
     with _db(env.data_dir) as engine:
-        status = asyncio.run(send_custom(message, engine, env))
+        # This process stops after the send, so it cannot try again later.
+        queue = PushQueue(engine, env)
+        status = asyncio.run(notify_custom(message, queue, engine, retry=False))
     if status == "no_subscriptions":
         print("No device is subscribed to notifications.", file=sys.stderr)
         raise SystemExit(1)
