@@ -17,7 +17,7 @@ from sqlmodel import Session, select
 from tests.docker.env import NETWORK, PROXY_TCP_URL, PROXY_URL, TRAEFIK, WEB, WEB_ALIAS
 from wt import clock
 from wt.clock import Clock, FakeClock
-from wt.db.models import Container, ErrorType, LogSample
+from wt.db.models import Container, ErrorType, LogSample, MetricTier
 from wt.docker.client import DockerClient
 from wt.docker.inventory import Inventory
 from wt.docker.logs import LogLine
@@ -186,7 +186,7 @@ async def test_container_info_has_the_addresses_and_the_image_id(
 
 
 async def test_the_reader_counts_the_traefik_requests_for_the_app(
-    db_engine: Engine,
+    docker_env: dict[str, str], db_engine: Engine
 ) -> None:
     """The full read with the real Docker and Traefik: the requests go to the app."""
     inventory = Inventory(db_engine)
@@ -216,7 +216,11 @@ async def test_the_reader_counts_the_traefik_requests_for_the_app(
     with Session(db_engine) as session:
         web = session.exec(select(Container).where(Container.name == WEB)).one()
         rows = session.exec(
-            select(LogSample).where(LogSample.container_id == web.id)
+            select(LogSample).where(
+                LogSample.container_id == web.id,
+                # At a 15-min boundary, WT also saves the sum of the minutes.
+                LogSample.tier == MetricTier.MINUTE,
+            )
         ).all()
         texts = {
             item.text
