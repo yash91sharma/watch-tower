@@ -72,11 +72,20 @@ def _rate(per_minute: float) -> str:
 
 
 def traffic_sums(
-    session: Session, ids: Collection[int], tier: MetricTier, start: datetime
+    session: Session,
+    ids: Collection[int],
+    tier: MetricTier,
+    start: datetime,
+    *,
+    with_durations: bool = True,
 ) -> dict[int, Counts]:
     """The requests, server errors, error lines, failed logins and response times of each
     container from `start`. SQLite makes the sums, so WT does not load the rows.
+
+    The response times are JSON: they take most of the time of the query. Set
+    `with_durations` to False if you do not use them (then they are all 0).
     """
+    ranges = len(empty_durations()) if with_durations else 0
     rows = session.connection().execute(
         sa_select(
             col(LogSample.container_id),
@@ -86,7 +95,7 @@ def traffic_sums(
             func.sum(LogSample.failed_logins),
             *(
                 func.sum(func.json_extract(LogSample.durations, f"$[{index}]"))
-                for index in range(len(empty_durations()))
+                for index in range(ranges)
             ),
         )
         .where(
@@ -105,7 +114,7 @@ def traffic_sums(
             status_5xx=status_5xx,
             errors=errors,
             failed_logins=failed_logins,
-            durations=durations,
+            durations=durations or empty_durations(),
         )
     return result
 
@@ -117,12 +126,21 @@ class _AppCounts:
 
 
 def _app_counts(
-    session: Session, groups: Sequence[LiveGroup], tier: MetricTier, start: datetime
+    session: Session,
+    groups: Sequence[LiveGroup],
+    tier: MetricTier,
+    start: datetime,
+    *,
+    with_durations: bool = False,
 ) -> list[_AppCounts]:
     """The sums of each app (a Compose project is 1 app) from `start`."""
     ids = {row.name: row.id for group in groups for row, _ in group.members}
     sums = traffic_sums(
-        session, [item for item in ids.values() if item is not None], tier, start
+        session,
+        [item for item in ids.values() if item is not None],
+        tier,
+        start,
+        with_durations=with_durations,
     )
     return [
         _AppCounts(
@@ -143,7 +161,9 @@ def traffic_overview(
     """The Traffic (24 h) tiles. None with no requests and no error lines in 24 hours.
     The tiles use the 15-minute rows (the last 15 minutes are not in them yet).
     """
-    apps = _app_counts(session, groups, MetricTier.QUARTER, now - DAY)
+    apps = _app_counts(
+        session, groups, MetricTier.QUARTER, now - DAY, with_durations=True
+    )
     if not any(item.counts.requests or item.counts.errors for item in apps):
         return None
     busy = [item for item in apps if item.counts.requests >= MIN_REQUESTS]

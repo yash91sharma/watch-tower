@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import event
 from sqlmodel import Session
 
 from tests.factories import make_info
@@ -141,6 +142,28 @@ async def test_the_overview_has_the_traffic_tiles(
     assert traffic["least_used_label"] == (
         "Least used in 30 days: docs (3 requests), wiki (40)"
     )
+
+
+async def test_only_the_24_hour_query_reads_the_response_times(
+    user_client: httpx.AsyncClient, ctx: AppContext
+) -> None:
+    """The response times are JSON, which is slow to read for the rows of 30 days. The UI
+    gets the overview after each poll.
+    """
+    add_traffic(ctx)
+    statements: list[str] = []
+
+    def on_execute(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        statements.append(statement)
+
+    event.listen(ctx.engine, "before_cursor_execute", on_execute)
+    try:
+        await get(user_client, "/api/metrics/overview")
+    finally:
+        event.remove(ctx.engine, "before_cursor_execute", on_execute)
+
+    sums = [item for item in statements if "sum(log_sample.requests)" in item]
+    assert ["json_extract" in item for item in sums] == [True, False, False]
 
 
 async def test_the_overview_has_the_requests_and_errors_tabs(

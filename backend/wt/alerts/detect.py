@@ -314,14 +314,26 @@ def eval_vm_swap(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
     )
 
 
+def tail_above_cpu_limit(
+    cores_series: Sequence[float | None], rules: PresetRules
+) -> list[float] | None:
+    """The alert window of a container, if all its values are at or above the CPU limit.
+    Only then the CPU alert needs the baseline (the rows of the day).
+    """
+    tail = _tail(cores_series, rules.container_cpu_minutes)
+    if tail is None or any(value < rules.container_cpu_cores for value in tail):
+        return None
+    return tail
+
+
 def eval_container_cpu(
     name: str, cores_series: Sequence[float | None], rules: PresetRules
 ) -> SignalEval:
     """Evaluate single-container runaway CPU (cores used) against baseline or 2x cap."""
     cap = rules.container_cpu_cores
-    trig_tail = _tail(cores_series, rules.container_cpu_minutes)
+    trig_tail = tail_above_cpu_limit(cores_series, rules)
     finding: SignalFinding | None = None
-    if trig_tail is not None and all(value >= cap for value in trig_tail):
+    if trig_tail is not None:
         base = _baseline_slice(
             cores_series,
             min_sigma=MIN_SIGMA_CORES,

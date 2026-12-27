@@ -1,4 +1,8 @@
-"""Load the inputs of the resource alerts: 24 h of 1-minute rows and the alert state."""
+"""Load the inputs of the resource alerts: the 1-minute rows and the alert state.
+
+The VM has 24 h of rows. A container has the rows of the last hour. It has 24 h of rows
+only when an alert check needs them (see `_needs_day`).
+"""
 
 from bisect import bisect_left
 from collections.abc import Sequence
@@ -11,7 +15,7 @@ from sqlalchemy import select as sa_select
 from sqlmodel import Session, col
 
 from wt.alerts.attribute import ContainerMetricsWindow
-from wt.alerts.detect import GAP_POINT, VmPoint
+from wt.alerts.detect import GAP_POINT, VmPoint, tail_above_cpu_limit
 from wt.alerts.presets import PresetRules
 from wt.alerts.store import AlertState, load_alert_state
 from wt.alerts.traffic import TRAFFIC_KINDS
@@ -97,15 +101,27 @@ def load_snapshot(
             container_id: _ContainerSeries(row.name, row.app_label)
             for container_id, row in inventory.running_rows(session).items()
         }
-        _read_containers(
-            session,
-            series,
-            start,
-            now,
-            keep_start=min(window_start, growth_start),
-            cores=cores,
-            vm_mem_total=vm_mem_total,
-        )
+        recent_start = min(window_start, growth_start)
+
+        def read(items: dict[int, _ContainerSeries], from_time: datetime) -> None:
+            _read_containers(
+                session,
+                items,
+                from_time,
+                now,
+                keep_start=recent_start,
+                cores=cores,
+                vm_mem_total=vm_mem_total,
+            )
+
+        read(series, recent_start)
+        day = {
+            container_id: _ContainerSeries(item.name, item.app_label)
+            for container_id, item in series.items()
+            if _needs_day(item, rules)
+        }
+        read(day, start)
+        series |= day
         alerts = load_alert_state(session, RESOURCE_KINDS, now)
 
     for item in series.values():
@@ -126,6 +142,14 @@ def load_snapshot(
     )
 
 
+def _needs_day(item: _ContainerSeries, rules: PresetRules) -> bool:
+    """True if the rows of the last hour are not sufficient: the container is above the
+    CPU limit (the alert compares it with the day), or it has no rows in the last hour (the
+    attribution uses its last row).
+    """
+    return item.last is None or tail_above_cpu_limit(item.cpu_cores, rules) is not None
+
+
 def _read_containers(
     session: Session,
     series: dict[int, _ContainerSeries],
@@ -139,7 +163,8 @@ def _read_containers(
     """Add the container rows in [start, end) to the series.
 
     24 h of rows are many (1,440 for each container). So WT reads them one at a time and
-    keeps the full row only from `keep_start`, and the last row of each container.
+    keeps the full row only from `keep_start`, and the last row of each container. The
+    order by container first lets SQLite read only the rows of these containers.
     """
     if not series:
         return
@@ -159,7 +184,7 @@ def _read_containers(
             col(ContainerSample.time) < end,
             col(ContainerSample.container_id).in_(series),
         )
-        .order_by(col(ContainerSample.time))
+        .order_by(col(ContainerSample.container_id), col(ContainerSample.time))
     )
     for container_id, time, cpu, mem_used, mem_limit, disk_read, disk_write in rows:
         point = _Point(time, cpu, mem_used, mem_limit, disk_read, disk_write)

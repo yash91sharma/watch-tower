@@ -21,12 +21,12 @@ IMAGE = "wt_test/wt:local"
 @pytest.fixture(scope="module")
 def image() -> dict[str, Any]:
     """Build the image and give its config (docker image inspect)."""
-    # No cache for the final stage: apt-get upgrade gets the current Debian fixes.
+    # No cache for the OS stage: apt-get upgrade gets the current Debian fixes.
     docker(
         "build",
         "--quiet",
         "--no-cache-filter",
-        "runtime",
+        "os",
         "--build-arg",
         "VERSION=1.2.3",
         "--build-arg",
@@ -60,6 +60,37 @@ def test_the_image_config(image: dict[str, Any]) -> None:
 def test_glibc_keeps_few_malloc_arenas(image: dict[str, Any]) -> None:
     """Each worker thread can get its own glibc arena, which keeps freed memory."""
     assert "MALLOC_ARENA_MAX=2" in image["Env"]
+
+
+def test_the_image_has_each_file_one_time(image: dict[str, Any]) -> None:
+    """The OS is 1 layer, with no old copies of the upgraded files below it. The other
+    layers are the venv and /app.
+    """
+    assert image
+    layers = json.loads(
+        docker("image", "inspect", "-f", "{{json .RootFS.Layers}}", IMAGE)
+    )
+    assert len(layers) <= 3
+
+
+def test_the_image_keeps_the_python_environment(image: dict[str, Any]) -> None:
+    """The final stage starts empty, so it does not get the ENV of the Python image."""
+    assert "LANG=C.UTF-8" in image["Env"]
+    code = (
+        "import locale, shutil;"
+        "print(locale.setlocale(locale.LC_ALL, ''), locale.getencoding(),"
+        " shutil.which('python'), shutil.which('wt'),"
+        " 'é'.encode('cp1252'), b'\\x82\\xa0'.decode('shift_jis'))"
+    )
+    assert run_python(code) == (
+        "C.UTF-8 UTF-8 /app/.venv/bin/python /app/.venv/bin/wt b'\\xe9' あ"
+    )
+
+
+def test_the_image_has_no_glibc_text_converters(image: dict[str, Any]) -> None:
+    """Python has its own text codecs. The converters of glibc use 20 MB."""
+    assert image
+    assert run_python("import glob; print(glob.glob('/usr/lib/*/gconv'))") == "[]"
 
 
 def test_the_image_has_the_frontend_the_bytecode_and_a_data_dir(
@@ -156,6 +187,55 @@ def test_the_healthcheck_passes(running: str) -> None:
             break
         time.sleep(1)
     assert status == "healthy"
+
+
+def test_the_healthcheck_does_not_start_python(image: dict[str, Any]) -> None:
+    """Docker runs it each 30 s for ever. A Python start uses 60 times more CPU."""
+    assert image["Healthcheck"]["Test"][:3] == ["CMD", "bash", "-c"]
+
+
+# Runs the health command (the arguments) with no server, then with a server that
+# answers each status, and prints the exit codes.
+_HEALTH_RESULTS = """
+import http.server, subprocess, sys, threading
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    def do_GET(self):
+        self.send_response(self.server.status if self.path == '/api/health' else 404)
+        self.send_header('Content-Length', '3')
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        self.wfile.write(b'200')
+    def log_message(self, *args):
+        pass
+
+def code():
+    return subprocess.run(sys.argv[1:], stderr=subprocess.DEVNULL).returncode
+
+codes = [code()]
+server = http.server.ThreadingHTTPServer(('127.0.0.1', 8000), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+for status in (200, 404, 500, 503):
+    server.status = status
+    codes.append(code())
+print(codes)
+"""
+
+
+def test_the_healthcheck_passes_only_for_status_200(image: dict[str, Any]) -> None:
+    command: list[str] = image["Healthcheck"]["Test"][1:]
+    output = docker(
+        "run",
+        "--rm",
+        "--entrypoint",
+        "python",
+        IMAGE,
+        "-c",
+        _HEALTH_RESULTS,
+        *command,
+    )
+    assert output == "[1, 0, 1, 1, 1]"
 
 
 def test_only_data_and_tmp_are_writable(running: str) -> None:

@@ -9,7 +9,7 @@ from sqlmodel import Session
 from tests.factories import make_info
 from tests.fake_docker import FakeDocker
 from wt.alerts.attribute import ContainerMetricsWindow
-from wt.alerts.detect import VmPoint, eval_vm_disk
+from wt.alerts.detect import VmPoint, eval_container_cpu, eval_vm_disk
 from wt.alerts.presets import PRESET_RULES
 from wt.alerts.snapshot import load_snapshot
 from wt.clock import FakeClock
@@ -148,10 +148,11 @@ async def test_the_snapshot_of_vm_containers_and_alerts(
         8 * GIB,
     )
     assert snapshot.container_cpu_cores == {
-        # None: the gaps after the rows of 70 and 30 minutes ago.
+        # None: the gap after the row of 30 minutes ago. The row of 70 minutes ago is
+        # not in it: WT reads the day only for a container above the CPU limit.
         "web": [
             None if cpu is None else cpu / 100 * CORES
-            for cpu in (1.0, None, 2.0, None, 5.0, 10.0, 15.0)
+            for cpu in (2.0, None, 5.0, 10.0, 15.0)
         ],
         "db": [20.0 / 100 * CORES],
         "idle": [],
@@ -159,7 +160,7 @@ async def test_the_snapshot_of_vm_containers_and_alerts(
     assert snapshot.container_mem_pct == {
         "web": [
             None if mem is None else mem * MIB / GIB * 100
-            for mem in (50, None, 100, None, 200, 300, 400)
+            for mem in (100, None, 200, 300, 400)
         ],
         "db": [None],
         "idle": [],
@@ -282,3 +283,48 @@ async def test_a_last_vm_row_before_the_minute_that_ended_is_a_gap(
     # The disk check has no current value, so it does not open or close an alert.
     disk = eval_vm_disk(snapshot.vm_points, RULES)
     assert (disk.triggered, disk.recovered) == (None, False)
+
+
+@pytest.mark.parametrize("day_cpu", [0.0, 50.0])
+async def test_a_container_above_the_cpu_limit_gets_the_baseline_of_the_day(
+    db_engine: Engine, clock: FakeClock, day_cpu: float
+) -> None:
+    """The last hour is quiet, then the CPU goes above the limit. It is an alert only if
+    the CPU was not as high in the hours before.
+    """
+    docker = FakeDocker()
+    docker.add(make_info("busy"))
+    docker.add(make_info("quiet"))
+    inventory = Inventory(db_engine)
+    await inventory.sync_all(docker)
+    now = clock.now().replace(second=0, microsecond=0)
+    minute = timedelta(minutes=1)
+    high = RULES.container_cpu_minutes
+    with Session(db_engine) as session:
+        busy, quiet = (_container_id(session, n) for n in ("busy", "quiet"))
+        for minutes_ago in range(300, 0, -1):
+            cpu = day_cpu if minutes_ago > 60 else 0.0
+            cpu = 50.0 if minutes_ago <= high else cpu
+            time = now - minutes_ago * minute
+            session.add(_sample(busy, time, cpu, 100 * MIB, GIB))
+            # Quiet for the last minute only: not above the limit for the full time.
+            cpu = 0.0 if minutes_ago == 1 else cpu
+            session.add(_sample(quiet, time, cpu, 100 * MIB, GIB))
+        session.commit()
+
+    snapshot = load_snapshot(db_engine, inventory, now, CORES, RULES)
+
+    series = snapshot.container_cpu_cores
+    assert (len(series["busy"]), len(series["quiet"])) == (300, 60)
+    assert len(snapshot.container_mem_pct["busy"]) == 300
+    result = eval_container_cpu("busy", series["busy"], RULES).triggered
+    if day_cpu:
+        assert result is None
+    else:
+        assert result is not None
+        assert (result.trigger, result.baseline) == (AlertTrigger.ANOMALY, 0.0)
+    # The values of the recent rows do not change with the longer read.
+    assert [(w.name, w.cpu_percent) for w in snapshot.windows] == [
+        ("busy", 50.0),
+        ("quiet", 40.0),
+    ]
