@@ -1,14 +1,15 @@
 """Containers API: the list, the detail and the release source."""
 
-from collections.abc import Mapping
+from collections.abc import Sequence
 from datetime import datetime
-from typing import Literal, cast, get_args
+from typing import Literal
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field, field_validator
 from sqlmodel import Session, col, select
 
 from wt import clock
+from wt.alerts.store import open_traffic_alerts
 from wt.api.alert_config import AlertConfigOut, alert_config_out
 from wt.api.deps import Ctx, get_container, get_live
 from wt.api.health_config import (
@@ -78,7 +79,12 @@ def put_release_source(name: str, body: ReleaseSourceIn, ctx: Ctx) -> ReleaseSou
 
 
 Health = Literal["healthy", "unhealthy", "starting", "none"]
-_HEALTH_VALUES = frozenset(get_args(Health))
+# The health that Docker reports. Any other value: "none".
+_DOCKER_HEALTH: dict[str, Health] = {
+    "healthy": "healthy",
+    "unhealthy": "unhealthy",
+    "starting": "starting",
+}
 # The badge of a container with an uptime check (D1: the uptime check wins).
 _UPTIME_HEALTH: dict[UptimeState, Health] = {
     "pending": "starting",
@@ -132,59 +138,53 @@ def update_level(containers: list[ContainerOut]) -> UpdateLevel:
     return "none"
 
 
-def _container_fields(
-    row: Container,
-    live: LiveContainer,
-    cache: RepoCache | None,
-    update: Update | None,
-    uptime: UptimeCheck | None,
-) -> dict[str, object]:
-    status = container_status(row.tag, row.release_source, cache)
-    known = status in (Status.UPDATE, Status.UP_TO_DATE)
-    # Docker keeps the last health of a stopped container, so only a running one has one.
+def _health(live: LiveContainer, uptime: UptimeCheck | None) -> tuple[Health, str]:
+    """The health and its text. The uptime check, if there is one, wins.
+
+    Docker keeps the last health of a stopped container, so only a running one has one.
+    """
     running = live.state == "running"
     if running and uptime is not None:
-        health: str = _UPTIME_HEALTH[uptime.state]
-        label = UPTIME_LABELS[uptime.state]
-    else:
-        health = live.health if running and live.health in _HEALTH_VALUES else "none"
-        label = health_label(running, health)
-    latest = cache.latest_tag if cache and known else None
-    severity = update.severity if update else None
-    return {
-        "name": row.name,
-        "state": live.state,
-        "health": cast(Health, health),
-        "health_label": label,
-        "image": row.image,
-        "tag": row.tag,
-        "status": status,
-        "status_label": status_label(status, severity),
-        "latest_version": latest,
-        "latest_url": (
-            parse_source(row.release_source).release_url(latest)
-            if latest and row.release_source
-            else None
-        ),
-        "severity": severity,
-        "release_source": row.release_source,
-        "source_confirmed": row.source_confirmed,
-    }
+        return _UPTIME_HEALTH[uptime.state], UPTIME_LABELS[uptime.state]
+    health = _DOCKER_HEALTH.get(live.health, "none") if running else "none"
+    return health, health_label(running, health)
 
 
 def container_out(
     row: Container,
     live: LiveContainer,
-    caches: Mapping[str, RepoCache],
+    cache: RepoCache | None,
     update: Update | None,
     uptime: UptimeCheck | None,
+    traffic: TrafficOut | None = None,
 ) -> ContainerOut:
-    """One container. `caches`: the repo caches by repo. `update`: its current update.
-    `uptime`: its uptime check, or None.
+    """One container. `cache`: the repo cache of its release source. `update`: its
+    current update.
     """
-    cache = caches.get(cache_key(row.release_source, row.tag))
-    return ContainerOut.model_validate(
-        _container_fields(row, live, cache, update, uptime)
+    status = container_status(row.tag, row.release_source, cache)
+    health, label = _health(live, uptime)
+    known = status in (Status.UPDATE, Status.UP_TO_DATE)
+    latest = cache.latest_tag if cache and known else None
+    severity = update.severity if update else None
+    return ContainerOut(
+        name=row.name,
+        state=live.state,
+        health=health,
+        health_label=label,
+        image=row.image,
+        tag=row.tag,
+        status=status,
+        status_label=status_label(status, severity),
+        latest_version=latest,
+        latest_url=(
+            parse_source(row.release_source).release_url(latest)
+            if latest and row.release_source
+            else None
+        ),
+        severity=severity,
+        release_source=row.release_source,
+        source_confirmed=row.source_confirmed,
+        traffic=traffic,
     )
 
 
@@ -213,17 +213,19 @@ def list_containers(ctx: Ctx) -> list[GroupOut]:
         caches = status_caches(session)
         rows = [row for group in groups for row, _ in group.members]
         updates = current_updates(session, rows, caches)
-        traffic = container_traffic(session, rows)
+        alerts = {alert.container_name for alert in open_traffic_alerts(session)}
+        traffic = container_traffic(session, rows, alerts)
         result: list[GroupOut] = []
         for group in groups:
             containers = [
                 container_out(
                     row,
                     live,
-                    caches,
+                    caches.get(cache_key(row.release_source, row.tag)),
                     updates.get(row.name),
                     ctx.health.uptime_status(row.name),
-                ).model_copy(update={"traffic": traffic.get(row.name)})
+                    traffic.get(row.name),
+                )
                 for row, live in group.members
             ]
             result.append(
@@ -273,6 +275,16 @@ def event_label(event: Event) -> str:
     return f"{label} {event.detail}" if event.detail else label
 
 
+def recent_events(session: Session, row: Container) -> Sequence[Event]:
+    """The events of a container that WT keeps, newest first."""
+    since = clock.now() - EVENT_MAX_AGE
+    return session.exec(
+        select(Event)
+        .where(Event.container_id == row.id, col(Event.time) >= since)
+        .order_by(col(Event.time).desc())
+    ).all()
+
+
 class EventOut(BaseModel):
     kind: EventKind
     label: str
@@ -296,6 +308,28 @@ class ContainerDetail(ContainerOut):
     alert_config: AlertConfigOut
 
 
+def _update_out(update: Update) -> UpdateOut:
+    return UpdateOut(
+        from_version=update.from_version,
+        to_version=update.to_version,
+        severity=update.severity,
+        summary=update.summary,
+        summary_status=update.summary_status,
+        severity_reason=update.severity_reason,
+        release_notes=update.release_notes or NO_NOTES,
+    )
+
+
+def _event_out(event: Event) -> EventOut:
+    return EventOut(
+        kind=event.kind,
+        label=event_label(event),
+        time=event.time,
+        impact_label=event.impact_label,
+        impact_worse=bool(event.impact_worse),
+    )
+
+
 @router.get("/{name}")
 def get_container_detail(name: str, ctx: Ctx) -> ContainerDetail:
     """One container with its current update and its events. 404 if it is not in Docker now."""
@@ -304,39 +338,12 @@ def get_container_detail(name: str, ctx: Ctx) -> ContainerDetail:
         cache = status_cache(session, cache_key(row.release_source, row.tag))
         update = current_update(session, row, cache)
         uptime = ctx.health.uptime_status(row.name)
-        since = clock.now() - EVENT_MAX_AGE
-        events = session.exec(
-            select(Event)
-            .where(Event.container_id == row.id, col(Event.time) >= since)
-            .order_by(col(Event.time).desc())
-        )
         settings = load_settings(ctx.engine)
-        return ContainerDetail.model_validate(
-            {
-                **_container_fields(row, live, cache, update, uptime),
-                "update": UpdateOut(
-                    from_version=update.from_version,
-                    to_version=update.to_version,
-                    severity=update.severity,
-                    summary=update.summary,
-                    summary_status=update.summary_status,
-                    severity_reason=update.severity_reason,
-                    release_notes=update.release_notes or NO_NOTES,
-                )
-                if update
-                else None,
-                "events": [
-                    EventOut(
-                        kind=event.kind,
-                        label=event_label(event),
-                        time=event.time,
-                        impact_label=event.impact_label,
-                        impact_worse=bool(event.impact_worse),
-                    )
-                    for event in events
-                ],
-                "health_config": health_config_out(row, settings),
-                "uptime": uptime_out(uptime),
-                "alert_config": alert_config_out(row, settings),
-            }
+        return ContainerDetail(
+            **container_out(row, live, cache, update, uptime).model_dump(),
+            update=_update_out(update) if update else None,
+            events=[_event_out(event) for event in recent_events(session, row)],
+            health_config=health_config_out(row, settings),
+            uptime=uptime_out(uptime),
+            alert_config=alert_config_out(row, settings),
         )

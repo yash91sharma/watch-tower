@@ -53,6 +53,11 @@ class LiveGroup:
     def label(self) -> str:
         return group_label(self.project)
 
+    @property
+    def app_count(self) -> int:
+        """A Compose project is 1 app. Each container with no project is an app."""
+        return 1 if self.project is not None else len(self.members)
+
 
 class Inventory:
     def __init__(self, engine: Engine) -> None:
@@ -92,6 +97,14 @@ class Inventory:
             if row is not None and row.enabled:
                 pairs.append((row, live))
         return pairs
+
+    def running_rows(self, session: Session) -> dict[int, Container]:
+        """The DB rows of the running containers by id, sorted by name."""
+        return {
+            row.id: row
+            for row, live in self.live_rows(session)
+            if live.state == "running" and row.id is not None
+        }
 
     def live_groups(self, session: Session) -> list[LiveGroup]:
         """The live rows in Compose groups: sorted by project, "Other" (no project) last.

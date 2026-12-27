@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from urllib.parse import quote
 
 PROJECT_LABEL = "com.docker.compose.project"
 ENABLE_LABEL = "wt.enable"
@@ -32,6 +33,11 @@ class ImageRef:
 def container_name(raw: str) -> str:
     """Docker names start with "/". WT names do not."""
     return raw.lstrip("/")
+
+
+def container_path(name: str) -> str:
+    """The page of a container in the UI."""
+    return f"/containers/{quote(name, safe='')}"
 
 
 def docker_time(stamp: str) -> datetime | None:

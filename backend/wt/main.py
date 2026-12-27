@@ -21,7 +21,6 @@ from wt.auth.setup_token import SetupToken
 from wt.bus import Bus
 from wt.config import Env, load_settings
 from wt.context import AppContext, Worker
-from wt.crypto import reseal_secrets
 from wt.db import cleanup, open_db
 from wt.docker.client import DockerClient
 from wt.docker.connection import keep_connected
@@ -34,6 +33,7 @@ from wt.metrics.sampler import Sampler
 from wt.metrics.worker import run_metrics
 from wt.notify.dispatch import notify_health, notify_updates
 from wt.notify.queue import PushQueue
+from wt.reseal import reseal_secrets
 from wt.versions.check import CheckRunner, run_scheduler
 
 log = logging.getLogger(__name__)

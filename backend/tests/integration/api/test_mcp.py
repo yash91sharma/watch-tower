@@ -527,6 +527,10 @@ async def test_mcp_stateless_handshake_all_base_tools_and_audit_log(
     assert [c["name"] for c in by_proj["structuredContent"]["containers"]] == [
         "web-app"
     ]
+    # An empty project is no filter.
+    no_project = await _call_tool(client, secret, "list_containers", {"project": ""})
+    assert no_project["structuredContent"] == all_c["structuredContent"]
+
     no_upd = await _call_tool(client, secret, "list_containers", {"has_update": False})
     assert [c["name"] for c in no_upd["structuredContent"]["containers"]] == [
         "backup-job"

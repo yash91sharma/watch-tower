@@ -5,16 +5,17 @@ session auth (`wt_browser` cookie + `Authorization: Bearer <tab_token>`).
 from typing import Annotated, Literal, TypedDict
 
 from fastapi import Cookie, Depends, HTTPException, Path, Request, Response
-from pydantic import BeforeValidator, StringConstraints
+from pydantic import StringConstraints
 from sqlmodel import Session
 
 from wt import clock
 from wt.auth import sessions
+from wt.auth.admin import load_admin
+from wt.config import StripText
 from wt.context import AppContext
 from wt.db import find_container
-from wt.db.models import AuthSession, Container
+from wt.db.models import Admin, AuthSession, Container
 from wt.docker.inventory import Inventory, LiveContainer
-from wt.notify.messages import strip_text
 
 READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 REAUTH_HEADER = "X-WT-Reauth-Required"
@@ -44,9 +45,7 @@ async def get_ctx(request: Request) -> AppContext:
 Ctx = Annotated[AppContext, Depends(get_ctx)]
 BrowserCookie = Annotated[str | None, Cookie(alias=sessions.BROWSER_COOKIE)]
 ResourceId = Annotated[int, Path(ge=1, le=1_000_000_000)]
-LabelStr = Annotated[
-    str, BeforeValidator(strip_text), StringConstraints(min_length=1, max_length=64)
-]
+LabelStr = Annotated[str, StripText, StringConstraints(min_length=1, max_length=64)]
 
 
 def bearer_token(header: str | None) -> str | None:
@@ -66,6 +65,14 @@ def session_tokens(request: Request, wt_browser: str | None) -> tuple[str, str] 
     if wt_browser is None or tab_token is None:
         return None
     return wt_browser, tab_token
+
+
+def require_admin(ctx: AppContext) -> Admin:
+    """The admin row. 409 before the setup."""
+    admin = load_admin(ctx.engine)
+    if admin is None:
+        raise HTTPException(409, "Set up the admin first")
+    return admin
 
 
 def get_container(session: Session, name: str) -> Container:

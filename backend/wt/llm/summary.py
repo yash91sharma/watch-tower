@@ -12,7 +12,7 @@ from pydantic import SecretStr
 
 from wt.config import Settings
 from wt.db.models import Severity, SummaryStatus
-from wt.llm.client import complete
+from wt.llm.client import complete, llm_target
 
 MAX_NOTES = 16_000
 CRITICAL_WORDS = ("cve-", "security")
@@ -152,10 +152,11 @@ async def summarize(
 ) -> SummaryResult:
     """Use the LLM when configured and notes exist. Fall back to keywords on failure."""
     # No notes (Docker Hub): the LLM has nothing to read.
-    if notes and settings.llm_url and settings.llm_model:
+    target = llm_target(settings) if notes else None
+    if target is not None:
         result = await complete(
-            settings.llm_url,
-            settings.llm_model,
+            target.url,
+            target.model,
             build_messages(
                 notes, app=app, from_version=from_version, to_version=to_version
             ),

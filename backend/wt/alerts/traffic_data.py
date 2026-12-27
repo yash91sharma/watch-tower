@@ -7,11 +7,13 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from sqlalchemy import func
+from sqlalchemy import Engine, func
 from sqlmodel import Session, col, select
 
+from wt.alerts.store import AlertState, load_alert_state
 from wt.alerts.traffic import (
     CLOSE_MINUTES,
+    TRAFFIC_KINDS,
     WINDOW_MINUTES,
     AppSettings,
     Extra,
@@ -25,17 +27,14 @@ from wt.db.models import (
     LogSample,
     MetricTier,
 )
+from wt.db.samples import MINUTE, QUARTER, minute_start, select_samples
 from wt.docker.inventory import Inventory
 from wt.logs.counts import Counts, sample_counts
+from wt.logs.error_types import NEW_TYPE_AGE
 from wt.logs.reader import FailedLogin
 
 WINDOW = timedelta(minutes=WINDOW_MINUTES)
-_MINUTE = timedelta(minutes=1)
 NORMAL_LOOKBACK = timedelta(hours=24)
-_QUARTER = timedelta(minutes=15)
-# An error type is "new" when WT first saw it in the last 24 hours, and WT has more than
-# 24 hours of data.
-NEW_TYPE_AGE = timedelta(hours=24)
 # The LLM gets this many error types of an app.
 TOP_ERROR_TYPES = 3
 
@@ -60,21 +59,34 @@ class _TopError:
     count: int
 
 
+@dataclass(frozen=True)
+class TrafficSnapshot:
+    apps: list[AppTraffic]
+    alerts: AlertState
+
+
+def load_traffic_snapshot(
+    engine: Engine, inventory: Inventory, now: datetime
+) -> TrafficSnapshot:
+    """Load the inputs of the traffic and log alerts, and the alert state."""
+    with Session(engine) as session:
+        return TrafficSnapshot(
+            apps=load_traffic(session, inventory, now),
+            alerts=load_alert_state(session, TRAFFIC_KINDS, now),
+        )
+
+
 def load_traffic(
     session: Session, inventory: Inventory, now: datetime
 ) -> list[AppTraffic]:
     """The inputs of each running app that WT read in the last 12 minutes."""
-    end = now.replace(second=0, microsecond=0)
-    rows = {
-        row.id: row
-        for row, live in inventory.live_rows(session)
-        if live.state == "running" and row.id is not None
-    }
+    end = minute_start(now)
+    rows = inventory.running_rows(session)
     minutes = _rows(
         session,
         list(rows),
         MetricTier.MINUTE,
-        end - WINDOW - CLOSE_MINUTES * _MINUTE,
+        end - WINDOW - CLOSE_MINUTES * MINUTE,
         end,
     )
     quarters = _rows(
@@ -82,7 +94,7 @@ def load_traffic(
         list(rows),
         MetricTier.QUARTER,
         end - WINDOW - NORMAL_LOOKBACK,
-        end - WINDOW - _QUARTER + _MINUTE,
+        end - WINDOW - QUARTER + MINUTE,
     )
     tops = _top_errors(session, list(rows), end)
     apps: list[AppTraffic] = []
@@ -94,7 +106,7 @@ def load_traffic(
             Counts.total(
                 counts
                 for time, counts in recent
-                if end - WINDOW - step * _MINUTE <= time < end - step * _MINUTE
+                if end - WINDOW - step * MINUTE <= time < end - step * MINUTE
             )
             for step in range(CLOSE_MINUTES)
         ]
@@ -105,7 +117,7 @@ def load_traffic(
         apps.append(
             AppTraffic(
                 name=row.name,
-                app_label=row.compose_project or row.name,
+                app_label=row.app_label,
                 settings=AppSettings.from_row(row),
                 windows=windows,
                 normal=normal(
@@ -137,14 +149,9 @@ def _rows(
     if not container_ids:
         return result
     for row in session.exec(
-        select(LogSample)
-        .where(
-            LogSample.tier == tier,
-            col(LogSample.time) >= start,
-            col(LogSample.time) < end,
-            col(LogSample.container_id).in_(container_ids),
+        select_samples(LogSample, tier, start, end).where(
+            col(LogSample.container_id).in_(container_ids)
         )
-        .order_by(col(LogSample.time))
     ):
         result.setdefault(row.container_id, []).append((row.time, sample_counts(row)))
     return result

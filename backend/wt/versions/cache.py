@@ -9,11 +9,12 @@ Docker Hub: one row per repo and tag kind (see cache_key). The row keeps the tag
 that kind, with no release notes.
 """
 
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from typing import Any, cast
 
 from sqlalchemy import Engine
 from sqlalchemy.orm import QueryableAttribute, defer
+from sqlalchemy.sql.base import ExecutableOption
 from sqlmodel import Session, col, select
 
 from wt import clock
@@ -54,9 +55,7 @@ def status_caches(session: Session) -> dict[str, RepoCache]:
     The release lists are big and the status does not use them, so they are not loaded.
     Do not read `releases` from these rows after the session closes.
     """
-    # SQLModel types the column as a list. It is a mapped attribute at run time.
-    releases = cast(QueryableAttribute[Any], RepoCache.releases)
-    rows = session.exec(select(RepoCache).options(defer(releases)))
+    rows = session.exec(select(RepoCache).options(_without_releases()))
     return {row.repo: row for row in rows}
 
 
@@ -64,10 +63,27 @@ def status_cache(session: Session, key: str) -> RepoCache | None:
     """One repo cache by key, with `releases` deferred. None if missing or empty key."""
     if not key:
         return None
-    releases = cast(QueryableAttribute[Any], RepoCache.releases)
     return session.exec(
-        select(RepoCache).where(RepoCache.repo == key).options(defer(releases))
+        select(RepoCache).where(RepoCache.repo == key).options(_without_releases())
     ).first()
+
+
+def _without_releases() -> ExecutableOption:
+    # SQLModel types the column as a list. It is a mapped attribute at run time.
+    return defer(cast(QueryableAttribute[Any], RepoCache.releases))
+
+
+def load_releases(session: Session, repos: Collection[str]) -> dict[str, list[Release]]:
+    """The release list of each repo, with the notes."""
+    if not repos:
+        return {}
+    rows = session.exec(
+        select(RepoCache)
+        .where(col(RepoCache.repo).in_(repos))
+        # The session can have these rows already, with no releases (status_caches).
+        .execution_options(populate_existing=True)
+    )
+    return {row.repo: cached_releases(row) for row in rows}
 
 
 async def update_repo_cache(cache: RepoCache, github: GitHub, repo: str) -> None:

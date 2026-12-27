@@ -9,6 +9,7 @@ lasted.
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import Engine
@@ -19,12 +20,12 @@ from wt.alerts.triage import (
     HealthFacts,
     fetch_container_logs,
     health_summary,
-    llm_target,
 )
 from wt.config import Env, load_settings, minutes_label
 from wt.db import find_container
 from wt.db.models import ContainerSample, Event, EventKind, LogSample, MetricTier
 from wt.docker.types import DockerApi
+from wt.llm.client import llm_target
 from wt.logs.counts import Counts, sample_counts
 from wt.notify.messages import health_message
 
@@ -44,55 +45,75 @@ def _minutes(delta: timedelta) -> str:
     return minutes_label(max(int(delta.total_seconds() // 60), 1))
 
 
-def _db_facts(
-    engine: Engine, name: str, kind: EventKind, now: datetime
-) -> tuple[str | None, str | None, str | None, str | None]:
-    """The counts, memory, version and duration texts. None: no data."""
+@dataclass(frozen=True)
+class _DbFacts:
+    """The facts from the database as texts. None: no data."""
+
+    counts: str | None = None
+    memory: str | None = None
+    version: str | None = None
+    duration: str | None = None
+
+
+def _db_facts(engine: Engine, name: str, kind: EventKind, now: datetime) -> _DbFacts:
     with Session(engine) as session:
         row = find_container(session, name)
         if row is None or row.id is None:
-            return None, None, None, None
-        rows = session.exec(
-            select(LogSample).where(
-                LogSample.container_id == row.id,
-                LogSample.tier == MetricTier.MINUTE,
-                col(LogSample.time) >= now - _COUNTS_AGE,
-            )
-        ).all()
-        total = Counts.total(sample_counts(item) for item in rows)
-        counts = (
-            f"Last 10 min: {total.requests} requests, {total.status_5xx} server errors "
-            f"(5xx), {total.errors} error lines."
-            if rows
-            else None
+            return _DbFacts()
+        return _DbFacts(
+            counts=_counts_text(session, row.id, now),
+            memory=_memory_text(session, row.id),
+            version=_version_text(session, row.id, now),
+            duration=_duration_text(session, row.id, kind, now),
         )
-        sample = session.exec(
-            select(ContainerSample)
-            .where(
-                ContainerSample.container_id == row.id,
-                ContainerSample.tier == MetricTier.MINUTE,
-            )
-            .order_by(col(ContainerSample.time).desc())
-        ).first()
-        memory = (
-            f"Memory: {sample.mem_used / _GIB:.1f} GiB of {sample.mem_limit / _GIB:.1f} GiB."
-            if sample is not None and sample.mem_limit > 0
-            else None
+
+
+def _counts_text(session: Session, container_id: int, now: datetime) -> str | None:
+    rows = session.exec(
+        select(LogSample).where(
+            LogSample.container_id == container_id,
+            LogSample.tier == MetricTier.MINUTE,
+            col(LogSample.time) >= now - _COUNTS_AGE,
         )
-        version_event = _last_event(session, row.id, EventKind.VERSION_CHANGED)
-        version = (
-            f"New version {version_event.detail}, {_minutes(now - version_event.time)} ago."
-            if version_event is not None and now - version_event.time <= _VERSION_AGE
-            else None
+    ).all()
+    if not rows:
+        return None
+    total = Counts.total(sample_counts(row) for row in rows)
+    return (
+        f"Last 10 min: {total.requests} requests, {total.status_5xx} server errors "
+        f"(5xx), {total.errors} error lines."
+    )
+
+
+def _memory_text(session: Session, container_id: int) -> str | None:
+    sample = session.exec(
+        select(ContainerSample)
+        .where(
+            ContainerSample.container_id == container_id,
+            ContainerSample.tier == MetricTier.MINUTE,
         )
-        problem = _PROBLEM_OF.get(kind)
-        problem_event = _last_event(session, row.id, problem) if problem else None
-        duration = (
-            f"The problem lasted {_minutes(now - problem_event.time)}."
-            if problem_event is not None
-            else None
-        )
-    return counts, memory, version, duration
+        .order_by(col(ContainerSample.time).desc())
+    ).first()
+    if sample is None or sample.mem_limit <= 0:
+        return None
+    used, limit = sample.mem_used / _GIB, sample.mem_limit / _GIB
+    return f"Memory: {used:.1f} GiB of {limit:.1f} GiB."
+
+
+def _version_text(session: Session, container_id: int, now: datetime) -> str | None:
+    event = _last_event(session, container_id, EventKind.VERSION_CHANGED)
+    if event is None or now - event.time > _VERSION_AGE:
+        return None
+    return f"New version {event.detail}, {_minutes(now - event.time)} ago."
+
+
+def _duration_text(
+    session: Session, container_id: int, kind: EventKind, now: datetime
+) -> str | None:
+    """For an "OK again" event: the time since its problem event."""
+    problem = _PROBLEM_OF.get(kind)
+    event = _last_event(session, container_id, problem) if problem else None
+    return f"The problem lasted {_minutes(now - event.time)}." if event else None
 
 
 def _last_event(session: Session, container_id: int, kind: EventKind) -> Event | None:
@@ -111,17 +132,15 @@ async def health_facts(
     docker_factory: Callable[[], DockerApi],
 ) -> HealthFacts:
     now = clock.now()
-    counts, memory, version, duration = await asyncio.to_thread(
-        _db_facts, engine, name, kind, now
-    )
+    facts = await asyncio.to_thread(_db_facts, engine, name, kind, now)
     return HealthFacts(
         title=health_message(name, kind).title,
         detail=detail,
         logs=await fetch_container_logs(docker_factory, name, now),
-        counts=counts,
-        memory=memory,
-        version=version,
-        duration=duration,
+        counts=facts.counts,
+        memory=facts.memory,
+        version=facts.version,
+        duration=facts.duration,
     )
 
 

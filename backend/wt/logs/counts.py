@@ -6,21 +6,17 @@ ranges give a correct p95 for any time, as Prometheus histograms do.
 """
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 
-from wt.db.models import DURATION_LIMITS_MS, LogSample
+from wt.db.models import DURATION_LIMITS_MS, LogSample, empty_durations
 from wt.logs.levels import Level, is_error
 
 # WebSocket starts (101) and long requests (live updates, video streams) stay open for a
 # long time. They make the p95 wrong, so they have no response time.
 _NO_DURATION_STATUS = 101
 _MAX_DURATION_MS = 60_000
-_FAILED_LOGIN = frozenset({401, 403})
+FAILED_LOGIN_STATUSES = frozenset({401, 403})
 _GATEWAY_ERRORS = frozenset({502, 503, 504})
-
-
-def _empty_durations() -> list[int]:
-    return [0] * (len(DURATION_LIMITS_MS) + 1)
 
 
 def duration_range(ms: float) -> int:
@@ -45,7 +41,7 @@ class Counts:
     status_5xx: int = 0
     failed_logins: int = 0
     gateway_errors: int = 0
-    durations: list[int] = field(default_factory=_empty_durations)
+    durations: list[int] = field(default_factory=empty_durations)
 
     def add_line(self, level: Level | None) -> None:
         self.lines += 1
@@ -65,34 +61,62 @@ class Counts:
             self.status_4xx += 1
         elif group == 5:
             self.status_5xx += 1
-        if status in _FAILED_LOGIN:
+        if status in FAILED_LOGIN_STATUSES:
             self.failed_logins += 1
         if status in _GATEWAY_ERRORS:
             self.gateway_errors += 1
         if status != _NO_DURATION_STATUS and duration_ms <= _MAX_DURATION_MS:
             self.durations[duration_range(duration_ms)] += 1
 
+    def add(self, other: Counts) -> None:
+        self.lines += other.lines
+        self.warnings += other.warnings
+        self.errors += other.errors
+        self.requests += other.requests
+        self.status_2xx += other.status_2xx
+        self.status_3xx += other.status_3xx
+        self.status_4xx += other.status_4xx
+        self.status_5xx += other.status_5xx
+        self.failed_logins += other.failed_logins
+        self.gateway_errors += other.gateway_errors
+        self.durations = [
+            a + b for a, b in zip(self.durations, other.durations, strict=True)
+        ]
+
     @classmethod
     def total(cls, rows: Iterable[Counts]) -> Counts:
         """The sum of the rows, for example of the minutes of an hour."""
         result = cls()
         for row in rows:
-            for item in fields(cls):
-                if item.name != "durations":
-                    setattr(
-                        result,
-                        item.name,
-                        getattr(result, item.name) + getattr(row, item.name),
-                    )
-            result.durations = [
-                a + b for a, b in zip(result.durations, row.durations, strict=True)
-            ]
+            result.add(row)
         return result
+
+    @property
+    def server_error_percent(self) -> float:
+        """The part of the requests with a 5xx response (%). 0 with no requests."""
+        return self.status_5xx / self.requests * 100 if self.requests else 0.0
+
+    @property
+    def p95_ms(self) -> float | None:
+        """The p95 response time. None with no response times."""
+        return percentile(self.durations, 0.95)
 
 
 def sample_counts(row: LogSample) -> Counts:
     """The counts of a `log_sample` row."""
-    return Counts(**{item.name: getattr(row, item.name) for item in fields(Counts)})
+    return Counts(
+        lines=row.lines,
+        warnings=row.warnings,
+        errors=row.errors,
+        requests=row.requests,
+        status_2xx=row.status_2xx,
+        status_3xx=row.status_3xx,
+        status_4xx=row.status_4xx,
+        status_5xx=row.status_5xx,
+        failed_logins=row.failed_logins,
+        gateway_errors=row.gateway_errors,
+        durations=row.durations,
+    )
 
 
 def percentile(durations: Sequence[int], q: float) -> float | None:

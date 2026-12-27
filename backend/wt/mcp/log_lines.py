@@ -40,12 +40,6 @@ def _clip_line(text: str) -> tuple[str, bool]:
     return f"{text[:MAX_LINE_CHARS]}...", True
 
 
-def _format_time(line: LogLine) -> str | None:
-    if line.time is None:
-        return None
-    return line.time.isoformat().replace("+00:00", "Z")
-
-
 def prepare_logs(
     raw_lines: Sequence[LogLine],
     *,
@@ -80,16 +74,14 @@ def prepare_logs(
                 trimmed = encoded[:budget].decode("utf-8", errors="ignore")
                 kept.append(
                     {
-                        "time": _format_time(line),
+                        "time": line.time_text,
                         "stream": line.stream,
                         "text": f"{trimmed}...",
                     }
                 )
             truncated = True
             break
-        kept.append(
-            {"time": _format_time(line), "stream": line.stream, "text": clipped}
-        )
+        kept.append({"time": line.time_text, "stream": line.stream, "text": clipped})
         used_bytes += size
         if was_clipped:
             truncated = True

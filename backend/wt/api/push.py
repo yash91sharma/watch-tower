@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from wt.api.deps import Ctx, LabelStr, ResourceId, bearer_token
-from wt.api.errors import too_many_attempts
+from wt.api.errors import stop_if_limited
 from wt.crypto import SecretKeyError
 from wt.notify.dispatch import notify_custom
 from wt.notify.messages import PushSendIn, push_test_message
@@ -77,9 +77,7 @@ async def _require_push_token(
     ctx: Ctx,
     authorization: Annotated[str | None, Header()] = None,
 ) -> None:
-    retry_after = ctx.push_limit.retry_after()
-    if retry_after is not None:
-        raise too_many_attempts(retry_after)
+    stop_if_limited(ctx.push_limit.retry_after())
     expected = ctx.env.push_token
     token = bearer_token(authorization)
     if (

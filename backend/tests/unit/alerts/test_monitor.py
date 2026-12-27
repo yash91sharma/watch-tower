@@ -13,7 +13,8 @@ from sqlmodel import Session, select
 
 from tests.factories import make_info
 from tests.fake_docker import FakeDocker
-from wt.alerts.monitor import AlertMonitor, active_alerts, run_alerts
+from wt.alerts.monitor import AlertMonitor, run_alerts
+from wt.alerts.store import active_alerts
 from wt.bus import Bus, Topic
 from wt.clock import FakeClock
 from wt.config import Env, Settings, save_settings

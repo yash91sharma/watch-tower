@@ -21,6 +21,11 @@ class LogLine:
     stream: Stream
     text: str
 
+    @property
+    def time_text(self) -> str | None:
+        """The time as text, for example "2026-01-01T12:00:00.123456Z"."""
+        return self.time.isoformat().replace("+00:00", "Z") if self.time else None
+
 
 # The terminal codes of ECMA-48: colors and cursor (CSI), strings (OSC and others, for
 # example a window title or a link: the end is BEL or ESC \), and the short codes.

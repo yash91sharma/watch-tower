@@ -84,9 +84,7 @@ class UptimeOut(BaseModel):
 def health_config_out(row: Container, settings: Settings) -> HealthConfigOut:
     default_interval = minutes_label(settings.uptime_interval_minutes)
     default_crash = "on" if settings.crash_alert else "off"
-    overrides = HealthConfigIn.model_validate(
-        {key: getattr(row, key) for key in HealthConfigIn.model_fields}
-    )
+    overrides = HealthConfigIn.model_validate(row, from_attributes=True)
     return HealthConfigOut(
         **overrides.model_dump(),
         interval_options=[
@@ -137,11 +135,7 @@ def put_health_config(name: str, body: HealthConfigIn, ctx: Ctx) -> HealthConfig
         raise validation_error((("body", "uptime_url"), error))
     with Session(ctx.engine) as session:
         row = get_container(session, name)
-        row.uptime_url = body.uptime_url
-        row.uptime_interval_minutes = body.uptime_interval_minutes
-        row.uptime_failures = body.uptime_failures
-        row.crash_alert = body.crash_alert
-        row.crash_wait_minutes = body.crash_wait_minutes
+        row.sqlmodel_update(body)
         session.commit()
         return health_config_out(row, load_settings(ctx.engine))
 

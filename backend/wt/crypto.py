@@ -2,12 +2,11 @@
 
 New values use `enc:v3:` (Argon2id key derivation + AES-256-GCM with a random 96-bit
 nonce and version-bound AAD). Legacy `enc:v2:` and `enc:v1:` Fernet values stay readable
-and are upgraded to `enc:v3:` at startup.
+and are upgraded to `enc:v3:` at startup (wt.reseal).
 """
 
 import base64
 import hashlib
-import logging
 import os
 from collections.abc import Callable
 from functools import lru_cache
@@ -17,10 +16,6 @@ from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import SecretStr
-from sqlalchemy import Engine
-from sqlmodel import Session, select
-
-log = logging.getLogger(__name__)
 
 LEGACY_V1_PREFIX = "enc:v1:"
 LEGACY_V2_PREFIX = "enc:v2:"
@@ -115,60 +110,3 @@ def open_secret(stored: str, key: SecretStr | None) -> str:
                     "WT_SECRET_KEY cannot decrypt the stored secret"
                 ) from None
     return stored
-
-
-def _reseal_value(stored: str, key: SecretStr) -> str | None:
-    if stored.startswith(ENCRYPTED_PREFIX):
-        return None
-    return seal_secret(open_secret(stored, key), key)
-
-
-def reseal_secrets(engine: Engine, key: SecretStr | None) -> int:
-    """Upgrade plaintext, `enc:v1:` or `enc:v2:` secrets in `wt.db` to `enc:v3:` at startup."""
-    if key is None:
-        log.warning(
-            "WT_SECRET_KEY is not set. TOTP and Web Push secrets stay in plaintext in "
-            "wt.db. Generate a key with: %s",
-            KEYGEN_CMD,
-        )
-        return 0
-
-    from wt.db.models import ADMIN_ID, Admin, PushSubscription, Setting
-    from wt.notify.webpush import VAPID_SETTING_KEY, VapidKeys
-
-    updated = 0
-    try:
-        with Session(engine) as session:
-            admin = session.get(Admin, ADMIN_ID)
-            if admin is not None:
-                sealed = _reseal_value(admin.totp_secret, key)
-                if sealed is not None:
-                    admin.totp_secret = sealed
-                    updated += 1
-
-            vapid = session.get(Setting, VAPID_SETTING_KEY)
-            if vapid is not None:
-                stored = VapidKeys.model_validate(vapid.value)
-                sealed = _reseal_value(stored.private_key, key)
-                if sealed is not None:
-                    vapid.value = stored.model_copy(
-                        update={"private_key": sealed}
-                    ).model_dump()
-                    updated += 1
-
-            for sub in session.exec(select(PushSubscription)).all():
-                changed = False
-                for field in ("endpoint", "p256dh", "auth"):
-                    sealed = _reseal_value(getattr(sub, field), key)
-                    if sealed is not None:
-                        setattr(sub, field, sealed)
-                        changed = True
-                if changed:
-                    updated += 1
-
-            if updated:
-                session.commit()
-    except SecretKeyError as error:
-        log.error("Cannot re-seal stored secrets: %s. Check WT_SECRET_KEY.", error)
-        return 0
-    return updated

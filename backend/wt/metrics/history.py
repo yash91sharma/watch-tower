@@ -1,6 +1,7 @@
 """Metrics history queries, time-slot alignment, sparklines, and chart assembly."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -13,12 +14,13 @@ from wt.db.models import (
     ContainerSample,
     Event,
     EventKind,
+    LogSample,
     MetricTier,
     ResourceAlert,
     VmSample,
 )
+from wt.db.samples import TIER_STEPS, select_samples
 from wt.docker.inventory import Inventory
-from wt.metrics.store import TIER_STEPS, select_samples
 
 RangeKey = Literal["1h", "6h", "24h", "7d", "30d"]
 # The UI formats the axis ticks from the unit.
@@ -31,16 +33,23 @@ class RangeOut(BaseModel):
     label: str
 
 
-# The chart ranges, in the order of the dropdown: the label, the length and the tier
-# that the range reads (see the tiers in METRIC_MAX_AGE).
-RANGE_DEFS: dict[RangeKey, tuple[str, timedelta, MetricTier]] = {
-    "1h": ("1 hour", timedelta(hours=1), MetricTier.MINUTE),
-    "6h": ("6 hours", timedelta(hours=6), MetricTier.MINUTE),
-    "24h": ("24 hours", timedelta(hours=24), MetricTier.MINUTE),
-    "7d": ("7 days", timedelta(days=7), MetricTier.QUARTER),
-    "30d": ("30 days", timedelta(days=30), MetricTier.HOUR),
+@dataclass(frozen=True)
+class ChartRange:
+    label: str
+    length: timedelta
+    # The rows that the range reads (see METRIC_MAX_AGE).
+    tier: MetricTier
+
+
+# The chart ranges, in the order of the dropdown.
+CHART_RANGES: dict[RangeKey, ChartRange] = {
+    "1h": ChartRange("1 hour", timedelta(hours=1), MetricTier.MINUTE),
+    "6h": ChartRange("6 hours", timedelta(hours=6), MetricTier.MINUTE),
+    "24h": ChartRange("24 hours", timedelta(hours=24), MetricTier.MINUTE),
+    "7d": ChartRange("7 days", timedelta(days=7), MetricTier.QUARTER),
+    "30d": ChartRange("30 days", timedelta(days=30), MetricTier.HOUR),
 }
-RANGES = [RangeOut(key=key, label=label) for key, (label, _, _) in RANGE_DEFS.items()]
+RANGES = [RangeOut(key=key, label=item.label) for key, item in CHART_RANGES.items()]
 
 
 class Sparkline(BaseModel):
@@ -128,15 +137,17 @@ class TimeSlots:
     """The time slots of a range. The current step is not in it (it is not saved yet)."""
 
     def __init__(self, range_key: RangeKey) -> None:
-        _, length, self.tier = RANGE_DEFS[range_key]
+        chart_range = CHART_RANGES[range_key]
+        self.range_key: RangeKey = range_key
+        self.tier = chart_range.tier
         self.step = TIER_STEPS[self.tier]
         now = clock.now()
         # The start of the current step: the minute, the quarter or the hour. Each step
         # divides a day, so the rest of the time since year 1 gives it.
         end = now - (now - datetime.min.replace(tzinfo=now.tzinfo)) % self.step
-        self.start = end - length
+        self.start = end - chart_range.length
         self.end = end
-        self.count = int(length / self.step)
+        self.count = int(chart_range.length / self.step)
 
     def times(self) -> list[int]:
         start_ts = int(self.start.timestamp())
@@ -230,17 +241,24 @@ def sparklines(session: Session, inventory: Inventory) -> SparklinesOut:
 def vm_history(session: Session, range_key: RangeKey) -> HistoryOut:
     """The VM charts of a range: CPU, memory, disk I/O, network and load."""
     slots = TimeSlots(range_key)
-    rows = session.exec(
+    rows = vm_rows(session, slots)
+    charts = [
+        _cpu_chart(slots, rows),
+        _memory_chart(slots, rows, rows[-1].mem_total if rows else None),
+        _disk_io_chart(slots, rows),
+        network_chart(slots, rows),
+        load_chart(slots, rows),
+    ]
+    return build_history(slots, bool(rows), charts)
+
+
+def vm_rows(session: Session, slots: TimeSlots) -> Sequence[VmSample]:
+    """The VM rows of a range, oldest first."""
+    return session.exec(
         select_samples(VmSample, slots.tier, slots.start, slots.end).where(
             VmSample.host_id == LOCAL_HOST_ID
         )
     ).all()
-    indices = [slots.index(row.time) for row in rows]
-    cpu, memory, network, disk_io = _shared_charts(
-        slots.count, indices, rows, rows[-1].mem_total if rows else None
-    )
-    charts = [cpu, memory, disk_io, network, load_chart(slots.count, indices, rows)]
-    return build_history(range_key, slots, bool(rows), charts)
 
 
 def container_history(
@@ -253,97 +271,88 @@ def container_history(
             ContainerSample.container_id == container_id
         )
     ).all()
-    indices = [slots.index(row.time) for row in rows]
-    cpu, memory, network, disk_io = _shared_charts(
-        slots.count, indices, rows, rows[-1].mem_limit if rows else None
-    )
-    return build_history(
-        range_key,
-        slots,
-        bool(rows),
-        [cpu, memory, network, disk_io],
-        container_markers(session, container_id, name, slots),
-    )
+    charts = [
+        _cpu_chart(slots, rows),
+        _memory_chart(slots, rows, rows[-1].mem_limit if rows else None),
+        network_chart(slots, rows),
+        _disk_io_chart(slots, rows),
+    ]
+    markers = container_markers(session, container_id, name, slots)
+    return build_history(slots, bool(rows), charts, markers)
 
 
-def _fill_series[T: (VmSample, ContainerSample)](
-    count: int,
-    indices: Sequence[int],
-    rows: Sequence[T],
+def build_series[T: (VmSample, ContainerSample, LogSample)](
+    slots: TimeSlots,
+    rows: Iterable[T],
     key: str,
     label: str,
     value: Callable[[T], float | None],
 ) -> SeriesOut:
-    values: list[float | None] = [None] * count
-    for idx, row in zip(indices, rows, strict=True):
-        values[idx] = value(row)
+    """The value of each row in its time slot."""
+    values: list[float | None] = [None] * slots.count
+    for row in rows:
+        values[slots.index(row.time)] = value(row)
     return SeriesOut(key=key, label=label, values=values)
 
 
-def network_chart[T: (VmSample, ContainerSample)](
-    count: int, indices: Sequence[int], rows: Sequence[T]
+def _cpu_chart[T: (VmSample, ContainerSample)](
+    slots: TimeSlots, rows: Sequence[T]
 ) -> ChartOut:
-    """Network in and out chart for VM or container samples."""
+    return ChartOut(
+        key="cpu",
+        title="CPU",
+        unit="percent",
+        max=100,
+        series=[build_series(slots, rows, "cpu", "CPU", lambda r: r.cpu_percent)],
+    )
+
+
+def _memory_chart[T: (VmSample, ContainerSample)](
+    slots: TimeSlots, rows: Sequence[T], memory_max: float | None
+) -> ChartOut:
+    """`memory_max`: the memory total or limit."""
+    return ChartOut(
+        key="memory",
+        title="Memory",
+        unit="bytes",
+        max=memory_max,
+        series=[build_series(slots, rows, "used", "Used", lambda r: r.mem_used)],
+    )
+
+
+def network_chart[T: (VmSample, ContainerSample)](
+    slots: TimeSlots, rows: Sequence[T]
+) -> ChartOut:
+    """Network in and out."""
     return ChartOut(
         key="network",
         title="Network",
         unit="bytes_per_second",
         max=None,
         series=[
-            _fill_series(count, indices, rows, "rx", "In", lambda r: r.net_rx_bps),
-            _fill_series(count, indices, rows, "tx", "Out", lambda r: r.net_tx_bps),
+            build_series(slots, rows, "rx", "In", lambda r: r.net_rx_bps),
+            build_series(slots, rows, "tx", "Out", lambda r: r.net_tx_bps),
         ],
     )
 
 
-def _shared_charts[T: (VmSample, ContainerSample)](
-    count: int,
-    indices: Sequence[int],
-    rows: Sequence[T],
-    memory_max: float | None,
-) -> tuple[ChartOut, ChartOut, ChartOut, ChartOut]:
-    """CPU, memory, network and disk I/O. `memory_max`: the memory total or limit."""
-    return (
-        ChartOut(
-            key="cpu",
-            title="CPU",
-            unit="percent",
-            max=100,
-            series=[
-                _fill_series(
-                    count, indices, rows, "cpu", "CPU", lambda r: r.cpu_percent
-                )
-            ],
-        ),
-        ChartOut(
-            key="memory",
-            title="Memory",
-            unit="bytes",
-            max=memory_max,
-            series=[
-                _fill_series(count, indices, rows, "used", "Used", lambda r: r.mem_used)
-            ],
-        ),
-        network_chart(count, indices, rows),
-        ChartOut(
-            key="disk_io",
-            title="Disk I/O",
-            unit="bytes_per_second",
-            max=None,
-            series=[
-                _fill_series(
-                    count, indices, rows, "read", "Read", lambda r: r.disk_read_bps
-                ),
-                _fill_series(
-                    count, indices, rows, "write", "Write", lambda r: r.disk_write_bps
-                ),
-            ],
-        ),
+def _disk_io_chart[T: (VmSample, ContainerSample)](
+    slots: TimeSlots, rows: Sequence[T]
+) -> ChartOut:
+    return ChartOut(
+        key="disk_io",
+        title="Disk I/O",
+        unit="bytes_per_second",
+        max=None,
+        series=[
+            build_series(slots, rows, "read", "Read", lambda r: r.disk_read_bps),
+            build_series(slots, rows, "write", "Write", lambda r: r.disk_write_bps),
+        ],
     )
 
 
 def load_chart(
-    count: int, indices: Sequence[int], rows: Sequence[VmSample]
+    slots: TimeSlots, rows: Sequence[VmSample], note: str | None = None
 ) -> ChartOut:
     """The VM load average of 1, 5 and 15 minutes."""
     return ChartOut(
@@ -352,24 +361,22 @@ def load_chart(
         unit="load",
         max=None,
         series=[
-            _fill_series(count, indices, rows, "load_1", "1 min", lambda r: r.load_1),
-            _fill_series(count, indices, rows, "load_5", "5 min", lambda r: r.load_5),
-            _fill_series(
-                count, indices, rows, "load_15", "15 min", lambda r: r.load_15
-            ),
+            build_series(slots, rows, "load_1", "1 min", lambda r: r.load_1),
+            build_series(slots, rows, "load_5", "5 min", lambda r: r.load_5),
+            build_series(slots, rows, "load_15", "15 min", lambda r: r.load_15),
         ],
+        note=note,
     )
 
 
 def build_history(
-    range_key: RangeKey,
     slots: TimeSlots,
     has_rows: bool,
     charts: list[ChartOut],
     markers: list[MarkerOut] | None = None,
 ) -> HistoryOut:
     return HistoryOut(
-        range=range_key,
+        range=slots.range_key,
         times=slots.times(),
         charts=charts,
         empty_label=None if has_rows else _EMPTY_LABELS[slots.tier],

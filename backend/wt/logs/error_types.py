@@ -9,6 +9,7 @@ WT does not look for secrets: an app must not write them to its log.
 
 import hashlib
 import re
+from datetime import timedelta
 
 from wt.docker.logs import clean_text
 from wt.logs.fields import fields_message, line_fields
@@ -18,6 +19,9 @@ MAX_LINE_CHARS = 2000
 MAX_TEXT_CHARS = 300
 # WT keeps max this many error types for each container.
 MAX_TYPES = 100
+# An error type is "new" when WT first saw it in the last 24 hours, and WT has more than
+# 24 hours of data of the container.
+NEW_TYPE_AGE = timedelta(hours=24)
 
 _VALUE = "<*>"
 _EMAIL = "<email>"

@@ -2,24 +2,31 @@
 Requests and Errors tabs of the last hour) and the Traffic column of the Apps table.
 """
 
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from pydantic import BaseModel
 from sqlalchemy import func
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
-from wt.alerts.traffic import TRAFFIC_KINDS
-from wt.db.models import Container, LogSample, MetricTier, ResourceAlert
+from wt.db.models import Container, LogSample, MetricTier, empty_durations
+from wt.db.samples import HOUR
 from wt.docker.inventory import LiveGroup
-from wt.logs.counts import format_ms, percentile
-from wt.metrics.breakdown import AppMetric, BreakdownSlice, app_entries, build_slices
+from wt.logs.counts import Counts, format_ms
+from wt.metrics.breakdown import (
+    App,
+    AppMetric,
+    BreakdownSlice,
+    build_slices,
+    list_apps,
+    rank_apps,
+)
 from wt.metrics.history import TimeSlots
 
 DAY = timedelta(hours=24)
 MONTH = timedelta(days=30)
-HOUR = timedelta(hours=1)
 # An app needs this many requests for the server error and the slowest app tiles.
 MIN_REQUESTS = 20
 LEAST_USED_APPS = 2
@@ -56,17 +63,6 @@ class TrafficOut(BaseModel):
     requests: list[float | None]
 
 
-@dataclass
-class TrafficSums:
-    """The sums of the counts of one container (or app) in a range."""
-
-    requests: int = 0
-    status_5xx: int = 0
-    errors: int = 0
-    failed_logins: int = 0
-    durations: list[int] = field(default_factory=lambda: [0] * 7)
-
-
 def _number(value: float) -> str:
     return f"{round(value):,}"
 
@@ -76,87 +72,69 @@ def _rate(per_minute: float) -> str:
 
 
 def traffic_sums(
-    session: Session,
-    ids: Sequence[int],
-    tier: MetricTier,
-    start: datetime,
-    durations: bool = False,
-) -> dict[int, TrafficSums]:
-    """The sums of each container from `start`. With `durations`, also the ranges and
-    the failed logins (this reads the rows one at a time).
+    session: Session, ids: Collection[int], tier: MetricTier, start: datetime
+) -> dict[int, Counts]:
+    """The requests, server errors, error lines, failed logins and response times of each
+    container from `start`. SQLite makes the sums, so WT does not load the rows.
     """
-    result: dict[int, TrafficSums] = {}
-    if durations:
-        for row in session.exec(
-            select(LogSample).where(
-                LogSample.tier == tier,
-                col(LogSample.time) >= start,
-                col(LogSample.container_id).in_(ids),
-            )
-        ):
-            item = result.setdefault(row.container_id, TrafficSums())
-            item.requests += row.requests
-            item.status_5xx += row.status_5xx
-            item.errors += row.errors
-            item.failed_logins += row.failed_logins
-            item.durations = [
-                a + b for a, b in zip(item.durations, row.durations, strict=True)
-            ]
-        return result
-    for container_id, requests, status_5xx, errors in session.exec(
-        select(
-            LogSample.container_id,
+    rows = session.connection().execute(
+        sa_select(
+            col(LogSample.container_id),
             func.sum(LogSample.requests),
             func.sum(LogSample.status_5xx),
             func.sum(LogSample.errors),
+            func.sum(LogSample.failed_logins),
+            *(
+                func.sum(func.json_extract(LogSample.durations, f"$[{index}]"))
+                for index in range(len(empty_durations()))
+            ),
         )
         .where(
-            LogSample.tier == tier,
+            col(LogSample.tier) == tier,
             col(LogSample.time) >= start,
             col(LogSample.container_id).in_(ids),
         )
         .group_by(col(LogSample.container_id))
-    ):
-        result[container_id] = TrafficSums(requests, status_5xx, errors)
+    )
+    result: dict[int, Counts] = {}
+    for row in rows:
+        values: list[int] = list(row)
+        container_id, requests, status_5xx, errors, failed_logins, *durations = values
+        result[container_id] = Counts(
+            requests=requests,
+            status_5xx=status_5xx,
+            errors=errors,
+            failed_logins=failed_logins,
+            durations=durations,
+        )
     return result
 
 
 @dataclass(frozen=True)
-class _App:
-    key: str
-    label: str
-    path: str
-    sums: TrafficSums
+class _AppCounts:
+    app: App
+    counts: Counts
 
 
-def _apps(
-    groups: Sequence[LiveGroup], ids: dict[str, int], sums: dict[int, TrafficSums]
-) -> list[_App]:
-    """The sums of each app (a Compose project is 1 app)."""
-    apps: list[_App] = []
-    for key, label, path, names in app_entries(groups):
-        total = TrafficSums()
-        for name in names:
-            item = sums.get(ids[name])
-            if item is None:
-                continue
-            total.requests += item.requests
-            total.status_5xx += item.status_5xx
-            total.errors += item.errors
-            total.durations = [
-                a + b for a, b in zip(total.durations, item.durations, strict=True)
-            ]
-        apps.append(_App(key, label, path, total))
-    return apps
-
-
-def _ids(groups: Iterable[LiveGroup]) -> dict[str, int]:
-    return {
-        row.name: row.id
-        for group in groups
-        for row, _ in group.members
-        if row.id is not None
-    }
+def _app_counts(
+    session: Session, groups: Sequence[LiveGroup], tier: MetricTier, start: datetime
+) -> list[_AppCounts]:
+    """The sums of each app (a Compose project is 1 app) from `start`."""
+    ids = {row.name: row.id for group in groups for row, _ in group.members}
+    sums = traffic_sums(
+        session, [item for item in ids.values() if item is not None], tier, start
+    )
+    return [
+        _AppCounts(
+            app,
+            Counts.total(
+                counts
+                for name in app.container_names
+                if (counts := sums.get(ids[name] or 0)) is not None
+            ),
+        )
+        for app in list_apps(groups)
+    ]
 
 
 def traffic_overview(
@@ -165,113 +143,101 @@ def traffic_overview(
     """The Traffic (24 h) tiles. None with no requests and no error lines in 24 hours.
     The tiles use the 15-minute rows (the last 15 minutes are not in them yet).
     """
-    ids = _ids(groups)
-    apps = _apps(
-        groups,
-        ids,
-        traffic_sums(session, list(ids.values()), MetricTier.QUARTER, now - DAY, True),
-    )
-    requests = sum(app.sums.requests for app in apps)
-    errors = sum(app.sums.errors for app in apps)
-    if not requests and not errors:
+    apps = _app_counts(session, groups, MetricTier.QUARTER, now - DAY)
+    if not any(item.counts.requests or item.counts.errors for item in apps):
         return None
-    busy = [app for app in apps if app.sums.requests >= MIN_REQUESTS]
-    most = max(apps, key=lambda app: (app.sums.requests, app.label))
-    tiles = [
-        TileOut(
-            key="requests",
-            label="Requests",
-            value_label=_number(requests),
-            app_label=f"{most.label}: {_number(most.sums.requests)}"
-            if requests
-            else None,
-            path=most.path if requests else None,
-        ),
-        _server_errors_tile(apps, busy),
-        _slowest_tile(busy),
-        _error_lines_tile(apps, errors),
-    ]
+    busy = [item for item in apps if item.counts.requests >= MIN_REQUESTS]
     return TrafficOverviewOut(
         title="Traffic (24 h)",
-        tiles=tiles,
-        least_used_label=_least_used(session, groups, ids, now),
+        tiles=[
+            _requests_tile(apps),
+            _server_errors_tile(apps, busy),
+            _slowest_tile(busy),
+            _error_lines_tile(apps),
+        ],
+        least_used_label=_least_used(session, groups, now),
     )
 
 
-def _percent(sums: TrafficSums) -> float:
-    return sums.status_5xx / sums.requests * 100
-
-
-def _server_errors_tile(apps: Sequence[_App], busy: Sequence[_App]) -> TileOut:
-    requests = sum(app.sums.requests for app in apps)
-    errors = sum(app.sums.status_5xx for app in apps)
-    worst = max(busy, key=lambda app: (_percent(app.sums), app.label), default=None)
+def _tile(
+    key: str,
+    label: str,
+    value_label: str,
+    worst: App | None = None,
+    app_label: str | None = None,
+) -> TileOut:
     return TileOut(
-        key="server_errors",
-        label="Server errors",
-        value_label=f"{errors / requests * 100:.1f}%" if requests else "-",
-        app_label=f"{worst.label}: {_percent(worst.sums):.1f}%" if worst else None,
-        path=worst.path if worst else None,
+        key=key,
+        label=label,
+        value_label=value_label,
+        app_label=app_label,
+        path=worst.path if worst is not None else None,
     )
 
 
-def _slowest_tile(busy: Sequence[_App]) -> TileOut:
+def _requests_tile(apps: Sequence[_AppCounts]) -> TileOut:
+    key, label = "requests", "Requests"
+    requests = sum(item.counts.requests for item in apps)
+    if not requests:
+        return _tile(key, label, _number(0))
+    most = max(apps, key=lambda item: (item.counts.requests, item.app.label))
+    app_label = f"{most.app.label}: {_number(most.counts.requests)}"
+    return _tile(key, label, _number(requests), most.app, app_label)
+
+
+def _server_errors_tile(
+    apps: Sequence[_AppCounts], busy: Sequence[_AppCounts]
+) -> TileOut:
+    key, label = "server_errors", "Server errors"
+    total = Counts.total(item.counts for item in apps)
+    value = f"{total.server_error_percent:.1f}%" if total.requests else "-"
+    if not busy:
+        return _tile(key, label, value)
+    worst = max(
+        busy, key=lambda item: (item.counts.server_error_percent, item.app.label)
+    )
+    app_label = f"{worst.app.label}: {worst.counts.server_error_percent:.1f}%"
+    return _tile(key, label, value, worst.app, app_label)
+
+
+def _slowest_tile(busy: Sequence[_AppCounts]) -> TileOut:
+    key, label = "slowest", "Slowest app (p95)"
     timed = [
-        (p95, app)
-        for app in busy
-        if (p95 := percentile(app.sums.durations, 0.95)) is not None
+        (p95, item.app) for item in busy if (p95 := item.counts.p95_ms) is not None
     ]
     if not timed:
-        return TileOut(
-            key="slowest",
-            label="Slowest app (p95)",
-            value_label="-",
-            app_label=None,
-            path=None,
-        )
+        return _tile(key, label, "-")
     p95, app = max(timed, key=lambda item: (item[0], item[1].label))
-    return TileOut(
-        key="slowest",
-        label="Slowest app (p95)",
-        value_label=format_ms(p95),
-        app_label=app.label,
-        path=app.path,
-    )
+    return _tile(key, label, format_ms(p95), app, app.label)
 
 
-def _error_lines_tile(apps: Sequence[_App], errors: int) -> TileOut:
-    worst = max(apps, key=lambda app: (app.sums.errors, app.label))
-    return TileOut(
-        key="error_lines",
-        label="Error lines",
-        value_label=_number(errors),
-        app_label=f"{worst.label}: {_number(worst.sums.errors)}" if errors else None,
-        path=worst.path if errors else None,
-    )
+def _error_lines_tile(apps: Sequence[_AppCounts]) -> TileOut:
+    key, label = "error_lines", "Error lines"
+    errors = sum(item.counts.errors for item in apps)
+    if not errors:
+        return _tile(key, label, _number(0))
+    worst = max(apps, key=lambda item: (item.counts.errors, item.app.label))
+    app_label = f"{worst.app.label}: {_number(worst.counts.errors)}"
+    return _tile(key, label, _number(errors), worst.app, app_label)
 
 
 def _least_used(
-    session: Session, groups: Sequence[LiveGroup], ids: dict[str, int], now: datetime
+    session: Session, groups: Sequence[LiveGroup], now: datetime
 ) -> str | None:
     """The apps with the fewest requests in 30 days (from the 1-hour rows). WT knows only
     the apps that got 1 request or more.
     """
-    apps = [
-        app
-        for app in _apps(
-            groups,
-            ids,
-            traffic_sums(session, list(ids.values()), MetricTier.HOUR, now - MONTH),
-        )
-        if app.sums.requests
-    ]
-    if len(apps) < LEAST_USED_APPS:
+    used = sorted(
+        (item.counts.requests, item.app.label)
+        for item in _app_counts(session, groups, MetricTier.HOUR, now - MONTH)
+        if item.counts.requests
+    )
+    if len(used) < LEAST_USED_APPS:
         return None
-    apps.sort(key=lambda app: (app.sums.requests, app.label))
-    first, *rest = apps[:LEAST_USED_APPS]
-    unit = "request" if first.sums.requests == 1 else "requests"
-    parts = [f"{first.label} ({_number(first.sums.requests)} {unit})"]
-    parts += [f"{app.label} ({_number(app.sums.requests)})" for app in rest]
+    (first_requests, first), *rest = used[:LEAST_USED_APPS]
+    unit = "request" if first_requests == 1 else "requests"
+    parts = [f"{first} ({_number(first_requests)} {unit})"]
+    parts += [f"{label} ({_number(requests)})" for requests, label in rest]
     return "Least used in 30 days: " + ", ".join(parts)
 
 
@@ -279,82 +245,60 @@ def traffic_breakdown(
     session: Session, groups: Sequence[LiveGroup], now: datetime
 ) -> tuple[list[BreakdownSlice], list[BreakdownSlice]]:
     """The Requests and the Errors tabs of Top apps now: the last hour, by app."""
-    ids = _ids(groups)
-    apps = _apps(
-        groups,
-        ids,
-        traffic_sums(session, list(ids.values()), MetricTier.MINUTE, now - HOUR),
-    )
-
-    requests = sorted(
-        (
-            AppMetric(app.key, app.label, app.sums.requests, app.path)
-            for app in apps
-            if app.sums.requests
-        ),
-        key=lambda item: (-item.value, item.label),
-    )
-    errors = sorted(
-        (
-            AppMetric(
-                app.key, app.label, app.sums.status_5xx + app.sums.errors, app.path
-            )
-            for app in apps
-            if app.sums.status_5xx + app.sums.errors
-        ),
-        key=lambda item: (-item.value, item.label),
+    apps = _app_counts(session, groups, MetricTier.MINUTE, now - HOUR)
+    requests = rank_apps(AppMetric(item.app, item.counts.requests) for item in apps)
+    errors = rank_apps(
+        AppMetric(item.app, item.counts.status_5xx + item.counts.errors)
+        for item in apps
     )
     return build_slices(requests, None, _number), build_slices(errors, None, _number)
 
 
 def container_traffic(
-    session: Session, rows: Sequence[Container]
+    session: Session, rows: Sequence[Container], alert_names: Collection[str | None]
 ) -> dict[str, TrafficOut]:
     """The Traffic column of the containers with requests in the last hour or an open
-    traffic or log alert.
+    traffic or log alert (`alert_names`).
     """
     slots = TimeSlots("1h")
     names = {row.id: row.name for row in rows if row.id is not None}
     lines: dict[str, list[float | None]] = {}
-    sums: dict[str, TrafficSums] = {}
-    for item in session.exec(
-        select(LogSample).where(
-            LogSample.tier == MetricTier.MINUTE,
+    sums: dict[str, Counts] = {}
+    for container_id, time, requests, status_5xx in session.exec(
+        select(
+            LogSample.container_id,
+            LogSample.time,
+            LogSample.requests,
+            LogSample.status_5xx,
+        ).where(
+            LogSample.tier == slots.tier,
             col(LogSample.time) >= slots.start,
             col(LogSample.time) < slots.end,
-            col(LogSample.container_id).in_(list(names)),
+            col(LogSample.container_id).in_(names),
             col(LogSample.requests) > 0,
         )
     ):
-        name = names[item.container_id]
-        lines.setdefault(name, [None] * slots.count)[slots.index(item.time)] = (
-            item.requests
-        )
-        total = sums.setdefault(name, TrafficSums())
-        total.requests += item.requests
-        total.status_5xx += item.status_5xx
-    alerts = set(
-        session.exec(
-            select(ResourceAlert.container_name).where(
-                col(ResourceAlert.resolved_at).is_(None),
-                col(ResourceAlert.kind).in_(TRAFFIC_KINDS),
-            )
-        )
-    )
+        name = names[container_id]
+        line = lines.setdefault(name, [None] * slots.count)
+        line[slots.index(time)] = requests
+        total = sums.setdefault(name, Counts())
+        total.requests += requests
+        total.status_5xx += status_5xx
     result: dict[str, TrafficOut] = {}
     for name in names.values():
         total = sums.get(name)
-        if total is None and name not in alerts:
-            continue
-        if total is None:
+        has_alert = name in alert_names
+        if total is not None:
+            short = _rate(total.requests / slots.count)
+            label = f"{short} · {total.server_error_percent:.1f}%"
+        elif has_alert:
             label = short = "-"
         else:
-            short = _rate(total.requests / slots.count)
-            label = f"{short} · {_percent(total):.1f}%"
+            continue
         result[name] = TrafficOut(
             label=label,
             short_label=short,
-            alert=name in alerts,
+            alert=has_alert,
             requests=lines.get(name, [None] * slots.count),
         )
     return result

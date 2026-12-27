@@ -6,6 +6,8 @@ from typing import Literal
 from pydantic import BaseModel
 
 AlertPreset = Literal["off", "low", "medium", "high"]
+# The presets that have rules.
+ActivePreset = Literal["low", "medium", "high"]
 
 
 @dataclass(frozen=True)
@@ -54,7 +56,7 @@ class AlertPresetOut(BaseModel):
     description: str
 
 
-PRESET_RULES: dict[Literal["low", "medium", "high"], PresetRules] = {
+PRESET_RULES: dict[ActivePreset, PresetRules] = {
     "low": PresetRules(
         trigger_minutes=10,
         recovery_minutes=3,

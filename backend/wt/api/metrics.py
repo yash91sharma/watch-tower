@@ -7,19 +7,19 @@ history (sparklines, charts) on each `metrics {kind: history}` message.
 
 from datetime import datetime
 from typing import Annotated, Literal
-from urllib.parse import quote
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
 from sqlmodel import Session
 
 from wt import clock
-from wt.alerts.monitor import active_alerts
+from wt.alerts.store import active_alerts
 from wt.api.deps import Ctx, get_live
 from wt.db.models import AlertKind, AlertTrigger, ResourceAlert, Severity
 from wt.docker.inventory import LiveGroup
+from wt.docker.parse import container_path
 from wt.metrics.breakdown import BreakdownOut, build_breakdown, vm_history_by_app
-from wt.metrics.calc import ContainerValues, cores_used
+from wt.metrics.calc import ContainerValues, cores_used, percent, total
 from wt.metrics.history import (
     RANGES,
     HistoryOut,
@@ -135,10 +135,6 @@ class OverviewOut(BaseModel):
     traffic: TrafficOverviewOut | None
 
 
-def _percent(part: int, whole: int) -> float | None:
-    return part / whole * 100 if whole > 0 else None
-
-
 def vm_out(sampler: Sampler) -> VmOut | None:
     vm = sampler.vm
     if vm is None:
@@ -148,12 +144,12 @@ def vm_out(sampler: Sampler) -> VmOut | None:
     return VmOut(
         cpu_percent=vm.cpu_percent,
         cpu_label=cpu_label(vm.cpu_percent, cores_used(vm.cpu_percent, vm.cores)),
-        mem_percent=_percent(vm.mem_used, vm.mem_total) or 0.0,
+        mem_percent=percent(vm.mem_used, vm.mem_total) or 0.0,
         mem_label=used_of_label(vm.mem_used, vm.mem_total),
         containers_mem_label=bytes_label(containers_mem),
-        swap_percent=_percent(vm.swap_used, vm.swap_total),
+        swap_percent=percent(vm.swap_used, vm.swap_total),
         swap_label=used_of_label(vm.swap_used, vm.swap_total),
-        disk_percent=_percent(vm.disk_used, vm.disk_total) or 0.0,
+        disk_percent=percent(vm.disk_used, vm.disk_total) or 0.0,
         disk_label=used_of_label(vm.disk_used, vm.disk_total),
         disk_io_label=disk_io_label(vm.disk_read_bps, vm.disk_write_bps),
         network_label=network_label(rx, tx),
@@ -162,7 +158,7 @@ def vm_out(sampler: Sampler) -> VmOut | None:
     )
 
 
-def _container_usage(
+def container_usage(
     name: str, state: str, values: ContainerValues | None
 ) -> ContainerUsage:
     if values is None:
@@ -189,9 +185,6 @@ def _container_usage(
 
 def _alert_out(row: ResourceAlert) -> ResourceAlertOut:
     assert row.id is not None  # noqa: S101
-    path: str | None = None
-    if row.container_name is not None:
-        path = f"/containers/{quote(row.container_name, safe='')}"
     return ResourceAlertOut(
         id=row.id,
         alert_key=row.alert_key,
@@ -203,7 +196,7 @@ def _alert_out(row: ResourceAlert) -> ResourceAlertOut:
         detail=row.detail,
         app_label=row.app_label,
         container_name=row.container_name,
-        path=path,
+        path=container_path(row.container_name) if row.container_name else None,
         started_at=row.started_at,
     )
 
@@ -223,14 +216,9 @@ def _group_usage(
     pairs = [(live, sampler.containers.get(live.name)) for _, live in group.members]
     if sort != "name":
         pairs.sort(key=lambda pair: (-_sort_value(pair[1], sort), pair[0].name))
-    cpu: float | None = None
-    mem: int | None = None
-    for _, item in pairs:
-        if item is None:
-            continue
-        if item.cpu_percent is not None:
-            cpu = item.cpu_percent if cpu is None else cpu + item.cpu_percent
-        mem = item.mem_used if mem is None else mem + item.mem_used
+    values = [item for _, item in pairs if item is not None]
+    cpu = total(item.cpu_percent for item in values)
+    mem = total(item.mem_used for item in values)
     group_key = -1.0
     if sort == "cpu":
         group_key = -1.0 if cpu is None else cpu
@@ -243,7 +231,7 @@ def _group_usage(
             cpu_label=cpu_label(cpu, cores_used(cpu, cores)),
             mem_label=bytes_label(mem),
             containers=[
-                _container_usage(live.name, live.state, item) for live, item in pairs
+                container_usage(live.name, live.state, item) for live, item in pairs
             ],
         ),
     )
@@ -262,11 +250,8 @@ def get_overview(ctx: Ctx, sort: OverviewSort = "name") -> OverviewOut:
     cores = sampler.cores
     breakdown = build_breakdown(groups, sampler, cores)
     breakdown.requests, breakdown.errors = requests, errors
-    apps = running = count = 0
-    for group in groups:
-        apps += 1 if group.project is not None else len(group.members)
-        count += len(group.members)
-        running += sum(1 for _, live in group.members if live.state == "running")
+    apps = sum(group.app_count for group in groups)
+    states = [live.state for group in groups for _, live in group.members]
     built = [_group_usage(group, sampler, cores, sort) for group in groups]
     if sort != "name":
         built.sort(key=lambda pair: (-pair[0], pair[1].label))
@@ -274,7 +259,7 @@ def get_overview(ctx: Ctx, sort: OverviewSort = "name") -> OverviewOut:
         vm=vm_out(sampler),
         counts=CountsOut(
             apps_label=f"{apps} app" if apps == 1 else f"{apps} apps",
-            containers_label=f"{running} running of {count} containers",
+            containers_label=f"{states.count('running')} running of {len(states)} containers",
         ),
         groups=[usage for _, usage in built],
         ranges=RANGES,

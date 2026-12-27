@@ -1,20 +1,19 @@
 """Per-app resource breakdown (live Top 5 + Other + VM overhead) and stacked history."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Literal
 from urllib.parse import quote
 
 from pydantic import BaseModel
-from sqlalchemy import Row
 from sqlalchemy import select as sa_select
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col
 
-from wt.db import LOCAL_HOST_ID
-from wt.db.models import Container, ContainerSample, VmSample
+from wt.db import local_containers
+from wt.db.models import ContainerSample, VmSample
 from wt.docker.inventory import LiveGroup
-from wt.metrics.calc import cores_used, disk_io_bps
+from wt.docker.parse import container_path
+from wt.metrics.calc import ContainerValues, cores_used, disk_io_bps
 from wt.metrics.history import (
     ChartOut,
     HistoryOut,
@@ -25,10 +24,10 @@ from wt.metrics.history import (
     build_history,
     load_chart,
     network_chart,
+    vm_rows,
 )
 from wt.metrics.labels import VM_OVERHEAD_LABEL, bytes_label, cpu_label, rate_label
 from wt.metrics.sampler import Sampler
-from wt.metrics.store import select_samples
 
 TOP_APPS = 5
 OTHER_APPS_LABEL = "Other apps"
@@ -62,69 +61,43 @@ class BreakdownOut(BaseModel):
 
 
 @dataclass(frozen=True)
-class AppMetric:
+class App:
+    """A Compose project, or a container with no project."""
+
     key: str
     label: str
-    value: float
+    # Its page in the UI.
     path: str
+    container_names: list[str]
 
 
-AppEntry = tuple[str, str, str, list[str]]
+@dataclass(frozen=True)
+class AppMetric:
+    app: App
+    value: float
 
 
-def app_entries(groups: Sequence[LiveGroup]) -> list[AppEntry]:
-    """The apps: (key, label, path, container names). A Compose project is 1 app. Each
-    container with no project is an app.
-    """
-    return [
-        (
-            f"app:{group.project}",
-            group.label,
-            f"/apps?group={quote(group.label, safe='')}",
-            [live.name for _, live in group.members],
-        )
-        if group.project is not None
-        else (
-            f"container:{live.name}",
-            live.name,
-            f"/containers/{quote(live.name, safe='')}",
-            [live.name],
-        )
-        for group in groups
-        for live in (
-            [group.members[0][1]]
-            if group.project is not None
-            else [m[1] for m in group.members]
-        )
-    ]
+def list_apps(groups: Sequence[LiveGroup]) -> list[App]:
+    apps: list[App] = []
+    for group in groups:
+        names = [live.name for _, live in group.members]
+        if group.project is not None:
+            path = f"/apps?group={quote(group.label, safe='')}"
+            apps.append(App(f"app:{group.project}", group.label, path, names))
+        else:
+            apps += [
+                App(f"container:{name}", name, container_path(name), [name])
+                for name in names
+            ]
+    return apps
 
 
-def _collect_app_metrics(
-    groups: Sequence[LiveGroup], sampler: Sampler
-) -> tuple[list[AppMetric], list[AppMetric], list[AppMetric]]:
-    """Aggregate live CPU, Memory, and Disk I/O totals per app in one pass."""
-    cpu_items: list[AppMetric] = []
-    mem_items: list[AppMetric] = []
-    io_items: list[AppMetric] = []
-    for key, label, path, names in app_entries(groups):
-        cpu_sum = mem_sum = io_sum = 0.0
-        for name in names:
-            item = sampler.containers.get(name)
-            if item is None:
-                continue
-            cpu_sum += item.cpu_percent or 0.0
-            mem_sum += float(item.mem_used)
-            io_sum += disk_io_bps(item.disk_read_bps, item.disk_write_bps) or 0.0
-        for target, val in (
-            (cpu_items, cpu_sum),
-            (mem_items, mem_sum),
-            (io_items, io_sum),
-        ):
-            if val > 0:
-                target.append(AppMetric(key=key, label=label, value=val, path=path))
-    for items in (cpu_items, mem_items, io_items):
-        items.sort(key=lambda item: (-item.value, item.label))
-    return cpu_items, mem_items, io_items
+def rank_apps(metrics: Iterable[AppMetric]) -> list[AppMetric]:
+    """The apps with a value, the largest first."""
+    return sorted(
+        (item for item in metrics if item.value > 0),
+        key=lambda item: (-item.value, item.app.label),
+    )
 
 
 def build_slices(
@@ -132,6 +105,7 @@ def build_slices(
     vm_total: float | None,
     format_value: Callable[[float], str],
 ) -> list[BreakdownSlice]:
+    """The top 5 apps, the other apps and the VM overhead. `apps`: the largest first."""
     top = apps[:TOP_APPS]
     top_sum = sum(item.value for item in top)
     rest_sum = sum(item.value for item in apps[TOP_APPS:])
@@ -141,25 +115,27 @@ def build_slices(
     if grand_total <= 0:
         return []
 
-    raw: list[tuple[str, str, float, SliceKind, str | None]] = [
-        (item.key, item.label, item.value, "app", item.path) for item in top
-    ]
-    if rest_sum > 0:
-        raw.append(("other", OTHER_APPS_LABEL, rest_sum, "other", None))
-    if overhead > 0:
-        raw.append(("overhead", VM_OVERHEAD_LABEL, overhead, "overhead", None))
-
-    return [
-        BreakdownSlice(
+    def make_slice(
+        kind: SliceKind, key: str, label: str, value: float, path: str | None = None
+    ) -> BreakdownSlice:
+        return BreakdownSlice(
             key=key,
             label=label,
-            value_label=format_value(val),
-            share_percent=round(val / grand_total * 100.0, 1),
+            value_label=format_value(value),
+            share_percent=round(value / grand_total * 100.0, 1),
             kind=kind,
             path=path,
         )
-        for key, label, val, kind, path in raw
+
+    slices = [
+        make_slice("app", item.app.key, item.app.label, item.value, item.app.path)
+        for item in top
     ]
+    if rest_sum > 0:
+        slices.append(make_slice("other", "other", OTHER_APPS_LABEL, rest_sum))
+    if overhead > 0:
+        slices.append(make_slice("overhead", "overhead", VM_OVERHEAD_LABEL, overhead))
+    return slices
 
 
 def build_breakdown(
@@ -167,194 +143,200 @@ def build_breakdown(
 ) -> BreakdownOut:
     """Live Top-5 app breakdown (+ Other + VM overhead) for CPU, Memory and Disk I/O."""
     vm = sampler.vm
-    cpu_items, mem_items, io_items = _collect_app_metrics(groups, sampler)
-    vm_io = None if vm is None else disk_io_bps(vm.disk_read_bps, vm.disk_write_bps)
+    apps = list_apps(groups)
+
+    def rank(value: Callable[[ContainerValues], float]) -> list[AppMetric]:
+        """The apps by the sum of a value of their containers."""
+        return rank_apps(
+            AppMetric(
+                app,
+                sum(
+                    value(item)
+                    for name in app.container_names
+                    if (item := sampler.containers.get(name)) is not None
+                ),
+            )
+            for app in apps
+        )
 
     return BreakdownOut(
         cpu=build_slices(
-            cpu_items,
+            rank(lambda item: item.cpu_percent or 0.0),
             vm.cpu_percent if vm is not None else None,
-            lambda val: cpu_label(val, cores_used(val, cores)),
+            lambda value: cpu_label(value, cores_used(value, cores)),
         ),
         memory=build_slices(
-            mem_items,
-            float(vm.mem_used) if vm is not None else None,
-            lambda val: bytes_label(round(val)),
+            rank(lambda item: item.mem_used),
+            vm.mem_used if vm is not None else None,
+            lambda value: bytes_label(round(value)),
         ),
-        disk_io=build_slices(io_items, vm_io, rate_label),
+        disk_io=build_slices(
+            rank(
+                lambda item: disk_io_bps(item.disk_read_bps, item.disk_write_bps) or 0.0
+            ),
+            disk_io_bps(vm.disk_read_bps, vm.disk_write_bps)
+            if vm is not None
+            else None,
+            rate_label,
+        ),
     )
+
+
+# One value per time slot. None: no value in the slot.
+_Slots = list[float | None]
+
+
+def _add_slots(series: Iterable[_Slots], count: int) -> _Slots:
+    """The sum of the series in each time slot."""
+    result: _Slots = [None] * count
+    for values in series:
+        for index, value in enumerate(values):
+            if value is not None:
+                before = result[index]
+                result[index] = value if before is None else before + value
+    return result
+
+
+@dataclass(frozen=True)
+class _Usage:
+    """The CPU, memory and disk I/O of a container, an app or the VM."""
+
+    cpu: _Slots
+    memory: _Slots
+    disk_io: _Slots
+
+    @classmethod
+    def empty(cls, count: int) -> _Usage:
+        return cls([None] * count, [None] * count, [None] * count)
+
+    @classmethod
+    def total(cls, items: Sequence[_Usage], count: int) -> _Usage:
+        return cls(
+            _add_slots((item.cpu for item in items), count),
+            _add_slots((item.memory for item in items), count),
+            _add_slots((item.disk_io for item in items), count),
+        )
 
 
 def _stacked_chart(
     key: str,
     title: str,
     unit: Unit,
-    max_val: float | None,
-    slot_count: int,
-    app_slots: dict[str, list[float | None]],
-    vm_slots: list[float | None],
+    max_value: float | None,
+    apps: Mapping[str, _Slots],
+    vm: _Slots,
 ) -> ChartOut:
-    # Rank apps by total usage across all non-null slots.
+    """The top 5 apps, the other apps and the VM overhead."""
+    totals = {app: sum(v for v in apps[app] if v is not None) for app in apps}
     ranked = sorted(
-        (
-            (total, app)
-            for app, values in app_slots.items()
-            if (total := sum(v for v in values if v is not None)) > 0
-        ),
-        key=lambda item: (-item[0], item[1]),
+        (app for app, total in totals.items() if total > 0),
+        key=lambda app: (-totals[app], app),
     )
-    top_apps = [app for _, app in ranked[:TOP_APPS]]
-    other_apps = [app for _, app in ranked[TOP_APPS:]]
-
-    series: list[SeriesOut] = [
-        SeriesOut(key=f"app:{app}", label=app, values=app_slots[app])
-        for app in top_apps
+    series = [
+        SeriesOut(key=f"app:{app}", label=app, values=apps[app])
+        for app in ranked[:TOP_APPS]
     ]
+    if others := ranked[TOP_APPS:]:
+        values = _add_slots((apps[app] for app in others), len(vm))
+        series.append(SeriesOut(key="other", label=OTHER_APPS_LABEL, values=values))
 
-    if other_apps:
-        other_vals: list[float | None] = [None] * slot_count
-        for app in other_apps:
-            for i, val in enumerate(app_slots[app]):
-                if val is not None:
-                    prev = other_vals[i]
-                    other_vals[i] = val if prev is None else prev + val
-        series.append(SeriesOut(key="other", label=OTHER_APPS_LABEL, values=other_vals))
-
-    tracked = [0.0] * slot_count
-    for values in app_slots.values():
-        for i, val in enumerate(values):
-            if val is not None:
-                tracked[i] += val
-
-    overhead_vals: list[float | None] = [None] * slot_count
-    has_overhead = False
-    for i, vm_val in enumerate(vm_slots):
-        if vm_val is None:
-            continue
-        diff = max(vm_val - tracked[i], 0.0)
-        overhead_vals[i] = diff
-        if diff > 0:
-            has_overhead = True
-    if has_overhead:
+    tracked = _add_slots(apps.values(), len(vm))
+    overhead = [
+        None if total is None else max(total - (used or 0.0), 0.0)
+        for total, used in zip(vm, tracked, strict=True)
+    ]
+    if any(overhead):
         series.append(
-            SeriesOut(key="overhead", label=VM_OVERHEAD_LABEL, values=overhead_vals)
+            SeriesOut(key="overhead", label=VM_OVERHEAD_LABEL, values=overhead)
         )
-
     return ChartOut(
-        key=key,
-        title=title,
-        unit=unit,
-        max=max_val,
-        series=series,
-        stacked=True,
+        key=key, title=title, unit=unit, max=max_value, series=series, stacked=True
     )
 
 
-_Slots = dict[str, list[float | None]]
-_SampleRow = Row[int, datetime, float | None, int, float | None, float | None]
-
-
-def _enabled_apps(session: Session) -> dict[int, str]:
-    """The app of each enabled container: container id -> compose project or name."""
-    rows = session.exec(
-        select(Container.id, Container.compose_project, Container.name).where(
-            Container.host_id == LOCAL_HOST_ID, col(Container.enabled).is_(True)
+def _app_usage(session: Session, slots: TimeSlots) -> dict[str, _Usage]:
+    """The usage of each app: the sum of its enabled containers."""
+    labels = {
+        row.id: row.app_label
+        for row in local_containers(session)
+        if row.enabled and row.id is not None
+    }
+    rows = session.connection().execute(
+        sa_select(
+            col(ContainerSample.container_id),
+            col(ContainerSample.time),
+            col(ContainerSample.cpu_percent),
+            col(ContainerSample.mem_used),
+            col(ContainerSample.disk_read_bps),
+            col(ContainerSample.disk_write_bps),
+        ).where(
+            col(ContainerSample.tier) == slots.tier,
+            col(ContainerSample.time) >= slots.start,
+            col(ContainerSample.time) < slots.end,
+            col(ContainerSample.container_id).in_(labels),
         )
-    ).all()
-    return {cid: (project or name) for cid, project, name in rows if cid is not None}
+    )
+    containers: dict[int, _Usage] = {}
+    for container_id, time, cpu, memory, disk_read, disk_write in rows:
+        usage = containers.get(container_id)
+        if usage is None:
+            usage = containers[container_id] = _Usage.empty(slots.count)
+        index = slots.index(time)
+        usage.cpu[index] = cpu
+        usage.memory[index] = memory
+        usage.disk_io[index] = disk_io_bps(disk_read, disk_write)
+
+    apps: dict[str, list[_Usage]] = {}
+    for container_id, usage in containers.items():
+        apps.setdefault(labels[container_id], []).append(usage)
+    return {
+        app: items[0] if len(items) == 1 else _Usage.total(items, slots.count)
+        for app, items in apps.items()
+    }
 
 
-def _app_slots(
-    sample_rows: Sequence[_SampleRow], apps: Mapping[int, str], slots: TimeSlots
-) -> tuple[_Slots, _Slots, _Slots]:
-    """CPU, Memory and Disk I/O by app and time slot: the sum of the app containers."""
-    cpu: _Slots = {}
-    mem: _Slots = {}
-    io: _Slots = {}
-    count = slots.count
-
-    def add(store: _Slots, app: str, idx: int, val: float | None) -> None:
-        if val is None:
-            return
-        arr = store.setdefault(app, [None] * count)
-        prev = arr[idx]
-        arr[idx] = val if prev is None else prev + val
-
-    for cid, sample_time, cpu_pct, mem_used, disk_read, disk_write in sample_rows:
-        app, idx = apps[cid], slots.index(sample_time)
-        add(cpu, app, idx, cpu_pct)
-        add(mem, app, idx, float(mem_used))
-        add(io, app, idx, disk_io_bps(disk_read, disk_write))
-    return cpu, mem, io
-
-
-def _vm_slots(
-    vm_rows: Sequence[VmSample], indices: Sequence[int], count: int
-) -> tuple[list[float | None], list[float | None], list[float | None]]:
-    """VM CPU, Memory and Disk I/O by time slot."""
-    cpu: list[float | None] = [None] * count
-    mem: list[float | None] = [None] * count
-    io: list[float | None] = [None] * count
-    for idx, row in zip(indices, vm_rows, strict=True):
-        cpu[idx] = row.cpu_percent
-        mem[idx] = float(row.mem_used)
-        io[idx] = disk_io_bps(row.disk_read_bps, row.disk_write_bps)
-    return cpu, mem, io
+def _vm_usage(rows: Sequence[VmSample], slots: TimeSlots) -> _Usage:
+    usage = _Usage.empty(slots.count)
+    for row in rows:
+        index = slots.index(row.time)
+        usage.cpu[index] = row.cpu_percent
+        usage.memory[index] = row.mem_used
+        usage.disk_io[index] = disk_io_bps(row.disk_read_bps, row.disk_write_bps)
+    return usage
 
 
 def vm_history_by_app(session: Session, range_key: RangeKey) -> HistoryOut:
     """VM charts with CPU, Memory and Disk I/O stacked by Top 5 apps + Other + VM overhead."""
     slots = TimeSlots(range_key)
-    vm_rows = session.exec(
-        select_samples(VmSample, slots.tier, slots.start, slots.end).where(
-            VmSample.host_id == LOCAL_HOST_ID
-        )
-    ).all()
-    apps = _enabled_apps(session)
-    sample_rows: Sequence[_SampleRow] = (
-        session.connection()
-        .execute(
-            sa_select(
-                col(ContainerSample.container_id),
-                col(ContainerSample.time),
-                col(ContainerSample.cpu_percent),
-                col(ContainerSample.mem_used),
-                col(ContainerSample.disk_read_bps),
-                col(ContainerSample.disk_write_bps),
-            )
-            .where(
-                col(ContainerSample.tier) == slots.tier,
-                col(ContainerSample.time) >= slots.start,
-                col(ContainerSample.time) < slots.end,
-                col(ContainerSample.container_id).in_(apps),
-            )
-            .order_by(col(ContainerSample.time))
-        )
-        .all()
-        if apps
-        else ()
-    )
-    app_cpu, app_mem, app_io = _app_slots(sample_rows, apps, slots)
-    vm_indices = [slots.index(row.time) for row in vm_rows]
-    vm_cpu, vm_mem, vm_io = _vm_slots(vm_rows, vm_indices, slots.count)
-
+    rows = vm_rows(session, slots)
+    vm = _vm_usage(rows, slots)
+    apps = _app_usage(session, slots)
     charts = [
-        _stacked_chart("cpu", "CPU", "percent", 100, slots.count, app_cpu, vm_cpu),
+        _stacked_chart(
+            "cpu",
+            "CPU",
+            "percent",
+            100,
+            {app: usage.cpu for app, usage in apps.items()},
+            vm.cpu,
+        ),
         _stacked_chart(
             "memory",
             "Memory",
             "bytes",
-            float(vm_rows[-1].mem_total) if vm_rows else None,
-            slots.count,
-            app_mem,
-            vm_mem,
+            rows[-1].mem_total if rows else None,
+            {app: usage.memory for app, usage in apps.items()},
+            vm.memory,
         ),
         _stacked_chart(
-            "disk_io", "Disk I/O", "bytes_per_second", None, slots.count, app_io, vm_io
+            "disk_io",
+            "Disk I/O",
+            "bytes_per_second",
+            None,
+            {app: usage.disk_io for app, usage in apps.items()},
+            vm.disk_io,
         ),
-        network_chart(slots.count, vm_indices, vm_rows),
-        load_chart(slots.count, vm_indices, vm_rows).model_copy(
-            update={"note": LOAD_NOTE}
-        ),
+        network_chart(slots, rows),
+        load_chart(slots, rows, LOAD_NOTE),
     ]
-    return build_history(range_key, slots, bool(vm_rows), charts)
+    return build_history(slots, bool(rows), charts)

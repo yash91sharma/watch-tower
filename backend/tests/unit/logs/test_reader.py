@@ -133,6 +133,23 @@ async def test_counts_the_lines_and_saves_the_closed_minutes(
     assert rows["app", at(0)].lines == 2
 
 
+async def test_a_restart_in_a_minute_keeps_the_saved_counts(
+    db_engine: Engine, docker: FakeDocker, inventory: Inventory, clock: FakeClock
+) -> None:
+    """Two readers save the same minute, as when WT restarts in it: WT adds the counts."""
+    docker.log_lines["app"] = [log(10, "ERROR: db down")]
+    before = LogReader(db_engine, inventory, lambda: docker)
+    clock.set(at(30))
+    after = LogReader(db_engine, inventory, lambda: docker)
+    await collect_at(before, clock, 65)
+    docker.log_lines["app"] = [log(40, "WARN slow"), log(50, "INFO ok")]
+
+    await collect_at(after, clock, 65)
+
+    row = samples(db_engine)["app", at(0)]
+    assert (row.lines, row.warnings, row.errors) == (3, 1, 1)
+
+
 async def test_no_old_lines_at_start(
     db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
 ) -> None:

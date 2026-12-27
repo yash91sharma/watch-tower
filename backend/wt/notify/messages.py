@@ -2,18 +2,17 @@
 
 from dataclasses import dataclass
 from typing import Annotated, Literal
-from urllib.parse import quote
 
 from pydantic import (
     AfterValidator,
     BaseModel,
-    BeforeValidator,
     ConfigDict,
     StringConstraints,
 )
 
-from wt.config import minutes_label
+from wt.config import StripText, minutes_label
 from wt.db.models import EventKind, Severity, SummaryStatus
+from wt.docker.parse import container_path
 from wt.health.state import Crash
 
 MAX_BODY = 500
@@ -38,10 +37,6 @@ _PROBLEMS = {
 }
 
 
-def strip_text(value: object) -> object:
-    return value.strip() if isinstance(value, str) else value
-
-
 def push_path(value: str) -> str:
     """Validate a relative WT path for a notification click."""
     if (
@@ -54,12 +49,10 @@ def push_path(value: str) -> str:
     return value
 
 
-PushTitle = Annotated[
-    str, BeforeValidator(strip_text), StringConstraints(min_length=1, max_length=120)
-]
+PushTitle = Annotated[str, StripText, StringConstraints(min_length=1, max_length=120)]
 PushBody = Annotated[
     str,
-    BeforeValidator(strip_text),
+    StripText,
     StringConstraints(min_length=1, max_length=MAX_BODY),
 ]
 PushPath = Annotated[str, AfterValidator(push_path)]
@@ -111,7 +104,7 @@ def update_message(update: UpdateInfo) -> Message:
         [update],
         title=f"Update: {update.name} {update.from_version} -> {update.to_version}",
         body=body,
-        path=f"/containers/{quote(update.name, safe='')}",
+        path=container_path(update.name),
     )
 
 
@@ -140,7 +133,7 @@ def health_message(name: str, kind: EventKind, detail: str | None = None) -> Mes
     return Message(
         title=text,
         body=_short(detail or text),
-        path=f"/containers/{quote(name, safe='')}",
+        path=container_path(name),
         priority="high" if kind in _PROBLEMS else "default",
     )
 
@@ -159,7 +152,7 @@ def resource_alert_message(
     container_name: str | None = None,
 ) -> Message:
     """Notification message for an opened VM or container resource alert."""
-    path = f"/containers/{quote(container_name, safe='')}" if container_name else "/"
+    path = container_path(container_name) if container_name else "/"
     return Message(
         title=title,
         body=_short(body),

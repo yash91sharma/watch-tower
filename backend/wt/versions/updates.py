@@ -6,7 +6,7 @@ The check run plans the rows that need new notes, gets the summary, and saves th
 API and the update notifications read the current row of a container.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 
 from sqlalchemy import Engine
@@ -14,7 +14,7 @@ from sqlmodel import Session, col, select
 
 from wt.db.models import Container, RepoCache, SummaryStatus, Update
 from wt.llm.summary import SummaryResult
-from wt.versions.cache import cache_key, cached_releases, status_caches
+from wt.versions.cache import cache_key, load_releases, status_caches
 from wt.versions.rules import (
     Status,
     container_status,
@@ -75,75 +75,97 @@ class UpdatePlan:
     notes: str
 
 
+@dataclass(frozen=True)
+class _NewVersion:
+    """A container with a newer version."""
+
+    container_id: int
+    name: str
+    running: str
+    latest: str
+    # The GitHub repo. None for Docker Hub: it has no release notes.
+    github_repo: str | None
+
+
+def _new_version(row: Container, cache: RepoCache | None) -> _NewVersion | None:
+    if (
+        row.id is None
+        or row.tag is None
+        or row.release_source is None
+        or cache is None
+        or container_status(row.tag, row.release_source, cache) is not Status.UPDATE
+    ):
+        return None
+    is_github = parse_source(row.release_source).kind is SourceKind.GITHUB
+    return _NewVersion(
+        container_id=row.id,
+        name=row.name,
+        running=row.tag,
+        latest=cache.latest_tag or "",
+        github_repo=cache.repo if is_github else None,
+    )
+
+
+def _saved_updates(
+    session: Session, container_ids: Collection[int]
+) -> dict[tuple[int, str], Update]:
+    """The update rows of these containers, by container id and new version."""
+    rows = session.exec(
+        select(Update).where(col(Update.container_id).in_(container_ids))
+    )
+    return {(row.container_id, row.to_version): row for row in rows}
+
+
+def _is_done(saved: Update | None, new: _NewVersion, llm_enabled: bool) -> bool:
+    """True if the row has the notes since the running version, and a summary if WT can
+    get one.
+    """
+    if saved is None or saved.from_version != new.running:
+        return False
+    has_summary = saved.summary_status is SummaryStatus.OK
+    return has_summary or not llm_enabled or not saved.release_notes
+
+
 def plan_updates(
     engine: Engine, rows: list[Container], *, llm_enabled: bool = False
 ) -> list[UpdatePlan]:
     """The updates that need notes or a retried LLM summary."""
     with Session(engine) as session:
         caches = status_caches(session)
-        candidates = [
-            (
-                row.id,
-                row.name,
-                row.tag,
-                key,
-                cache.latest_tag or "",
-                parse_source(row.release_source or "").kind,
-            )
+        found = [
+            new
             for row in rows
-            if (key := cache_key(row.release_source, row.tag))
-            and (cache := caches.get(key)) is not None
-            and row.id is not None
-            and row.tag is not None
-            and container_status(row.tag, row.release_source, cache) is Status.UPDATE
-        ]
-        if not candidates:
-            return []
-
-        existing_map = {
-            (upd.container_id, upd.to_version): upd
-            for upd in session.exec(
-                select(Update).where(
-                    col(Update.container_id).in_([cid for cid, *_ in candidates])
+            if (
+                new := _new_version(
+                    row, caches.get(cache_key(row.release_source, row.tag))
                 )
-            ).all()
-        }
-        needing = [
-            item
-            for item in candidates
-            if (existing := existing_map.get((item[0], item[4]))) is None
-            or existing.from_version != item[2]
-            or (
-                llm_enabled
-                and existing.summary_status is not SummaryStatus.OK
-                and bool(existing.release_notes)
             )
         ]
-        github_keys = {item[3] for item in needing if item[5] is SourceKind.GITHUB}
-        releases_by_repo = (
-            {
-                full.repo: cached_releases(full)
-                for full in session.exec(
-                    select(RepoCache)
-                    .where(col(RepoCache.repo).in_(github_keys))
-                    .execution_options(populate_existing=True)
-                ).all()
-            }
-            if github_keys
-            else {}
+        if not found:
+            return []
+        saved = _saved_updates(session, [new.container_id for new in found])
+        needed = [
+            new
+            for new in found
+            if not _is_done(saved.get((new.container_id, new.latest)), new, llm_enabled)
+        ]
+        releases = load_releases(
+            session, {new.github_repo for new in needed if new.github_repo}
         )
-        return [
-            UpdatePlan(
-                cid,
-                name,
-                tag,
-                latest,
-                join_notes(release_range(releases_by_repo[key], tag, latest))
-                if kind is SourceKind.GITHUB
-                else "",
+    return [
+        UpdatePlan(
+            container_id=new.container_id,
+            container_name=new.name,
+            from_version=new.running,
+            to_version=new.latest,
+            notes=join_notes(
+                release_range(releases[new.github_repo], new.running, new.latest)
             )
-            for cid, name, tag, key, latest, kind in needing
-        ]
+            if new.github_repo
+            else "",
+        )
+        for new in needed
+    ]
 
 
 def save_updates(
@@ -155,40 +177,24 @@ def save_updates(
     """
     batch = list(items)
     with Session(engine) as session:
-        existing_map = {
-            (upd.container_id, upd.to_version): upd
-            for upd in session.exec(
-                select(Update).where(
-                    col(Update.container_id).in_(
-                        [plan.container_id for plan, _ in batch]
-                    )
-                )
-            ).all()
-        }
+        saved = _saved_updates(session, [plan.container_id for plan, _ in batch])
         latest = {plan.container_id: plan.to_version for plan, _ in batch}
-        for (container_id, to_version), old in existing_map.items():
+        for (container_id, to_version), old in saved.items():
             if latest[container_id] != to_version:
                 session.delete(old)
         for plan, summary in batch:
-            row = existing_map.get((plan.container_id, plan.to_version))
-            if row is None:
-                session.add(
-                    Update(
-                        container_id=plan.container_id,
-                        from_version=plan.from_version,
-                        to_version=plan.to_version,
-                        severity=summary.severity,
-                        summary=summary.summary,
-                        summary_status=summary.status,
-                        severity_reason=summary.reason,
-                        release_notes=plan.notes,
-                    )
-                )
-            else:
-                row.from_version = plan.from_version
-                row.release_notes = plan.notes
-                row.severity = summary.severity
-                row.summary = summary.summary
-                row.summary_status = summary.status
-                row.severity_reason = summary.reason
+            row = saved.get((plan.container_id, plan.to_version)) or Update(
+                container_id=plan.container_id,
+                from_version=plan.from_version,
+                to_version=plan.to_version,
+                severity=summary.severity,
+                release_notes=plan.notes,
+            )
+            row.from_version = plan.from_version
+            row.release_notes = plan.notes
+            row.severity = summary.severity
+            row.summary = summary.summary
+            row.summary_status = summary.status
+            row.severity_reason = summary.reason
+            session.add(row)
         session.commit()

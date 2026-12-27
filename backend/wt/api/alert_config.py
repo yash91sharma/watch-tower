@@ -62,9 +62,7 @@ class AlertConfigOut(AlertConfigIn):
 
 
 def alert_config_out(row: Container, settings: Settings) -> AlertConfigOut:
-    values = AlertConfigIn.model_validate(
-        {key: getattr(row, key) for key in AlertConfigIn.model_fields}
-    )
+    values = AlertConfigIn.model_validate(row, from_attributes=True)
     rules = traffic_rules(settings.traffic_alert_preset)
     if rules is None:
         off = "Default (off)"
@@ -99,7 +97,6 @@ def put_alert_config(name: str, body: AlertConfigIn, ctx: Ctx) -> AlertConfigOut
     """Save the alert settings. The alert monitor uses them at its next minute."""
     with Session(ctx.engine) as session:
         row = get_container(session, name)
-        for key in AlertConfigIn.model_fields:
-            setattr(row, key, getattr(body, key))
+        row.sqlmodel_update(body)
         session.commit()
         return alert_config_out(row, load_settings(ctx.engine))

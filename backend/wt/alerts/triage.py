@@ -15,7 +15,7 @@ from pydantic import SecretStr
 
 from wt.config import Settings
 from wt.docker.types import ContainerNotFoundError, DockerApi, DockerUnavailableError
-from wt.llm.client import complete_push, complete_triage
+from wt.llm.client import complete_push, complete_triage, llm_target
 from wt.logs.levels import is_error, line_level
 
 MAX_LOG_LINES = 40
@@ -50,21 +50,6 @@ Give a JSON object with these fields in order:
 - cause: One short phrase with the likely cause.
 - message: One clear sentence in ASD-STE100 Simplified Technical English (max 180 chars). \
 Give the app, what happened and the likely cause if the data shows it."""
-
-
-@dataclass(frozen=True)
-class LlmTarget:
-    """The LLM that writes the texts."""
-
-    url: str
-    model: str
-
-
-def llm_target(settings: Settings) -> LlmTarget | None:
-    """The LLM to ask, or None when no LLM is set."""
-    if not (settings.llm_url and settings.llm_model):
-        return None
-    return LlmTarget(url=settings.llm_url, model=settings.llm_model)
 
 
 async def fetch_container_logs(

@@ -1,4 +1,4 @@
-"""Tests for wt.crypto: AES-256-GCM encryption at rest with WT_SECRET_KEY."""
+"""Tests for wt.crypto and wt.reseal: encryption at rest with WT_SECRET_KEY."""
 
 import base64
 import hashlib
@@ -11,6 +11,7 @@ from sqlmodel import Session
 
 from wt import clock, crypto
 from wt.db.models import Admin, PushSubscription, Setting
+from wt.reseal import reseal_secrets
 
 STRONG_KEY = SecretStr("a" * 32)
 OTHER_KEY = SecretStr("b" * 32)
@@ -90,7 +91,7 @@ def test_open_encrypted_secret_rejects_bad_key_and_corrupt_payload() -> None:
 def test_reseal_warns_when_secret_key_unset(
     db_engine: Engine, caplog: pytest.LogCaptureFixture
 ) -> None:
-    assert crypto.reseal_secrets(db_engine, None) == 0
+    assert reseal_secrets(db_engine, None) == 0
     assert "WT_SECRET_KEY is not set" in caplog.text
     assert "openssl rand -base64 32" in caplog.text
 
@@ -129,9 +130,9 @@ def test_reseal_upgrades_plaintext_v1_and_v2_rows_to_v3(db_engine: Engine) -> No
         )
         session.commit()
 
-    assert crypto.reseal_secrets(db_engine, STRONG_KEY) == 3
+    assert reseal_secrets(db_engine, STRONG_KEY) == 3
     # Second run is a no-op.
-    assert crypto.reseal_secrets(db_engine, STRONG_KEY) == 0
+    assert reseal_secrets(db_engine, STRONG_KEY) == 0
 
     with Session(db_engine) as session:
         admin = session.get(Admin, 1)
@@ -160,7 +161,7 @@ def test_reseal_upgrades_plaintext_v1_and_v2_rows_to_v3(db_engine: Engine) -> No
 def test_reseal_logs_error_on_wrong_key_and_handles_empty_db(
     db_engine: Engine, caplog: pytest.LogCaptureFixture
 ) -> None:
-    assert crypto.reseal_secrets(db_engine, STRONG_KEY) == 0
+    assert reseal_secrets(db_engine, STRONG_KEY) == 0
 
     with Session(db_engine) as session:
         session.add(
@@ -173,5 +174,5 @@ def test_reseal_logs_error_on_wrong_key_and_handles_empty_db(
         )
         session.commit()
 
-    assert crypto.reseal_secrets(db_engine, OTHER_KEY) == 0
+    assert reseal_secrets(db_engine, OTHER_KEY) == 0
     assert "Cannot re-seal stored secrets" in caplog.text

@@ -16,12 +16,13 @@ from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy import Engine
-from sqlmodel import Session, select
+from sqlmodel import Session
 
 from wt import clock
 from wt.bus import Bus, Topic
-from wt.db import LOCAL_HOST_ID
-from wt.db.models import Container, ContainerSample, MetricTier, VmSample
+from wt.db import local_containers
+from wt.db.models import ContainerSample, MetricTier, VmSample
+from wt.db.samples import minute_start, upsert_samples
 from wt.docker.inventory import Inventory
 from wt.docker.types import (
     ContainerNotFoundError,
@@ -33,8 +34,7 @@ from wt.metrics.calc import ContainerValues, container_values, total
 from wt.metrics.store import (
     Network,
     container_average,
-    roll_up_session,
-    upsert_samples,
+    roll_up_metrics,
     vm_average,
 )
 from wt.metrics.vm import VmCounters, VmReadError, VmValues, read_vm, vm_values
@@ -104,7 +104,7 @@ class Sampler:
     async def poll(self, docker: DockerApi) -> bool:
         """Get all values once. False if Docker is not available (the VM values stay)."""
         now = clock.now()
-        start = now.replace(second=0, microsecond=0)
+        start = minute_start(now)
         if self._minute is not None and self._minute.start != start:
             await asyncio.to_thread(_save, self._engine, self._minute, start)
             self._bus.publish(Topic.METRICS, {"kind": "history"})
@@ -203,25 +203,17 @@ def _save(engine: Engine, minute: _Minute, now: datetime) -> None:
                 [vm_average(minute.vm, minute.net, MetricTier.MINUTE, minute.start)],
             )
         if minute.containers:
-            id_by_name = {
-                name: cid
-                for name, cid in session.exec(
-                    select(Container.name, Container.id).where(
-                        Container.host_id == LOCAL_HOST_ID
-                    )
-                ).all()
-                if cid is not None
-            }
+            ids = {row.name: row.id for row in local_containers(session)}
             upsert_samples(
                 session,
                 ContainerSample,
                 [
                     container_average(
-                        id_by_name[name], polls, MetricTier.MINUTE, minute.start
+                        container_id, polls, MetricTier.MINUTE, minute.start
                     )
                     for name, polls in minute.containers.items()
-                    if name in id_by_name
+                    if (container_id := ids.get(name)) is not None
                 ],
             )
-        roll_up_session(session, now)
+        roll_up_metrics(session, now)
         session.commit()

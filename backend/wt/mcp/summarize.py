@@ -13,10 +13,10 @@ from sqlmodel import Session, col
 
 from wt.db import LOCAL_HOST_ID
 from wt.db.models import Container, ContainerSample, VmSample
-from wt.metrics.calc import disk_io_bps
-from wt.metrics.history import RangeKey, TimeSlots
+from wt.db.samples import select_samples
+from wt.metrics.calc import disk_io_bps, percent, total
+from wt.metrics.history import RangeKey, TimeSlots, vm_rows
 from wt.metrics.labels import bytes_label, rate_label
-from wt.metrics.store import select_samples
 
 TOP_APPS_LIMIT = 5
 
@@ -63,18 +63,11 @@ def summarize_series(
     )
 
 
-def _stats_dict(stats: MetricStats | None) -> dict[str, Any] | None:
+def _stats(
+    points: Sequence[tuple[datetime, float | None]], *, decimals: int = 1
+) -> dict[str, Any] | None:
+    stats = summarize_series(points, decimals=decimals)
     return None if stats is None else stats.model_dump()
-
-
-def _pct(part: int, whole: int) -> float | None:
-    return (part / whole * 100.0) if whole > 0 else None
-
-
-def _net_total(rx: float | None, tx: float | None) -> float | None:
-    if rx is None and tx is None:
-        return None
-    return (rx or 0.0) + (tx or 0.0)
 
 
 def _avg_max(values: Iterable[float | None]) -> tuple[float, float] | None:
@@ -90,6 +83,31 @@ def _avg_max(values: Iterable[float | None]) -> tuple[float, float] | None:
             peak = val
         count += 1
     return (total_val / count, peak) if count else None
+
+
+def _avg_max_labels(values: Iterable[float | None]) -> tuple[str, str]:
+    """The average and the maximum rate. "-" with no values."""
+    result = _avg_max(values)
+    if result is None:
+        return "-", "-"
+    average, peak = result
+    return rate_label(round(average, 1)), rate_label(round(peak, 1))
+
+
+def _io_labels(rows: Sequence[VmSample] | Sequence[ContainerSample]) -> dict[str, str]:
+    """The disk I/O and the network of the range."""
+    disk_avg, disk_max = _avg_max_labels(
+        disk_io_bps(row.disk_read_bps, row.disk_write_bps) for row in rows
+    )
+    network_avg, network_max = _avg_max_labels(
+        total((row.net_rx_bps, row.net_tx_bps)) for row in rows
+    )
+    return {
+        "disk_io_avg": disk_avg,
+        "disk_io_max": disk_max,
+        "network_avg": network_avg,
+        "network_max": network_max,
+    }
 
 
 def _top_apps_in_range(
@@ -166,11 +184,7 @@ def _top_apps_in_range(
 def summarize_vm_range(session: Session, range_key: RangeKey) -> dict[str, Any]:
     """Summarize VM resource metrics and top apps across `range_key`."""
     slots = TimeSlots(range_key)
-    rows = session.exec(
-        select_samples(VmSample, slots.tier, slots.start, slots.end).where(
-            VmSample.host_id == LOCAL_HOST_ID
-        )
-    ).all()
+    rows = vm_rows(session, slots)
     if not rows:
         return {
             "scope": "vm",
@@ -182,8 +196,6 @@ def summarize_vm_range(session: Session, range_key: RangeKey) -> dict[str, Any]:
             "top_apps_by_memory": [],
         }
     latest = rows[-1]
-    disk_io = _avg_max(disk_io_bps(r.disk_read_bps, r.disk_write_bps) for r in rows)
-    net_io = _avg_max(_net_total(r.net_rx_bps, r.net_tx_bps) for r in rows)
     top_cpu, top_mem = _top_apps_in_range(session, slots)
     return {
         "scope": "vm",
@@ -191,36 +203,23 @@ def summarize_vm_range(session: Session, range_key: RangeKey) -> dict[str, Any]:
         "tier": slots.tier.value,
         "sample_count": len(rows),
         "summary": {
-            "cpu_percent": _stats_dict(
-                summarize_series([(r.time, r.cpu_percent) for r in rows])
-            ),
-            "memory_percent": _stats_dict(
-                summarize_series(
-                    [(r.time, _pct(r.mem_used, r.mem_total)) for r in rows]
-                )
+            "cpu_percent": _stats([(r.time, r.cpu_percent) for r in rows]),
+            "memory_percent": _stats(
+                [(r.time, percent(r.mem_used, r.mem_total)) for r in rows]
             ),
             "memory_latest": f"{bytes_label(latest.mem_used)} / {bytes_label(latest.mem_total)}",
-            "load_5": _stats_dict(
-                summarize_series([(r.time, r.load_5) for r in rows], decimals=2)
+            "load_5": _stats([(r.time, r.load_5) for r in rows], decimals=2),
+            "disk_percent": _stats(
+                [(r.time, percent(r.disk_used, r.disk_total)) for r in rows]
             ),
-            "disk_percent": _stats_dict(
-                summarize_series(
-                    [(r.time, _pct(r.disk_used, r.disk_total)) for r in rows]
-                )
+            "swap_percent": _stats(
+                [
+                    (r.time, percent(r.swap_used, r.swap_total))
+                    for r in rows
+                    if r.swap_total > 0
+                ]
             ),
-            "swap_percent": _stats_dict(
-                summarize_series(
-                    [
-                        (r.time, _pct(r.swap_used, r.swap_total))
-                        for r in rows
-                        if r.swap_total > 0
-                    ]
-                )
-            ),
-            "disk_io_avg": rate_label(round(disk_io[0], 1)) if disk_io else "-",
-            "disk_io_max": rate_label(round(disk_io[1], 1)) if disk_io else "-",
-            "network_avg": rate_label(round(net_io[0], 1)) if net_io else "-",
-            "network_max": rate_label(round(net_io[1], 1)) if net_io else "-",
+            **_io_labels(rows),
         },
         "top_apps_by_cpu": top_cpu,
         "top_apps_by_memory": top_mem,
@@ -248,8 +247,6 @@ def summarize_container_range(
         }
     latest = rows[-1]
     mem_vals = [r.mem_used for r in rows]
-    disk_io = _avg_max(disk_io_bps(r.disk_read_bps, r.disk_write_bps) for r in rows)
-    net_io = _avg_max(_net_total(r.net_rx_bps, r.net_tx_bps) for r in rows)
     return {
         "scope": "container",
         "container": name,
@@ -257,9 +254,7 @@ def summarize_container_range(
         "tier": slots.tier.value,
         "sample_count": len(rows),
         "summary": {
-            "cpu_percent": _stats_dict(
-                summarize_series([(r.time, r.cpu_percent) for r in rows])
-            ),
+            "cpu_percent": _stats([(r.time, r.cpu_percent) for r in rows]),
             "memory_min": bytes_label(min(mem_vals)),
             "memory_avg": bytes_label(round(sum(mem_vals) / len(mem_vals))),
             "memory_max": bytes_label(max(mem_vals)),
@@ -267,10 +262,7 @@ def summarize_container_range(
             "memory_limit": bytes_label(latest.mem_limit)
             if latest.mem_limit > 0
             else "-",
-            "disk_io_avg": rate_label(round(disk_io[0], 1)) if disk_io else "-",
-            "disk_io_max": rate_label(round(disk_io[1], 1)) if disk_io else "-",
-            "network_avg": rate_label(round(net_io[0], 1)) if net_io else "-",
-            "network_max": rate_label(round(net_io[1], 1)) if net_io else "-",
+            **_io_labels(rows),
         },
     }
 

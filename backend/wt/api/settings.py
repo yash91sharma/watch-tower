@@ -24,7 +24,12 @@ from wt.config import (
     save_settings,
 )
 from wt.context import AppContext
-from wt.llm.client import LlmConnectionError, check_connection, https_error
+from wt.llm.client import (
+    LlmConnectionError,
+    check_connection,
+    https_error,
+    llm_target,
+)
 from wt.net import is_safe_outbound_url
 
 router = APIRouter(prefix="/settings", tags=["settings"])
@@ -81,6 +86,7 @@ def _preset_label(key: str) -> str:
 def settings_summary(values: Settings, secrets: SecretState) -> SettingsSummaryOut:
     """The summary of each Settings section, for example "Uptime every 6 h · Crash alert on"."""
     crash = "on" if values.crash_alert else "off"
+    target = llm_target(values)
     backup = [secrets.github_token, secrets.push_token, secrets.secret_key]
     return SettingsSummaryOut(
         alerts=(
@@ -95,7 +101,7 @@ def settings_summary(values: Settings, secrets: SecretState) -> SettingsSummaryO
             f"Updates every {values.check_interval_hours} h"
             f" · Metrics every {values.metrics_interval_seconds} s"
         ),
-        llm=values.llm_model if values.llm_url and values.llm_model else "Not set",
+        llm=target.model if target else "Not set",
         backup=f"{backup.count('set')} of {len(backup)} secrets set",
     )
 

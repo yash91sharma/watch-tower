@@ -108,14 +108,7 @@ def export_config(ctx: Ctx, response: Response) -> ConfigFile:
         format_version=FORMAT_VERSION,
         settings=settings,
         containers=[
-            ContainerConfig.model_validate(
-                {
-                    "name": row.name,
-                    "release_source": row.release_source,
-                    "source_confirmed": row.source_confirmed,
-                    **{key: getattr(row, key) for key in _APP_FIELDS},
-                }
-            )
+            ContainerConfig.model_validate(row, from_attributes=True)
             for row in rows
             if ctx.inventory.get(row.name) is not None or _has_admin_values(row)
         ],
@@ -205,11 +198,7 @@ def import_config(
             row = known.get(item.name) or Container(
                 host_id=LOCAL_HOST_ID, name=item.name
             )
-            row.release_source = item.release_source
-            row.source_confirmed = item.source_confirmed
-            for key in _APP_FIELDS:
-                setattr(row, key, getattr(item, key))
-            session.add(row)
+            session.add(row.sqlmodel_update(item))
         session.commit()
     ctx.bus.publish(Topic.SETTINGS)
     return result

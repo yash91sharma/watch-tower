@@ -244,3 +244,19 @@ async def test_the_tiles_with_only_error_lines(
     assert (tiles["slowest"]["value_label"], tiles["slowest"]["path"]) == ("-", None)
     assert tiles["error_lines"]["app_label"] == "wiki: 7"
     assert traffic["least_used_label"] is None
+
+
+async def test_the_error_lines_tile_with_no_error_lines(
+    user_client: httpx.AsyncClient, ctx: AppContext
+) -> None:
+    quarter = END.replace(minute=0) - timedelta(minutes=15)
+    add(ctx, "wiki", MetricTier.QUARTER, quarter, requests=7)
+
+    traffic = (await get(user_client, "/api/metrics/overview"))["traffic"]
+
+    tiles = {tile["key"]: tile for tile in traffic["tiles"]}
+    assert tiles["error_lines"]["value_label"] == "0"
+    assert (tiles["error_lines"]["app_label"], tiles["error_lines"]["path"]) == (
+        None,
+        None,
+    )

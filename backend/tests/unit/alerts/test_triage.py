@@ -15,12 +15,10 @@ from wt.alerts.triage import (
     MAX_MESSAGE_CHARS,
     AlertText,
     HealthFacts,
-    LlmTarget,
     build_health_messages,
     build_push_messages,
     fetch_container_logs,
     health_summary,
-    llm_target,
     pick_log_lines,
     push_text,
     trim_logs,
@@ -69,12 +67,6 @@ def resolve(monkeypatch: pytest.MonkeyPatch) -> None:
 def llm_reply(content: dict[str, object] | str) -> httpx.Response:
     text = content if isinstance(content, str) else json.dumps(content)
     return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
-
-
-def test_llm_target_needs_only_the_url_and_the_model() -> None:
-    assert llm_target(Settings()) is None
-    assert llm_target(Settings(llm_url=LLM_URL)) is None
-    assert llm_target(SETTINGS) == LlmTarget(url=LLM_URL, model="qwen3:4b")
 
 
 def test_trim_logs_keeps_the_first_lines_and_caps_a_long_line() -> None:

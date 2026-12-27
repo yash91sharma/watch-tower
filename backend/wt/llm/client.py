@@ -9,21 +9,21 @@ import asyncio
 import logging
 import re
 import time
+from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
 import httpx
 from pydantic import (
     BaseModel,
-    BeforeValidator,
     SecretStr,
     StringConstraints,
     ValidationError,
 )
 
 from wt import clock
+from wt.config import Settings, StripText
 from wt.db.models import Severity
 from wt.net import is_safe_outbound_url, safe_async_client
-from wt.notify.messages import strip_text
 
 log = logging.getLogger(__name__)
 
@@ -89,9 +89,7 @@ TEST_MESSAGES = [
 ]
 
 
-NonEmptyText = Annotated[
-    str, BeforeValidator(strip_text), StringConstraints(min_length=1)
-]
+NonEmptyText = Annotated[str, StripText, StringConstraints(min_length=1)]
 
 
 class LlmReply(BaseModel):
@@ -119,6 +117,51 @@ class PushReply(BaseModel):
 
 class _TestReply(BaseModel):
     status: Literal["ok"]
+
+
+@dataclass(frozen=True)
+class LlmTarget:
+    """The LLM that writes the texts."""
+
+    url: str
+    model: str
+
+
+def llm_target(settings: Settings) -> LlmTarget | None:
+    """The LLM to ask, or None when no LLM is set."""
+    if not (settings.llm_url and settings.llm_model):
+        return None
+    return LlmTarget(url=settings.llm_url, model=settings.llm_model)
+
+
+@dataclass(frozen=True)
+class _Request[T: BaseModel]:
+    """One kind of LLM request: the reply that WT wants, and the limits."""
+
+    reply: type[T]
+    response_format: dict[str, Any]
+    timeout: int
+    max_tokens: int
+    max_retries: int
+
+
+_SUMMARY_REQUEST = _Request(
+    LlmReply, RESPONSE_FORMAT, TIMEOUT_SECONDS, MAX_TOKENS, MAX_RETRIES
+)
+_TRIAGE_REQUEST = _Request(
+    TriageReply,
+    TRIAGE_RESPONSE_FORMAT,
+    TRIAGE_TIMEOUT_SECONDS,
+    TRIAGE_MAX_TOKENS,
+    max_retries=0,
+)
+_PUSH_REQUEST = _Request(
+    PushReply,
+    PUSH_RESPONSE_FORMAT,
+    TRIAGE_TIMEOUT_SECONDS,
+    TRIAGE_MAX_TOKENS,
+    max_retries=0,
+)
 
 
 class LlmConnectionError(Exception):
@@ -186,17 +229,12 @@ def _extract_choice(response: httpx.Response) -> tuple[str, str | None]:
 
 
 async def _complete_json[T: BaseModel](
-    *,
+    request: _Request[T],
     url: str,
     model: str,
     messages: list[dict[str, str]],
     api_key: SecretStr | None,
     docker_host: str | None,
-    response_format: dict[str, Any],
-    reply_model: type[T],
-    timeout: int,
-    max_tokens: int,
-    max_retries: int,
 ) -> T | None:
     """Send one structured JSON completion request with optional retry on transient errors."""
     error_message = await _url_error(url, api_key, docker_host)
@@ -204,15 +242,15 @@ async def _complete_json[T: BaseModel](
         log.warning("Blocked the LLM URL: %s", error_message)
         return None
     headers = _headers(api_key)
-    body = _chat_body(model, messages, max_tokens, response_format)
-    async with _http_client(timeout, docker_host) as client:
-        for attempt in range(max_retries + 1):
+    body = _chat_body(model, messages, request.max_tokens, request.response_format)
+    async with _http_client(request.timeout, docker_host) as client:
+        for attempt in range(request.max_retries + 1):
             try:
                 response = await client.post(
                     f"{url}/v1/chat/completions", json=body, headers=headers
                 )
                 if response.status_code in RETRYABLE_STATUS_CODES:
-                    if attempt < max_retries:
+                    if attempt < request.max_retries:
                         await clock.sleep(RETRY_DELAY_SECONDS)
                         continue
                     log.warning("LLM request failed: HTTP %s", response.status_code)
@@ -220,11 +258,12 @@ async def _complete_json[T: BaseModel](
                 response.raise_for_status()
                 content, finish_reason = _extract_choice(response)
                 try:
-                    return reply_model.model_validate_json(content)
+                    return request.reply.model_validate_json(content)
                 except ValidationError:
                     if finish_reason == "length":
                         log.warning(
-                            "LLM reply was cut off at max_tokens (%s)", max_tokens
+                            "LLM reply was cut off at max_tokens (%s)",
+                            request.max_tokens,
                         )
                     else:
                         log.warning(
@@ -232,7 +271,7 @@ async def _complete_json[T: BaseModel](
                         )
                     return None
             except httpx.TransportError as error:
-                if attempt < max_retries:
+                if attempt < request.max_retries:
                     await clock.sleep(RETRY_DELAY_SECONDS)
                     continue
                 log.warning("LLM request failed: %s", type(error).__name__)
@@ -257,16 +296,7 @@ async def complete(
 ) -> LlmReply | None:
     """Ask the LLM for an update summary. Retry transient errors once after 5 s."""
     reply = await _complete_json(
-        url=url,
-        model=model,
-        messages=messages,
-        api_key=api_key,
-        docker_host=docker_host,
-        response_format=RESPONSE_FORMAT,
-        reply_model=LlmReply,
-        timeout=TIMEOUT_SECONDS,
-        max_tokens=MAX_TOKENS,
-        max_retries=MAX_RETRIES,
+        _SUMMARY_REQUEST, url, model, messages, api_key, docker_host
     )
     if reply is not None:
         log.debug("LLM severity %s: %s", reply.severity.value, reply.reason)
@@ -282,16 +312,7 @@ async def complete_triage(
 ) -> TriageReply | None:
     """Ask the LLM for a 1-line anomaly triage (15 s timeout, no retry)."""
     return await _complete_json(
-        url=url,
-        model=model,
-        messages=messages,
-        api_key=api_key,
-        docker_host=docker_host,
-        response_format=TRIAGE_RESPONSE_FORMAT,
-        reply_model=TriageReply,
-        timeout=TRIAGE_TIMEOUT_SECONDS,
-        max_tokens=TRIAGE_MAX_TOKENS,
-        max_retries=0,
+        _TRIAGE_REQUEST, url, model, messages, api_key, docker_host
     )
 
 
@@ -304,16 +325,7 @@ async def complete_push(
 ) -> PushReply | None:
     """Ask the LLM for the text of an alert push (15 s timeout, no retry)."""
     return await _complete_json(
-        url=url,
-        model=model,
-        messages=messages,
-        api_key=api_key,
-        docker_host=docker_host,
-        response_format=PUSH_RESPONSE_FORMAT,
-        reply_model=PushReply,
-        timeout=TRIAGE_TIMEOUT_SECONDS,
-        max_tokens=TRIAGE_MAX_TOKENS,
-        max_retries=0,
+        _PUSH_REQUEST, url, model, messages, api_key, docker_host
     )
 
 

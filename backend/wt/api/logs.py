@@ -2,8 +2,8 @@
 
 import asyncio
 import json
-from collections.abc import AsyncGenerator
-from contextlib import aclosing
+from collections.abc import AsyncGenerator, Generator
+from contextlib import aclosing, contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
@@ -110,65 +110,77 @@ async def container_logs(
         # there is no slot to free.
         if len(ctx.active_log_streams) >= MAX_LOG_STREAMS:
             # Other streams took the last slots after the check above.
-            yield f"event: error\ndata: {json.dumps(TOO_MANY_STREAMS)}\n\n".encode()
+            yield _error_event(TOO_MANY_STREAMS)
             return
         slot = object()
         ctx.active_log_streams.add(slot)
         reader = RecordReader()
         try:
-            with ctx.bus.subscribe([Topic.AUTH]) as auth_sub:
-                async with aclosing(
-                    _log_lines(ctx, live, tail, since, follow, until)
-                ) as lines:
-                    next_line: asyncio.Task[LogLine] = asyncio.create_task(
-                        _next_line(lines)
-                    )
-                    next_auth = asyncio.create_task(auth_sub.get())
-                    tick = asyncio.create_task(clock.sleep(SESSION_CHECK_SECONDS))
-                    try:
-                        while True:
-                            done, _ = await asyncio.wait(
-                                {next_line, next_auth, tick},
-                                return_when=asyncio.FIRST_COMPLETED,
-                            )
-                            if next_line in done:
-                                try:
-                                    line = next_line.result()
-                                except StopAsyncIteration:
-                                    return
-                                except (
-                                    DockerUnavailableError,
-                                    ContainerNotFoundError,
-                                ) as error:
-                                    yield (
-                                        f"event: error\ndata: {json.dumps(str(error))}\n\n"
-                                    ).encode()
-                                    return
-                                yield (
-                                    b"data: "
-                                    + _LOG_RECORD.dump_json(reader.read(line))
-                                    + b"\n\n"
-                                )
-                                next_line = asyncio.create_task(_next_line(lines))
-                            if next_auth in done:
-                                message = next_auth.result()
-                                next_auth = asyncio.create_task(auth_sub.get())
-                                if is_revoked(message, token_hash):
-                                    return
-                            if tick in done:
-                                if not await session_is_valid(
-                                    ctx.engine, browser_hash, token_hash
-                                ):
-                                    return
-                                tick = asyncio.create_task(
-                                    clock.sleep(SESSION_CHECK_SECONDS)
-                                )
-                    finally:
-                        await cancel_tasks(next_line, next_auth, tick)
+            async with (
+                aclosing(_log_lines(ctx, live, tail, since, follow, until)) as lines,
+                aclosing(
+                    _until_logout(ctx, lines, browser_hash, token_hash)
+                ) as allowed_lines,
+            ):
+                async for line in allowed_lines:
+                    record = _LOG_RECORD.dump_json(reader.read(line))
+                    yield b"data: " + record + b"\n\n"
+        except (DockerUnavailableError, ContainerNotFoundError) as error:
+            yield _error_event(str(error))
         finally:
             ctx.active_log_streams.discard(slot)
 
     return sse_response(events())
+
+
+def _error_event(text: str) -> bytes:
+    return f"event: error\ndata: {json.dumps(text)}\n\n".encode()
+
+
+async def _until_logout(
+    ctx: AppContext,
+    lines: AsyncGenerator[LogLine],
+    browser_hash: str,
+    token_hash: str,
+) -> AsyncGenerator[LogLine]:
+    """The lines, until the log ends or the session ends (a logout, or it expired)."""
+    with ctx.bus.subscribe([Topic.AUTH]) as auth:
+        next_line = asyncio.create_task(_next_line(lines))
+        next_auth = asyncio.create_task(auth.get())
+        tick = asyncio.create_task(clock.sleep(SESSION_CHECK_SECONDS))
+        try:
+            while True:
+                done, _ = await asyncio.wait(
+                    {next_line, next_auth, tick}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if next_line in done:
+                    try:
+                        line = next_line.result()
+                    except StopAsyncIteration:
+                        return
+                    yield line
+                    next_line = asyncio.create_task(_next_line(lines))
+                if next_auth in done:
+                    if is_revoked(next_auth.result(), token_hash):
+                        return
+                    next_auth = asyncio.create_task(auth.get())
+                if tick in done:
+                    if not await session_is_valid(ctx.engine, browser_hash, token_hash):
+                        return
+                    tick = asyncio.create_task(clock.sleep(SESSION_CHECK_SECONDS))
+        finally:
+            await cancel_tasks(next_line, next_auth, tick)
+
+
+@contextmanager
+def _docker_errors_as_http(name: str) -> Generator[None]:
+    """404 for a container that Docker does not have, 503 with no Docker."""
+    try:
+        yield
+    except ContainerNotFoundError:
+        raise HTTPException(404, f"No container {name!r}") from None
+    except DockerUnavailableError as error:
+        raise HTTPException(503, str(error)) from None
 
 
 class OlderLogs(BaseModel):
@@ -185,7 +197,7 @@ async def older_logs(name: str, before: AwareDatetime, ctx: Ctx) -> OlderLogs:
     # `until` includes its time. The page has the line of `before`.
     until = max(before, _FIRST_TIME) - timedelta(microseconds=1)
     lines: list[LogLine] = []
-    try:
+    with _docker_errors_as_http(name):
         for window in _OLDER_WINDOWS:
             since = until - window if window else None
             # One line more, to know if there are lines before.
@@ -195,10 +207,6 @@ async def older_logs(name: str, before: AwareDatetime, ctx: Ctx) -> OlderLogs:
                 lines = [line async for line in stream]
             if len(lines) > OLDER_LINES:
                 break
-    except ContainerNotFoundError:
-        raise HTTPException(404, f"No container {name!r}") from None
-    except DockerUnavailableError as error:
-        raise HTTPException(503, str(error)) from None
     reader = RecordReader()
     return OlderLogs(
         records=[reader.read(line) for line in lines[-OLDER_LINES:]],
@@ -216,11 +224,8 @@ async def download_logs(name: str, ctx: Ctx) -> StreamingResponse:
     live = await asyncio.to_thread(_live, ctx, name)
     docker = ctx.docker_factory()
     try:
-        await docker.inspect(live.docker_id)
-    except ContainerNotFoundError:
-        raise HTTPException(404, f"No container {name!r}") from None
-    except DockerUnavailableError as error:
-        raise HTTPException(503, str(error)) from None
+        with _docker_errors_as_http(name):
+            await docker.inspect(live.docker_id)
     finally:
         await docker.close()
 
@@ -229,10 +234,7 @@ async def download_logs(name: str, ctx: Ctx) -> StreamingResponse:
         size = 0
         async with aclosing(_log_lines(ctx, live, None, None, False)) as lines:
             async for line in lines:
-                time = (
-                    line.time.isoformat().replace("+00:00", "Z") if line.time else "-"
-                )
-                entry = f"{time} {line.stream} {line.text}\n"
+                entry = f"{line.time_text or '-'} {line.stream} {line.text}\n"
                 buf.append(entry)
                 size += len(entry)
                 if size >= _DOWNLOAD_CHUNK_BYTES:

@@ -164,6 +164,10 @@ def configure_logging(level: LogLevel) -> None:
         logging.getLogger(name).setLevel(http_level)
 
 
+def _strip(value: object) -> object:
+    return value.strip() if isinstance(value, str) else value
+
+
 def _empty_to_none(value: object) -> object:
     """A form sends an empty text for a value that is not set."""
     if isinstance(value, str) and not value.strip():
@@ -179,6 +183,7 @@ def _text_to_int(value: object) -> object:
 
 
 EmptyIsNone = BeforeValidator(_empty_to_none)
+StripText = BeforeValidator(_strip)
 ModelName = Annotated[str, StringConstraints(max_length=200)]
 # The poll intervals that the admin can select for the resource metrics.
 MetricsIntervalValue = Literal[5, 10, 15, 30, 60]

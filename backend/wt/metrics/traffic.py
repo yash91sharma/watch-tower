@@ -5,7 +5,7 @@ the container charts (updates, crashes, down, restart loops and alerts).
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import cast
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 from pydantic import BaseModel
 from sqlalchemy import func
@@ -17,21 +17,21 @@ from wt.db.models import (
     ErrorTypeCount,
     LogSample,
 )
+from wt.db.samples import MINUTE, select_samples
+from wt.docker.parse import container_path
 from wt.logs.counts import percentile
+from wt.logs.error_types import NEW_TYPE_AGE
 from wt.metrics.history import (
     ChartOut,
     HistoryOut,
     RangeKey,
-    SeriesOut,
     TimeSlots,
     build_history,
+    build_series,
     container_markers,
 )
 
 MAX_ERROR_TYPES = 20
-# An error type is "new" when WT first saw it in the last 24 hours, and WT has more than
-# 24 hours of data of the container.
-NEW_TYPE_AGE = timedelta(hours=24)
 # "Show lines" opens the Logs page for the 10 minutes up to the last line of the type.
 _SHOW_LINES_BEFORE = timedelta(minutes=10)
 
@@ -55,36 +55,16 @@ class ErrorsOut(BaseModel):
     top: list[ErrorTypeOut]
 
 
-def _rows(session: Session, container_id: int, slots: TimeSlots) -> list[LogSample]:
-    return list(
-        session.exec(
-            select(LogSample)
-            .where(
-                LogSample.container_id == container_id,
-                LogSample.tier == slots.tier,
-                col(LogSample.time) >= slots.start,
-                col(LogSample.time) < slots.end,
-            )
-            .order_by(col(LogSample.time))
+def _rows(session: Session, container_id: int, slots: TimeSlots) -> Sequence[LogSample]:
+    return session.exec(
+        select_samples(LogSample, slots.tier, slots.start, slots.end).where(
+            LogSample.container_id == container_id
         )
-    )
-
-
-def _series(
-    slots: TimeSlots,
-    rows: Sequence[LogSample],
-    key: str,
-    label: str,
-    value: Callable[[LogSample], float | None],
-) -> SeriesOut:
-    values: list[float | None] = [None] * slots.count
-    for row in rows:
-        values[slots.index(row.time)] = value(row)
-    return SeriesOut(key=key, label=label, values=values)
+    ).all()
 
 
 def _per_minute(slots: TimeSlots, count: int) -> float:
-    return count / (slots.step / timedelta(minutes=1))
+    return count / (slots.step / MINUTE)
 
 
 def traffic_history(
@@ -97,7 +77,7 @@ def traffic_history(
     rows = [row for row in _rows(session, container_id, slots) if row.requests]
     markers = container_markers(session, container_id, name, slots)
     if not rows:
-        return build_history(range_key, slots, True, [], markers)
+        return build_history(slots, True, [], markers)
 
     def per_minute(value: Callable[[LogSample], int]) -> Callable[[LogSample], float]:
         return lambda row: _per_minute(slots, value(row))
@@ -110,10 +90,18 @@ def traffic_history(
             max=None,
             stacked=True,
             series=[
-                _series(slots, rows, "2xx", "2xx", per_minute(lambda r: r.status_2xx)),
-                _series(slots, rows, "3xx", "3xx", per_minute(lambda r: r.status_3xx)),
-                _series(slots, rows, "4xx", "4xx", per_minute(lambda r: r.status_4xx)),
-                _series(slots, rows, "5xx", "5xx", per_minute(lambda r: r.status_5xx)),
+                build_series(
+                    slots, rows, "2xx", "2xx", per_minute(lambda r: r.status_2xx)
+                ),
+                build_series(
+                    slots, rows, "3xx", "3xx", per_minute(lambda r: r.status_3xx)
+                ),
+                build_series(
+                    slots, rows, "4xx", "4xx", per_minute(lambda r: r.status_4xx)
+                ),
+                build_series(
+                    slots, rows, "5xx", "5xx", per_minute(lambda r: r.status_5xx)
+                ),
             ],
         ),
         ChartOut(
@@ -122,7 +110,7 @@ def traffic_history(
             unit="percent",
             max=100,
             series=[
-                _series(
+                build_series(
                     slots,
                     rows,
                     "server_errors",
@@ -137,10 +125,10 @@ def traffic_history(
             unit="ms",
             max=None,
             series=[
-                _series(
+                build_series(
                     slots, rows, "p50", "p50", lambda r: percentile(r.durations, 0.5)
                 ),
-                _series(
+                build_series(
                     slots, rows, "p95", "p95", lambda r: percentile(r.durations, 0.95)
                 ),
             ],
@@ -151,7 +139,7 @@ def traffic_history(
             unit="per_minute",
             max=None,
             series=[
-                _series(
+                build_series(
                     slots,
                     rows,
                     "failed_logins",
@@ -161,7 +149,7 @@ def traffic_history(
             ],
         ),
     ]
-    return build_history(range_key, slots, True, charts, markers)
+    return build_history(slots, True, charts, markers)
 
 
 def errors_history(
@@ -176,10 +164,10 @@ def errors_history(
         unit="per_minute",
         max=None,
         series=[
-            _series(
+            build_series(
                 slots, rows, "errors", "Errors", lambda r: _per_minute(slots, r.errors)
             ),
-            _series(
+            build_series(
                 slots,
                 rows,
                 "warnings",
@@ -189,7 +177,6 @@ def errors_history(
         ],
     )
     history = build_history(
-        range_key,
         slots,
         bool(rows),
         [chart],
@@ -248,7 +235,7 @@ def _logs_path(name: str, last_seen: datetime) -> str:
     query = urlencode(
         {
             "since": _iso(last_seen - _SHOW_LINES_BEFORE),
-            "until": _iso(last_seen + timedelta(minutes=1)),
+            "until": _iso(last_seen + MINUTE),
         }
     )
-    return f"/containers/{quote(name, safe='')}/logs?{query}"
+    return f"{container_path(name)}/logs?{query}"

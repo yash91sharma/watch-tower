@@ -6,8 +6,13 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from wt.api.deps import Ctx, LabelStr, ResourceId, require_recent_auth
-from wt.auth.admin import load_admin
+from wt.api.deps import (
+    Ctx,
+    LabelStr,
+    ResourceId,
+    require_admin,
+    require_recent_auth,
+)
 from wt.auth.passkeys import (
     PasskeyError,
     PasskeyExistsError,
@@ -134,9 +139,7 @@ class PasskeyStateOut(BaseModel):
 
 @router.get("")
 def get_passkey_state(request: Request, ctx: Ctx) -> PasskeyStateOut:
-    admin = load_admin(ctx.engine)
-    if admin is None:
-        raise HTTPException(409, "Set up the admin first")
+    admin = require_admin(ctx)
     items = list_passkeys(ctx.engine)
     return PasskeyStateOut(
         rp_id=rp_id_from_host(request.headers.get("host")),
@@ -147,9 +150,7 @@ def get_passkey_state(request: Request, ctx: Ctx) -> PasskeyStateOut:
 
 @router.post("/begin", dependencies=[Depends(require_recent_auth)])
 def register_passkey_begin(request: Request, ctx: Ctx) -> PasskeyRegisterOptionsOut:
-    admin = load_admin(ctx.engine)
-    if admin is None:
-        raise HTTPException(409, "Set up the admin first")
+    admin = require_admin(ctx)
     try:
         rp_id, expected_origin = webauthn_origin(
             request.headers.get("origin"), request.headers.get("host")

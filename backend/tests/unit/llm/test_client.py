@@ -11,14 +11,17 @@ import respx
 from pydantic import SecretStr
 
 from wt.clock import FakeClock
+from wt.config import Settings
 from wt.db.models import Severity
 from wt.llm.client import (
     LlmConnectionError,
     LlmReply,
+    LlmTarget,
     _http_client,  # pyright: ignore[reportPrivateUsage]
     check_connection,
     complete,
     https_error,
+    llm_target,
 )
 from wt.net import _SafeNetworkBackend  # pyright: ignore[reportPrivateUsage]
 
@@ -464,3 +467,11 @@ async def test_the_http_client_has_no_redirects_no_proxy_env_and_the_ssrf_guard(
         assert client.timeout == httpx.Timeout(15)
         assert isinstance(backend, _SafeNetworkBackend)
         assert backend._docker_host == "tcp://172.20.0.2:2375"  # pyright: ignore[reportPrivateUsage]
+
+
+def test_llm_target_needs_the_url_and_the_model() -> None:
+    assert llm_target(Settings()) is None
+    assert llm_target(Settings(llm_url=URL)) is None
+    assert llm_target(Settings(llm_url=URL, llm_model="qwen3:4b")) == LlmTarget(
+        url=URL, model="qwen3:4b"
+    )

@@ -189,6 +189,11 @@ class Container(SQLModel, table=True):
     alert_error_lines: int | None = None
     alert_failed_logins: int | None = None
 
+    @property
+    def app_label(self) -> str:
+        """The app that the container is a part of: its Compose project, or itself."""
+        return self.compose_project or self.name
+
 
 class RepoCache(SQLModel, table=True):
     """The last release or tag fetch for a release source. Containers with the same key share it."""
@@ -452,7 +457,7 @@ metadata = SQLModel.metadata
 DURATION_LIMITS_MS = (100, 250, 500, 1000, 2500, 5000)
 
 
-def _empty_durations() -> list[int]:
+def empty_durations() -> list[int]:
     return [0] * (len(DURATION_LIMITS_MS) + 1)
 
 
@@ -485,7 +490,7 @@ class LogSample(SQLModel, table=True):
     gateway_errors: int = 0
     # The number of requests in each response time range (DURATION_LIMITS_MS).
     durations: list[int] = Field(
-        default_factory=_empty_durations, sa_column=Column(JSON, nullable=False)
+        default_factory=empty_durations, sa_column=Column(JSON, nullable=False)
     )
 
 

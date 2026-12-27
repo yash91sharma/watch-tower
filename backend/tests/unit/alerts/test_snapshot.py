@@ -1,4 +1,4 @@
-"""Output test for the alert snapshot (wt.alerts.monitor._load_snapshot)."""
+"""Output test for the alert snapshot (wt.alerts.snapshot)."""
 
 from datetime import datetime, timedelta
 
@@ -10,8 +10,8 @@ from tests.factories import make_info
 from tests.fake_docker import FakeDocker
 from wt.alerts.attribute import ContainerMetricsWindow
 from wt.alerts.detect import VmPoint, eval_vm_disk
-from wt.alerts.monitor import _load_snapshot  # pyright: ignore[reportPrivateUsage]
 from wt.alerts.presets import PRESET_RULES
+from wt.alerts.snapshot import load_snapshot
 from wt.clock import FakeClock
 from wt.db import LOCAL_HOST_ID, find_container
 from wt.db.models import (
@@ -135,7 +135,7 @@ async def test_the_snapshot_of_vm_containers_and_alerts(
         session.commit()
         active_id = active.id
 
-    snapshot = _load_snapshot(db_engine, inventory, now, CORES, RULES)
+    snapshot = load_snapshot(db_engine, inventory, now, CORES, RULES)
 
     assert snapshot.vm_points == [
         VmPoint(0.0, 12.5, 0.4 / CORES, 20.0, None),
@@ -182,10 +182,10 @@ async def test_the_snapshot_of_vm_containers_and_alerts(
             disk_io_bps=(150.0 + 150.0 + 100.0) / 3,
         ),
     ]
-    assert [(key, row.id) for key, row in snapshot.active.items()] == [
+    assert [(key, row.id) for key, row in snapshot.alerts.active.items()] == [
         ("vm:cpu", active_id)
     ]
-    assert snapshot.last_resolved == {"vm:memory": now - 10 * minute}
+    assert snapshot.alerts.last_resolved == {"vm:memory": now - 10 * minute}
 
 
 async def test_a_container_with_only_old_rows_uses_its_last_row(
@@ -205,7 +205,7 @@ async def test_a_container_with_only_old_rows_uses_its_last_row(
         session.add(_sample(old, now - 90 * minute, 8.0, 300 * MIB, GIB))
         session.commit()
 
-    snapshot = _load_snapshot(db_engine, inventory, now, CORES, RULES)
+    snapshot = load_snapshot(db_engine, inventory, now, CORES, RULES)
 
     assert snapshot.container_cpu_cores == {
         # None: the gap between the rows, and the gap after the last row.
@@ -247,7 +247,7 @@ async def test_a_gap_in_the_rows_is_a_none_in_the_series(
         session.add(_sample(late, now - 9 * minute, 5.0, 100 * MIB, GIB))
         session.commit()
 
-    snapshot = _load_snapshot(db_engine, inventory, now, CORES, RULES)
+    snapshot = load_snapshot(db_engine, inventory, now, CORES, RULES)
 
     point = VmPoint(10.0, 25.0, 0.8 / CORES, 20.0, 25.0)
     gap = VmPoint(None, None, None, None, None)
@@ -273,7 +273,7 @@ async def test_a_last_vm_row_before_the_minute_that_ended_is_a_gap(
         session.add(_vm(now - timedelta(minutes=3), 1))
         session.commit()
 
-    snapshot = _load_snapshot(db_engine, inventory, now, CORES, RULES)
+    snapshot = load_snapshot(db_engine, inventory, now, CORES, RULES)
 
     assert snapshot.vm_points == [
         VmPoint(10.0, 25.0, 0.8 / CORES, 20.0, 25.0),

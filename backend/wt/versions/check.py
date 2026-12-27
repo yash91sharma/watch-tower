@@ -21,6 +21,7 @@ from wt.bus import Bus, Topic
 from wt.config import Env, Settings, load_settings, read_settings
 from wt.db.models import Container, Setting
 from wt.docker.inventory import Inventory
+from wt.llm.client import llm_target
 from wt.llm.summary import SummaryResult, summarize
 from wt.versions.cache import (
     cache_key,
@@ -174,7 +175,7 @@ class CheckRunner:
     async def _update_rows(self, rows: list[Container]) -> None:
         """Add or change the update row of each container with an update."""
         settings = await asyncio.to_thread(load_settings, self._engine)
-        llm_enabled = bool(settings.llm_url and settings.llm_model)
+        llm_enabled = llm_target(settings) is not None
         plans = await asyncio.to_thread(
             plan_updates, self._engine, rows, llm_enabled=llm_enabled
         )

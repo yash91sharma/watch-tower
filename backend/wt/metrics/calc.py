@@ -36,6 +36,11 @@ def share_percent(part_delta: int, total_delta: int) -> float | None:
     return min(part_delta / total_delta * 100, 100.0)
 
 
+def percent(part: int, whole: int) -> float | None:
+    """The part of the whole, in %. None if the whole is 0 (for example no swap)."""
+    return part / whole * 100 if whole > 0 else None
+
+
 def cores_used(percent: float | None, cpus: int) -> float | None:
     """The number of cores that a % of all cores is."""
     return None if percent is None else percent / 100 * cpus

@@ -38,7 +38,6 @@ class Attribution:
     title: str
     detail: str
     fallback_message: str
-    top_contributors: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -101,21 +100,37 @@ def _baseline_suffix(finding: SignalFinding, unit: str) -> str:
     return f" (baseline {finding.baseline:.2f}{unit})"
 
 
+def _top_text(
+    buckets: Sequence[_AppBucket], label: Callable[[float], str], heading: str = "Top"
+) -> str:
+    """For example " Top: photos: 40%, media: 12%.". Empty with no apps."""
+    if not buckets:
+        return ""
+    apps = [
+        f"{item.app_label}: {label(item.total)}"
+        for item in buckets[:TOP_CONTRIBUTOR_LIMIT]
+    ]
+    return f" {heading}: {', '.join(apps)}."
+
+
+def _percent_label(value: float) -> str:
+    return f"{value:.0f}%"
+
+
+def _size_label(value: float) -> str:
+    return bytes_label(round(value))
+
+
 def _vm_attribution(
-    *,
-    top: _AppBucket | None,
-    contributors: tuple[str, ...],
-    title: str,
-    detail: str,
-    fallback: str,
+    buckets: Sequence[_AppBucket], *, title: str, detail: str, fallback: str
 ) -> Attribution:
+    """The top bucket is the culprit."""
     return Attribution(
-        top_app=top.app_label if top else None,
-        top_container=top.top_container if top else None,
+        top_app=buckets[0].app_label if buckets else None,
+        top_container=buckets[0].top_container if buckets else None,
         title=title,
         detail=detail,
         fallback_message=fallback,
-        top_contributors=contributors,
     )
 
 
@@ -129,26 +144,24 @@ def _attribute_vm_cpu(
         vm_cpu if vm_cpu is not None else finding.current,
         CPU_OVERHEAD_MIN_GAP,
     )
-    top = buckets[0] if buckets else None
-    contributors = tuple(
-        f"{b.app_label}: {b.total:.0f}%" for b in buckets[:TOP_CONTRIBUTOR_LIMIT]
-    )
-    title = "VM CPU spike" if finding.trigger is AlertTrigger.ANOMALY else "VM CPU high"
-    top_txt = f" Top: {', '.join(contributors)}." if contributors else ""
-    detail = f"VM CPU {finding.current:.0f}%{_baseline_suffix(finding, '%')} for {finding.duration_minutes} min.{top_txt}"
-    prefix = f"VM CPU is {finding.current:.0f}% for {finding.duration_minutes} min"
-    if top is None:
-        fallback = f"{prefix}."
-    elif top.top_container is None:
-        fallback = f"{prefix}, mostly {VM_OVERHEAD_LABEL} ({top.total:.0f}%)."
-    else:
-        fallback = f"{prefix}. Top app: {top.app_label} ({top.top_container} at {top.top_container_value:.0f}%)."
+    fallback = f"VM CPU is {finding.current:.0f}% for {finding.duration_minutes} min"
+    if buckets:
+        top = buckets[0]
+        fallback += (
+            f", mostly {VM_OVERHEAD_LABEL} ({top.total:.0f}%)"
+            if top.top_container is None
+            else f". Top app: {top.app_label} ({top.top_container} at {top.top_container_value:.0f}%)"
+        )
     return _vm_attribution(
-        top=top,
-        contributors=contributors,
-        title=title,
-        detail=detail,
-        fallback=fallback,
+        buckets,
+        title="VM CPU spike"
+        if finding.trigger is AlertTrigger.ANOMALY
+        else "VM CPU high",
+        detail=(
+            f"VM CPU {finding.current:.0f}%{_baseline_suffix(finding, '%')} "
+            f"for {finding.duration_minutes} min.{_top_text(buckets, _percent_label)}"
+        ),
+        fallback=f"{fallback}.",
     )
 
 
@@ -157,57 +170,47 @@ def _attribute_vm_memory(
     containers: Sequence[ContainerMetricsWindow],
     vm_mem_bytes: int,
     vm_mem_total: int,
-    *,
-    is_swap: bool = False,
 ) -> Attribution:
+    """For the memory alert and the swap alert."""
     buckets = _group_by_app(containers, lambda c: float(c.mem_bytes))
     if vm_mem_total > 0:
-        _with_overhead(
+        buckets = _with_overhead(
             buckets, float(vm_mem_bytes), vm_mem_total * MEM_OVERHEAD_MIN_GAP_RATIO
         )
-    growers = _group_by_app(containers, lambda c: float(c.mem_growth_bytes))
-    fastest_grower = (
-        growers[0] if growers and growers[0].total >= MIN_MEM_GROWTH_BYTES else None
-    )
-    top = buckets[0] if buckets else None
-    contributors = tuple(
-        f"{b.app_label}: {bytes_label(round(b.total))}"
-        for b in buckets[:TOP_CONTRIBUTOR_LIMIT]
-    )
-    title, subject = (
-        ("VM swap high", "VM swap")
-        if is_swap
-        else (
+    growing = ""
+    if finding.kind is AlertKind.VM_SWAP:
+        subject, title = "VM swap", "VM swap high"
+    else:
+        subject = "VM memory"
+        title = (
             "VM memory jump"
             if finding.trigger is AlertTrigger.ANOMALY
-            else "VM memory high",
-            "VM memory",
+            else "VM memory high"
         )
-    )
-    top_txt = f" Top: {', '.join(contributors)}." if contributors else ""
-    grow_txt = (
-        f" Fastest growing: {fastest_grower.app_label} (+{bytes_label(round(fastest_grower.total))}/h)."
-        if fastest_grower is not None and not is_swap
-        else ""
-    )
-    detail = f"{subject} {finding.current:.0f}%{_baseline_suffix(finding, '%')} for {finding.duration_minutes} min.{top_txt}{grow_txt}"
-    prefix = f"{subject} is {finding.current:.0f}% for {finding.duration_minutes} min"
-    if top is None:
-        fallback = f"{prefix}."
-    elif top.top_container is None:
-        fallback = (
-            f"{prefix}, mostly {VM_OVERHEAD_LABEL} ({bytes_label(round(top.total))})."
+        growers = _group_by_app(containers, lambda c: float(c.mem_growth_bytes))
+        if growers and growers[0].total >= MIN_MEM_GROWTH_BYTES:
+            growing = (
+                f" Fastest growing: {growers[0].app_label} "
+                f"(+{_size_label(growers[0].total)}/h)."
+            )
+    fallback = f"{subject} is {finding.current:.0f}% for {finding.duration_minutes} min"
+    if buckets:
+        top = buckets[0]
+        lead = (
+            f", mostly {VM_OVERHEAD_LABEL}"
+            if top.top_container is None
+            else f". Top app: {top.app_label}"
         )
-    else:
-        fallback = (
-            f"{prefix}. Top app: {top.app_label} ({bytes_label(round(top.total))})."
-        )
+        fallback += f"{lead} ({_size_label(top.total)})"
     return _vm_attribution(
-        top=top,
-        contributors=contributors,
+        buckets,
         title=title,
-        detail=detail,
-        fallback=fallback,
+        detail=(
+            f"{subject} {finding.current:.0f}%{_baseline_suffix(finding, '%')} "
+            f"for {finding.duration_minutes} min."
+            f"{_top_text(buckets, _size_label)}{growing}"
+        ),
+        fallback=f"{fallback}.",
     )
 
 
@@ -216,35 +219,38 @@ def _attribute_vm_load(
     containers: Sequence[ContainerMetricsWindow],
     vm_cpu: float | None,
 ) -> Attribution:
-    cpu_buckets = _group_by_app(containers, lambda c: c.cpu_percent or 0.0)
-    io_buckets = _group_by_app(containers, lambda c: c.disk_io_bps)
-    io_driven = (vm_cpu is not None and vm_cpu < LOAD_LOW_CPU_PERCENT) and bool(
-        io_buckets
-    )
-    buckets = io_buckets if io_driven else cpu_buckets
-    driver = "Disk I/O" if io_driven else "CPU"
-    fmt: Callable[[float], str] = rate_label if io_driven else (lambda v: f"{v:.0f}%")
-    top = buckets[0] if buckets else None
-    contributors = tuple(
-        f"{b.app_label}: {fmt(b.total)}" for b in buckets[:TOP_CONTRIBUTOR_LIMIT]
-    )
-    title = (
-        "VM load spike" if finding.trigger is AlertTrigger.ANOMALY else "VM load high"
-    )
-    top_txt = f" Top {driver}: {', '.join(contributors)}." if contributors else ""
-    detail = f"VM load {finding.current:.2f}x cores{_baseline_suffix(finding, 'x')} for {finding.duration_minutes} min.{top_txt}"
-    prefix = (
-        f"VM load is {finding.current:.2f}x cores for {finding.duration_minutes} min"
-    )
+    """The top apps by CPU. By disk I/O when the VM CPU is low."""
+    buckets = _group_by_app(containers, lambda c: c.cpu_percent or 0.0)
+    driver, label = "CPU", _percent_label
+    if vm_cpu is not None and vm_cpu < LOAD_LOW_CPU_PERCENT:
+        io_buckets = _group_by_app(containers, lambda c: c.disk_io_bps)
+        if io_buckets:
+            buckets, driver, label = io_buckets, "Disk I/O", rate_label
     fallback = (
-        f"{prefix}." if top is None else f"{prefix}. Top {driver} app: {top.app_label}."
+        f"VM load is {finding.current:.2f}x cores for {finding.duration_minutes} min."
     )
+    if buckets:
+        fallback += f" Top {driver} app: {buckets[0].app_label}."
     return _vm_attribution(
-        top=top,
-        contributors=contributors,
-        title=title,
-        detail=detail,
+        buckets,
+        title="VM load spike"
+        if finding.trigger is AlertTrigger.ANOMALY
+        else "VM load high",
+        detail=(
+            f"VM load {finding.current:.2f}x cores{_baseline_suffix(finding, 'x')} "
+            f"for {finding.duration_minutes} min."
+            f"{_top_text(buckets, label, f'Top {driver}')}"
+        ),
         fallback=fallback,
+    )
+
+
+def _attribute_vm_disk(finding: SignalFinding) -> Attribution:
+    return _vm_attribution(
+        [],
+        title="VM disk space high",
+        detail=f"VM disk is {finding.current:.0f}% full (limit {finding.cap:.0f}%).",
+        fallback=f"VM disk is {finding.current:.0f}% full. Remove unused images or logs.",
     )
 
 
@@ -263,7 +269,6 @@ def _attribute_container(
             f"for {finding.duration_minutes} min."
         )
         fallback = f"{name} uses {finding.current:.2f} cores for {finding.duration_minutes} min."
-        contributors = (f"{name}: {finding.current:.2f} cores",)
     else:
         title = f"{name} memory high"
         mem_txt = f" ({bytes_label(match.mem_bytes)})" if match is not None else ""
@@ -275,14 +280,12 @@ def _attribute_container(
             f"{name} uses {finding.current:.0f}% of its memory limit "
             f"for {finding.duration_minutes} min."
         )
-        contributors = (f"{name}: {finding.current:.0f}% of limit",)
     return Attribution(
         top_app=app_label,
         top_container=name,
         title=title,
         detail=detail,
         fallback_message=fallback,
-        top_contributors=contributors,
     )
 
 
@@ -295,30 +298,17 @@ def attribute_finding(
     vm_mem_total: int,
 ) -> Attribution:
     """Build app attribution, title, detail and 1-line fallback message for `finding`."""
-    if finding.kind is AlertKind.VM_CPU:
-        return _attribute_vm_cpu(finding, containers, vm_cpu)
-    if finding.kind is AlertKind.VM_MEMORY:
-        return _attribute_vm_memory(finding, containers, vm_mem_bytes, vm_mem_total)
-    if finding.kind is AlertKind.VM_SWAP:
-        return _attribute_vm_memory(
-            finding, containers, vm_mem_bytes, vm_mem_total, is_swap=True
-        )
-    if finding.kind is AlertKind.VM_LOAD:
-        return _attribute_vm_load(finding, containers, vm_cpu)
-    if finding.kind is AlertKind.VM_DISK:
-        detail = f"VM disk is {finding.current:.0f}% full (limit {finding.cap:.0f}%)."
-        fallback = (
-            f"VM disk is {finding.current:.0f}% full. Remove unused images or logs."
-        )
-        return Attribution(
-            top_app=None,
-            top_container=None,
-            title="VM disk space high",
-            detail=detail,
-            fallback_message=fallback,
-            top_contributors=(),
-        )
-    return _attribute_container(finding, containers)
+    match finding.kind:
+        case AlertKind.VM_CPU:
+            return _attribute_vm_cpu(finding, containers, vm_cpu)
+        case AlertKind.VM_MEMORY | AlertKind.VM_SWAP:
+            return _attribute_vm_memory(finding, containers, vm_mem_bytes, vm_mem_total)
+        case AlertKind.VM_LOAD:
+            return _attribute_vm_load(finding, containers, vm_cpu)
+        case AlertKind.VM_DISK:
+            return _attribute_vm_disk(finding)
+        case _:
+            return _attribute_container(finding, containers)
 
 
 _VM_COVER = {

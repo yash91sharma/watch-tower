@@ -1,61 +1,62 @@
 """Curated read-only MCP tools tuned for 7B-32B local models."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import aclosing
+from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, Literal
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 from sqlmodel import Session, col, select
 
 from wt import clock
-from wt.alerts.monitor import active_alerts
-from wt.alerts.traffic import TRAFFIC_KINDS
-from wt.api.containers import EVENT_LABELS, NO_NOTES, container_out
-from wt.api.metrics import vm_out
+from wt.alerts.store import active_alerts, open_traffic_alerts
+from wt.api.containers import (
+    EVENT_LABELS,
+    NO_NOTES,
+    ContainerOut,
+    container_out,
+    recent_events,
+)
+from wt.api.metrics import container_usage, vm_out
 from wt.context import AppContext
 from wt.db import LOCAL_HOST_ID, find_container
 from wt.db.models import (
-    EVENT_MAX_AGE,
     Container,
-    Event,
     NotificationKind,
-    RepoCache,
     ResourceAlert,
     Severity,
     Update,
 )
 from wt.docker.inventory import LiveContainer, LiveGroup
 from wt.docker.logs import LogLine
+from wt.docker.parse import group_label
 from wt.docker.types import ContainerNotFoundError, DockerUnavailableError
-from wt.logs.counts import format_ms, percentile
-from wt.mcp.log_lines import (
-    DEFAULT_LOG_LINES,
-    MAX_FETCH_LINES,
-    MAX_LOG_LINES,
-    UNTRUSTED_LOGS_NOTE,
-    LogStream,
-    prepare_logs,
+from wt.logs.counts import Counts, format_ms
+from wt.mcp.args import (
+    ContainerDetailArgs,
+    ContainerLogsArgs,
+    EmptyArgs,
+    ErrorTypesArgs,
+    ListAlertsArgs,
+    ListContainersArgs,
+    ListNotificationsArgs,
+    ListUpdatesArgs,
+    MetricsSummaryArgs,
+    TrafficSummaryArgs,
 )
+from wt.mcp.log_lines import MAX_FETCH_LINES, UNTRUSTED_LOGS_NOTE, prepare_logs
 from wt.mcp.protocol import ToolDef, ToolError, ToolHandler
 from wt.mcp.summarize import (
     suggest_containers,
     summarize_container_range,
     summarize_vm_range,
 )
-from wt.metrics.breakdown import build_breakdown
-from wt.metrics.calc import cores_used
-from wt.metrics.history import RANGE_DEFS, RangeKey, TimeSlots
-from wt.metrics.labels import (
-    bytes_label,
-    cpu_label,
-    disk_io_label,
-    network_label,
-    used_of_label,
-)
+from wt.metrics.breakdown import BreakdownSlice, build_breakdown
+from wt.metrics.history import CHART_RANGES, TimeSlots
 from wt.metrics.traffic import top_error_types
-from wt.metrics.traffic_overview import TrafficSums, traffic_sums
+from wt.metrics.traffic_overview import traffic_sums
 from wt.notify.history import count_unread_notifications, list_notifications
 from wt.versions.cache import cache_key, status_cache, status_caches
 from wt.versions.check import read_check_status
@@ -64,112 +65,6 @@ from wt.versions.updates import current_update, current_updates
 
 MAX_RELEASE_NOTES_CHARS = 3000
 MAX_MCP_LOG_READS = 4
-
-
-class _ToolArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class EmptyArgs(_ToolArgs):
-    pass
-
-
-class ListContainersArgs(_ToolArgs):
-    project: str | None = Field(
-        default=None, description="Compose project name filter."
-    )
-    state: Literal["all", "running", "stopped"] = Field(
-        default="all", description="Filter by container run state."
-    )
-    health: Literal["all", "healthy", "unhealthy", "starting", "none"] = Field(
-        default="all",
-        description="Filter by health: the uptime check if the container has one, else the Docker health.",
-    )
-    has_update: bool | None = Field(
-        default=None, description="True to show only containers with updates."
-    )
-
-
-class ContainerDetailArgs(_ToolArgs):
-    name: str = Field(min_length=1, max_length=128, description="Exact container name.")
-    include_release_notes: bool = Field(
-        default=False,
-        description="Set true to include truncated release notes text.",
-    )
-
-
-class MetricsSummaryArgs(_ToolArgs):
-    range: RangeKey = Field(
-        default="24h", description="Time window: 1h, 6h, 24h, 7d, or 30d."
-    )
-    container: str | None = Field(
-        default=None,
-        description="Optional container name. Omit for whole-VM summary.",
-    )
-
-
-class ListUpdatesArgs(_ToolArgs):
-    severity: Literal["all", "critical", "normal"] = Field(
-        default="all", description="Filter updates by severity."
-    )
-
-
-class ListAlertsArgs(_ToolArgs):
-    status: Literal["active", "resolved", "all"] = Field(
-        default="active", description="Show active, resolved, or all alerts."
-    )
-    limit: int = Field(
-        default=20, ge=1, le=50, description="Maximum alert rows to return."
-    )
-
-
-class ListNotificationsArgs(_ToolArgs):
-    kind: Literal["all", "alert", "health", "update", "custom"] = Field(
-        default="all", description="Notification source filter."
-    )
-    unread_only: bool = Field(
-        default=False, description="True to show only unread notifications."
-    )
-    limit: int = Field(
-        default=20, ge=1, le=50, description="Maximum notifications to return."
-    )
-
-
-class TrafficSummaryArgs(_ToolArgs):
-    range: RangeKey = Field(
-        default="24h", description="Time window: 1h, 6h, 24h, 7d, or 30d."
-    )
-
-
-class ErrorTypesArgs(_ToolArgs):
-    name: str = Field(min_length=1, max_length=128, description="Exact container name.")
-    range: RangeKey = Field(
-        default="24h", description="Time window: 1h, 6h, 24h, 7d, or 30d."
-    )
-
-
-class ContainerLogsArgs(_ToolArgs):
-    name: str = Field(min_length=1, max_length=128, description="Exact container name.")
-    lines: int = Field(
-        default=DEFAULT_LOG_LINES,
-        ge=1,
-        le=MAX_LOG_LINES,
-        description="Number of newest matching lines (max 200).",
-    )
-    since_minutes: int | None = Field(
-        default=None,
-        ge=1,
-        le=10_080,
-        description="Optional lookback window in minutes (up to 7 days).",
-    )
-    stream: LogStream = Field(
-        default="all", description="Filter by stdout, stderr, or all."
-    )
-    filter: str | None = Field(
-        default=None,
-        max_length=120,
-        description="Optional case-insensitive substring filter.",
-    )
 
 
 def _sync_tool[A: BaseModel](
@@ -208,63 +103,67 @@ def _not_found_error(name: str, live_names: list[str]) -> ToolError:
     )
 
 
-def _load_live_state(
-    session: Session, ctx: AppContext
-) -> tuple[list[LiveGroup], dict[str, RepoCache], dict[str, Update]]:
-    groups = ctx.inventory.live_groups(session)
+@dataclass(frozen=True)
+class _LiveContainer:
+    """A container that exists in Docker now, with its status and its current update."""
+
+    row: Container
+    project: str
+    out: ContainerOut
+    update: Update | None
+
+
+def _live_containers(
+    session: Session, ctx: AppContext, groups: Sequence[LiveGroup]
+) -> list[_LiveContainer]:
     caches = status_caches(session)
     rows = [row for group in groups for row, _ in group.members]
-    return groups, caches, current_updates(session, rows, caches)
+    updates = current_updates(session, rows, caches)
+    return [
+        _LiveContainer(
+            row=row,
+            project=group.label,
+            out=container_out(
+                row,
+                live,
+                caches.get(cache_key(row.release_source, row.tag)),
+                updates.get(row.name),
+                ctx.health.uptime_status(row.name),
+            ),
+            update=updates.get(row.name),
+        )
+        for group in groups
+        for row, live in group.members
+    ]
 
 
 def _overview_sync(ctx: AppContext, _args: EmptyArgs) -> dict[str, Any]:
     with Session(ctx.engine) as session:
-        groups, caches, updates = _load_live_state(session, ctx)
+        groups = ctx.inventory.live_groups(session)
+        outs = [item.out for item in _live_containers(session, ctx, groups)]
         alerts = active_alerts(session)
         unread_count = count_unread_notifications(session)
-        unhealthy: list[str] = []
-        stopped: list[str] = []
-        critical_updates: list[dict[str, str]] = []
-        update_count = running = total_containers = apps = 0
-        for group in groups:
-            apps += 1 if group.project is not None else len(group.members)
-            for row, live in group.members:
-                total_containers += 1
-                item = container_out(
-                    row,
-                    live,
-                    caches,
-                    updates.get(row.name),
-                    ctx.health.uptime_status(row.name),
-                )
-                if live.state == "running":
-                    running += 1
-                    if item.health == "unhealthy":
-                        unhealthy.append(row.name)
-                else:
-                    stopped.append(row.name)
-                if item.status is Status.UPDATE:
-                    update_count += 1
-                    if item.severity is Severity.CRITICAL and item.latest_version:
-                        critical_updates.append(
-                            {
-                                "container": row.name,
-                                "from": row.tag or "-",
-                                "to": item.latest_version,
-                            }
-                        )
+    running = [out for out in outs if out.state == "running"]
+    stopped = [out.name for out in outs if out.state != "running"]
+    unhealthy = [out.name for out in running if out.health == "unhealthy"]
+    updates = [out for out in outs if out.status is Status.UPDATE]
+    critical_updates = [
+        {"container": out.name, "from": out.tag or "-", "to": out.latest_version}
+        for out in updates
+        if out.severity is Severity.CRITICAL and out.latest_version
+    ]
     vm = vm_out(ctx.sampler)
     breakdown = build_breakdown(groups, ctx.sampler, ctx.sampler.cores)
     return {
         "docker_connected": ctx.docker_state.connected,
         "vm": vm.model_dump() if vm is not None else None,
         "counts": {
-            "apps": apps,
-            "containers_running": running,
-            "containers_total": total_containers,
+            "apps": sum(group.app_count for group in groups),
+            "containers_running": len(running),
+            "containers_total": len(outs),
             "unhealthy": len(unhealthy),
             "stopped": len(stopped),
-            "updates": update_count,
+            "updates": len(updates),
             "critical_updates": len(critical_updates),
             "active_alerts": len(alerts),
             "unread_notifications": unread_count,
@@ -285,64 +184,63 @@ def _overview_sync(ctx: AppContext, _args: EmptyArgs) -> dict[str, Any]:
             "critical_updates": critical_updates,
         },
         "top_apps": {
-            key: [
-                {"label": s.label, "value": s.value_label, "share": s.share_percent}
-                for s in getattr(breakdown, key)
-            ]
-            for key in ("cpu", "memory", "disk_io")
+            "cpu": _slices(breakdown.cpu),
+            "memory": _slices(breakdown.memory),
+            "disk_io": _slices(breakdown.disk_io),
         },
     }
 
 
+def _slices(slices: Sequence[BreakdownSlice]) -> list[dict[str, Any]]:
+    return [
+        {"label": item.label, "value": item.value_label, "share": item.share_percent}
+        for item in slices
+    ]
+
+
+def _matches(item: _LiveContainer, args: ListContainersArgs) -> bool:
+    out = item.out
+    return (
+        (not args.project or item.project.lower() == args.project.lower())
+        and (
+            args.state == "all" or (args.state == "running") == (out.state == "running")
+        )
+        and (args.health == "all" or out.health == args.health)
+        and (
+            args.has_update is None or args.has_update == (out.status is Status.UPDATE)
+        )
+    )
+
+
 def _list_containers_sync(ctx: AppContext, args: ListContainersArgs) -> dict[str, Any]:
-    project_filter = args.project.lower() if args.project else None
     with Session(ctx.engine) as session:
-        groups, caches, updates = _load_live_state(session, ctx)
-        items: list[dict[str, Any]] = []
-        for group in groups:
-            if project_filter is not None and group.label.lower() != project_filter:
-                continue
-            for row, live in group.members:
-                out = container_out(
-                    row,
-                    live,
-                    caches,
-                    updates.get(row.name),
-                    ctx.health.uptime_status(row.name),
-                )
-                if args.state == "running" and out.state != "running":
-                    continue
-                if args.state == "stopped" and out.state == "running":
-                    continue
-                if args.health != "all" and out.health != args.health:
-                    continue
-                has_upd = out.status is Status.UPDATE
-                if args.has_update is not None and has_upd != args.has_update:
-                    continue
-                usage = ctx.sampler.containers.get(row.name)
-                cpu = (
-                    cpu_label(
-                        usage.cpu_percent, cores_used(usage.cpu_percent, usage.cpus)
-                    )
-                    if usage is not None
-                    else "-"
-                )
-                mem = bytes_label(usage.mem_used) if usage is not None else "-"
-                items.append(
-                    {
-                        "name": out.name,
-                        "project": group.label,
-                        "state": out.state,
-                        "health": out.health_label,
-                        "image": out.image,
-                        "tag": out.tag,
-                        "status": out.status_label,
-                        "latest_version": out.latest_version,
-                        "severity": out.severity.value if out.severity else None,
-                        "cpu": cpu,
-                        "memory": mem,
-                    }
-                )
+        groups = ctx.inventory.live_groups(session)
+        found = [
+            item
+            for item in _live_containers(session, ctx, groups)
+            if _matches(item, args)
+        ]
+    items: list[dict[str, Any]] = []
+    for item in found:
+        out = item.out
+        usage = container_usage(
+            out.name, out.state, ctx.sampler.containers.get(out.name)
+        )
+        items.append(
+            {
+                "name": out.name,
+                "project": item.project,
+                "state": out.state,
+                "health": out.health_label,
+                "image": out.image,
+                "tag": out.tag,
+                "status": out.status_label,
+                "latest_version": out.latest_version,
+                "severity": out.severity.value if out.severity else None,
+                "cpu": usage.cpu_label,
+                "memory": usage.mem_used_label,
+            }
+        )
     return {"count": len(items), "containers": items}
 
 
@@ -351,32 +249,20 @@ def _container_detail_sync(
 ) -> dict[str, Any]:
     with Session(ctx.engine) as session:
         row, live = _find_live(session, ctx, args.name)
-        key = cache_key(row.release_source, row.tag)
-        cache = status_cache(session, key)
-        caches = {key: cache} if cache is not None else {}
+        cache = status_cache(session, cache_key(row.release_source, row.tag))
         update = current_update(session, row, cache)
         out = container_out(
-            row, live, caches, update, ctx.health.uptime_status(row.name)
+            row, live, cache, update, ctx.health.uptime_status(row.name)
         )
-        since = clock.now() - EVENT_MAX_AGE
-        events = session.exec(
-            select(Event)
-            .where(Event.container_id == row.id, col(Event.time) >= since)
-            .order_by(col(Event.time).desc())
-        ).all()
-    usage = ctx.sampler.containers.get(row.name)
-    metrics = (
-        {
-            "cpu": cpu_label(
-                usage.cpu_percent, cores_used(usage.cpu_percent, usage.cpus)
-            ),
-            "memory": used_of_label(usage.mem_used, usage.mem_limit),
-            "network": network_label(usage.net_rx_bps, usage.net_tx_bps),
-            "disk_io": disk_io_label(usage.disk_read_bps, usage.disk_write_bps),
-        }
-        if usage is not None
-        else None
-    )
+        events = recent_events(session, row)
+    values = ctx.sampler.containers.get(row.name)
+    usage = container_usage(row.name, live.state, values)
+    metrics = {
+        "cpu": usage.cpu_label,
+        "memory": usage.mem_label,
+        "network": usage.network_label,
+        "disk_io": usage.disk_io_label,
+    }
     update_dict: dict[str, Any] | None = None
     if update is not None:
         update_dict = {
@@ -388,20 +274,20 @@ def _container_detail_sync(
             "latest_url": out.latest_url,
         }
         if args.include_release_notes:
-            raw_notes = update.release_notes or NO_NOTES
-            if len(raw_notes) > MAX_RELEASE_NOTES_CHARS:
-                raw_notes = f"{raw_notes[:MAX_RELEASE_NOTES_CHARS]}..."
-            update_dict["release_notes"] = raw_notes
+            notes = update.release_notes or NO_NOTES
+            if len(notes) > MAX_RELEASE_NOTES_CHARS:
+                notes = f"{notes[:MAX_RELEASE_NOTES_CHARS]}..."
+            update_dict["release_notes"] = notes
     return {
         "name": out.name,
-        "project": row.compose_project or "Other",
+        "project": group_label(row.compose_project),
         "state": out.state,
         "health": out.health_label,
         "image": out.image,
         "tag": out.tag,
         "status": out.status_label,
         "release_source": out.release_source,
-        "metrics": metrics,
+        "metrics": metrics if values is not None else None,
         "update": update_dict,
         "events": [
             {
@@ -426,30 +312,23 @@ def _metrics_summary_sync(ctx: AppContext, args: MetricsSummaryArgs) -> dict[str
 def _list_updates_sync(ctx: AppContext, args: ListUpdatesArgs) -> dict[str, Any]:
     with Session(ctx.engine) as session:
         check_status = read_check_status(session)
-        groups, caches, updates = _load_live_state(session, ctx)
-        items: list[dict[str, Any]] = []
-        for group in groups:
-            for row, live in group.members:
-                upd = updates.get(row.name)
-                if upd is None:
-                    continue
-                if args.severity != "all" and upd.severity.value != args.severity:
-                    continue
-                out = container_out(
-                    row, live, caches, upd, ctx.health.uptime_status(row.name)
-                )
-                items.append(
-                    {
-                        "container": row.name,
-                        "project": group.label,
-                        "from_version": upd.from_version,
-                        "to_version": upd.to_version,
-                        "severity": upd.severity.value,
-                        "severity_reason": upd.severity_reason,
-                        "summary": upd.summary,
-                        "latest_url": out.latest_url,
-                    }
-                )
+        groups = ctx.inventory.live_groups(session)
+        containers = _live_containers(session, ctx, groups)
+    items = [
+        {
+            "container": item.row.name,
+            "project": item.project,
+            "from_version": update.from_version,
+            "to_version": update.to_version,
+            "severity": update.severity.value,
+            "severity_reason": update.severity_reason,
+            "summary": update.summary,
+            "latest_url": item.out.latest_url,
+        }
+        for item in containers
+        if (update := item.update) is not None
+        and args.severity in ("all", update.severity.value)
+    ]
     return {
         "check_running": ctx.checker.running,
         "last_check_at": (
@@ -521,39 +400,36 @@ def _list_notifications_sync(
 
 
 def _traffic_summary_sync(ctx: AppContext, args: TrafficSummaryArgs) -> dict[str, Any]:
-    _, length, tier = RANGE_DEFS[args.range]
+    chart_range = CHART_RANGES[args.range]
     with Session(ctx.engine) as session:
-        groups = ctx.inventory.live_groups(session)
-        rows = [row for group in groups for row, _ in group.members]
-        names = {row.id: row.name for row in rows if row.id is not None}
-        sums = traffic_sums(session, list(names), tier, clock.now() - length, True)
+        names = {
+            row.id: row.name
+            for row, _ in ctx.inventory.live_rows(session)
+            if row.id is not None
+        }
+        start = clock.now() - chart_range.length
+        sums = traffic_sums(session, names, chart_range.tier, start)
         alerts: dict[str, list[str]] = {}
-        for alert in session.exec(
-            select(ResourceAlert).where(
-                col(ResourceAlert.resolved_at).is_(None),
-                col(ResourceAlert.kind).in_(TRAFFIC_KINDS),
-            )
-        ):
+        for alert in open_traffic_alerts(session):
             alerts.setdefault(alert.container_name or "", []).append(alert.title)
     items: list[dict[str, Any]] = []
     for container_id, name in names.items():
-        item = sums.get(container_id, TrafficSums())
-        if not (item.requests or item.errors or item.failed_logins or name in alerts):
+        counts = sums.get(container_id, Counts())
+        if not (
+            counts.requests or counts.errors or counts.failed_logins or name in alerts
+        ):
             continue
-        p95 = percentile(item.durations, 0.95)
         items.append(
             {
                 "name": name,
-                "requests": item.requests,
-                "server_errors": item.status_5xx,
+                "requests": counts.requests,
+                "server_errors": counts.status_5xx,
                 "server_error_percent": (
-                    round(item.status_5xx / item.requests * 100, 1)
-                    if item.requests
-                    else None
+                    round(counts.server_error_percent, 1) if counts.requests else None
                 ),
-                "p95": format_ms(p95) if p95 is not None else None,
-                "error_lines": item.errors,
-                "failed_logins": item.failed_logins,
+                "p95": format_ms(counts.p95_ms) if counts.p95_ms is not None else None,
+                "error_lines": counts.errors,
+                "failed_logins": counts.failed_logins,
                 "open_alerts": alerts.get(name, []),
             }
         )

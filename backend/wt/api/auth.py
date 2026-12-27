@@ -15,17 +15,17 @@ from wt.api.deps import (
     Ctx,
     clear_browser_cookie,
     clear_legacy_cookie,
+    require_admin,
     require_session,
     session_tokens,
     set_browser_cookie,
 )
-from wt.api.errors import too_many_attempts
+from wt.api.errors import stop_if_limited, too_many_attempts
 from wt.api.passkeys import AuthenticationCredentialIn, PasskeyLoginOptionsOut
 from wt.auth import sessions, totp
 from wt.auth.admin import (
     create_admin,
     has_admin,
-    load_admin,
     update_password_hash,
     use_totp_step,
 )
@@ -102,9 +102,7 @@ def auth_attempt(ctx: AppContext) -> Generator[None]:
 
 def check_limit(ctx: AppContext) -> None:
     """While the login limit blocks: 429 with Retry-After."""
-    retry_after = ctx.login_limit.retry_after()
-    if retry_after is not None:
-        raise too_many_attempts(retry_after)
+    stop_if_limited(ctx.login_limit.retry_after())
 
 
 def check_setup_token(ctx: AppContext, token: str) -> None:
@@ -215,10 +213,7 @@ def _verify_password_and_totp(
     ctx: AppContext, password: str, totp_code: str, *, failure_status: int
 ) -> None:
     """Verify the admin password and TOTP code, and rehash legacy Argon2id hashes."""
-    admin = load_admin(ctx.engine)
-    if admin is None:
-        raise HTTPException(409, "Set up the admin first")
-
+    admin = require_admin(ctx)
     try:
         totp_secret = open_secret(admin.totp_secret, ctx.env.secret_key)
     except SecretKeyError as error:
@@ -243,8 +238,7 @@ def _verify_password_and_totp(
 def _begin_passkey_assertion(
     request: Request, ctx: AppContext, *, kind: AuthChallengeKind
 ) -> PasskeyLoginOptionsOut:
-    if not has_admin(ctx.engine):
-        raise HTTPException(409, "Set up the admin first")
+    require_admin(ctx)
     try:
         rp_id, expected_origin = webauthn_origin(
             request.headers.get("origin"), request.headers.get("host")
@@ -264,8 +258,7 @@ def _verify_passkey_assertion(
     kind: AuthChallengeKind,
     failure_status: int,
 ) -> None:
-    if not has_admin(ctx.engine):
-        raise HTTPException(409, "Set up the admin first")
+    require_admin(ctx)
     try:
         finish_authentication(
             ctx.engine,
@@ -318,9 +311,7 @@ def login(
 def passkey_login_begin(request: Request, ctx: Ctx) -> PasskeyLoginOptionsOut:
     """Create a one-time WebAuthn challenge for passkey login."""
     check_limit(ctx)
-    retry_after = ctx.passkey_begin_limit.take()
-    if retry_after is not None:
-        raise too_many_attempts(retry_after)
+    stop_if_limited(ctx.passkey_begin_limit.take())
     return _begin_passkey_assertion(request, ctx, kind="login")
 
 
@@ -368,19 +359,9 @@ def reauth_passkey_finish(
 
 
 @router.post("/keepalive")
-def keepalive(
-    request: Request,
-    ctx: Ctx,
-    wt_browser: BrowserCookie = None,
-) -> KeepaliveOut:
+def keepalive(session: ActiveSession) -> KeepaliveOut:
     """Extend the active tab session on real user input. Returns 401 when expired."""
-    tokens = session_tokens(request, wt_browser)
-    if tokens is None:
-        raise HTTPException(401, "Log in first")
-    touched = sessions.touch_session(ctx.engine, *tokens)
-    if touched is None:
-        raise HTTPException(401, "Log in first")
-    return KeepaliveOut(expires_at=touched.expires)
+    return KeepaliveOut(expires_at=session.expires)
 
 
 @router.post("/logout", status_code=204)

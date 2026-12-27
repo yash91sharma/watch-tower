@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 
 from wt import clock
 from wt.api.deps import Ctx, bearer_token
-from wt.api.errors import too_many_attempts
+from wt.api.errors import stop_if_limited
 from wt.auth.mcp_tokens import McpTokenItem, authenticate_mcp_token
 from wt.context import AppContext
 from wt.mcp.protocol import (
@@ -42,9 +42,7 @@ SERVER_VERSION = _server_version()
 
 
 async def _require_mcp_token(request: Request, ctx: AppContext) -> McpTokenItem:
-    retry_after = ctx.mcp_limit.retry_after()
-    if retry_after is not None:
-        raise too_many_attempts(retry_after)
+    stop_if_limited(ctx.mcp_limit.retry_after())
     token = bearer_token(request.headers.get("authorization"))
     item = (
         await asyncio.to_thread(authenticate_mcp_token, ctx.engine, token)
@@ -74,9 +72,7 @@ async def mcp_post(request: Request, ctx: Ctx) -> Response:
     """Handle one stateless MCP JSON-RPC 2.0 request or notification."""
     started = clock.now()
     token = await _require_mcp_token(request, ctx)
-    retry_after = ctx.mcp_call_limit.take()
-    if retry_after is not None:
-        raise too_many_attempts(retry_after)
+    stop_if_limited(ctx.mcp_call_limit.take())
 
     header_version = request.headers.get("mcp-protocol-version")
     if header_version is not None and header_version not in SUPPORTED_VERSIONS:

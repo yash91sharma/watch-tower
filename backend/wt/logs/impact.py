@@ -4,7 +4,7 @@ and the hour after the update. WT sends no push: the alerts already cover large 
 
 from dataclasses import dataclass
 
-from wt.logs.counts import Counts, format_ms, percentile
+from wt.logs.counts import Counts, format_ms
 
 # The requests that each hour needs for the server error and p95 checks.
 MIN_REQUESTS = 20
@@ -15,10 +15,6 @@ class Impact:
     # For example "Errors 0.2% → 4.1%".
     label: str
     worse: bool
-
-
-def _percent(counts: Counts) -> float:
-    return counts.status_5xx / counts.requests * 100
 
 
 def impact(before: Counts | None, after: Counts | None) -> Impact | None:
@@ -34,12 +30,11 @@ def impact(before: Counts | None, after: Counts | None) -> Impact | None:
         return None
     parts: list[tuple[str, bool]] = []
     if before.requests >= MIN_REQUESTS and after.requests >= MIN_REQUESTS:
-        old, new = _percent(before), _percent(after)
+        old, new = before.server_error_percent, after.server_error_percent
         parts.append(
             (f"Errors {old:.1f}% → {new:.1f}%", new >= 2 * old and new - old >= 1)
         )
-        old_p95 = percentile(before.durations, 0.95)
-        new_p95 = percentile(after.durations, 0.95)
+        old_p95, new_p95 = before.p95_ms, after.p95_ms
         if old_p95 is not None and new_p95 is not None:
             parts.append(
                 (

@@ -40,6 +40,12 @@ def too_many_attempts(retry_after: int) -> HTTPException:
     )
 
 
+def stop_if_limited(retry_after: int | None) -> None:
+    """429 while a limit blocks. `retry_after`: the seconds until it ends, or None."""
+    if retry_after is not None:
+        raise too_many_attempts(retry_after)
+
+
 def validation_error(*items: tuple[tuple[str, ...], str]) -> RequestValidationError:
     """Build a 422 RequestValidationError from `(location, message)` pairs."""
     return RequestValidationError(

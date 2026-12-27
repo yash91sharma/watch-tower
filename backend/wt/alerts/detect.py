@@ -173,31 +173,22 @@ def _eval_cap_and_anomaly(
         if base is None
         else (rules.z_threshold * base.sigma if rise is None else rise)
     )
-    finding: SignalFinding | None = None
-    if trig_tail is not None and cap_hit:
-        finding = SignalFinding(
-            kind,
-            Severity.CRITICAL,
-            AlertTrigger.THRESHOLD,
-            trig_tail[-1],
-            base.median if base is not None else None,
-            cap,
-            rules.trigger_minutes,
-        )
-    elif (
+    anomaly = (
         trig_tail is not None
         and floor_hit
         and base is not None
         and all(v >= base.median + margin for v in trig_tail)
-    ):
+    )
+    finding: SignalFinding | None = None
+    if trig_tail is not None and (cap_hit or anomaly):
         finding = SignalFinding(
-            kind,
-            Severity.NORMAL,
-            AlertTrigger.ANOMALY,
-            trig_tail[-1],
-            base.median,
-            cap,
-            rules.trigger_minutes,
+            kind=kind,
+            severity=Severity.CRITICAL if cap_hit else Severity.NORMAL,
+            trigger=AlertTrigger.THRESHOLD if cap_hit else AlertTrigger.ANOMALY,
+            current=trig_tail[-1],
+            baseline=base.median if base is not None else None,
+            cap=cap,
+            duration_minutes=rules.trigger_minutes,
         )
     recovered = rec_below and (
         not rec_needs_base
@@ -327,47 +318,35 @@ def eval_container_cpu(
     name: str, cores_series: Sequence[float | None], rules: PresetRules
 ) -> SignalEval:
     """Evaluate single-container runaway CPU (cores used) against baseline or 2x cap."""
+    cap = rules.container_cpu_cores
     trig_tail = _tail(cores_series, rules.container_cpu_minutes)
     finding: SignalFinding | None = None
-    if trig_tail is not None and all(
-        value >= rules.container_cpu_cores for value in trig_tail
-    ):
+    if trig_tail is not None and all(value >= cap for value in trig_tail):
         base = _baseline_slice(
             cores_series,
             min_sigma=MIN_SIGMA_CORES,
             min_samples=SHORT_BASELINE_MIN_SAMPLES,
         )
-        latest = trig_tail[-1]
         if base is not None:
-            anom_bound = base.median + rules.z_threshold * base.sigma
-            if all(value >= anom_bound for value in trig_tail):
-                finding = SignalFinding(
-                    kind=AlertKind.CONTAINER_CPU,
-                    severity=Severity.NORMAL,
-                    trigger=AlertTrigger.ANOMALY,
-                    current=latest,
-                    baseline=base.median,
-                    cap=rules.container_cpu_cores,
-                    duration_minutes=rules.container_cpu_minutes,
-                    container_name=name,
-                )
-        elif all(
-            value >= rules.container_cpu_cores * NO_BASELINE_CPU_FACTOR
-            for value in trig_tail
-        ):
+            limit = base.median + rules.z_threshold * base.sigma
+        else:
+            limit = cap * NO_BASELINE_CPU_FACTOR
+        if all(value >= limit for value in trig_tail):
             finding = SignalFinding(
                 kind=AlertKind.CONTAINER_CPU,
                 severity=Severity.NORMAL,
-                trigger=AlertTrigger.THRESHOLD,
-                current=latest,
-                baseline=None,
-                cap=rules.container_cpu_cores * NO_BASELINE_CPU_FACTOR,
+                trigger=AlertTrigger.THRESHOLD
+                if base is None
+                else AlertTrigger.ANOMALY,
+                current=trig_tail[-1],
+                baseline=None if base is None else base.median,
+                cap=limit if base is None else cap,
                 duration_minutes=rules.container_cpu_minutes,
                 container_name=name,
             )
     rec_tail = _tail(cores_series, rules.recovery_minutes)
     recovered = rec_tail is not None and all(
-        value < rules.container_cpu_cores * CPU_RECOVERY_FACTOR for value in rec_tail
+        value < cap * CPU_RECOVERY_FACTOR for value in rec_tail
     )
     return SignalEval(triggered=finding, recovered=recovered)
 

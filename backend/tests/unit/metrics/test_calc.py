@@ -16,6 +16,7 @@ from wt.metrics.calc import (
     mean,
     mean_int,
     memory_used,
+    percent,
     rate,
     share_percent,
     total,
@@ -168,3 +169,10 @@ def test_disk_io_bps_is_read_plus_write() -> None:
     assert disk_io_bps(None, 50.0) == 50.0
     assert disk_io_bps(100.0, None) == 100.0
     assert disk_io_bps(None, None) is None
+
+
+def test_percent_of_a_whole() -> None:
+    assert percent(1, 4) == 25.0
+    assert percent(5, 4) == 125.0
+    # For example a VM with no swap.
+    assert percent(0, 0) is None
