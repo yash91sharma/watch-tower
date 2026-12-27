@@ -1,6 +1,7 @@
 #!/bin/sh
-# Test app. It writes one log line each second. Env MODE: "normal", "json", "fast"
-# (1,000 lines each second) or "http" (also an HTTP server on port 8080: / gives 200,
+# Test app. It writes one log line each second. Env MODE: "normal", "json",
+# "levels" (JSON, a warning with colors, and an error with a stack trace), "fast" (1,000
+# lines each second) or "http" (also an HTTP server on port 8080: / gives 200,
 # /cgi-bin/fail gives 500).
 #   Unhealthy:  docker exec <name> rm /tmp/ok        (back: touch /tmp/ok)
 #   Crash K times (with restart: on-failure):
@@ -40,6 +41,10 @@ while true; do
   if [ "$MODE" = "json" ]; then
     echo "{\"level\":\"info\",\"n\":$n,\"msg\":\"tick\"}"
     echo "error line $n" >&2
+  elif [ "$MODE" = "levels" ]; then
+    echo "{\"level\":\"info\",\"n\":$n,\"msg\":\"tick\"}"
+    printf '\033[33m%s WARN\033[39m job %s is slow\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$n"
+    printf 'error line %s\n    at run (/app/job.js:41:7)\n    at tick (/app/job.js:9:3)\n' "$n" >&2
   elif [ "$MODE" = "fast" ]; then
     # 1,000 lines per second (the footprint test, task 16.22).
     i=0

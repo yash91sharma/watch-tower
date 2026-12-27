@@ -67,7 +67,7 @@ Example (Immich): `[Nest] 21  - 12/26/2026, 2:07:34 PM     LOG [Api:RouterExplor
 
 ### Groups (`wt/logs/record.py`, pure)
 
-`RecordReader` keeps the state of one log. A line continues the record above if both are on the same stream (stdout or stderr), the record above is a warning or an error, the line comes in 1 second or less, and one of these is true:
+`RecordReader` keeps the state of each stream of one log. Docker reads stdout and stderr separately, so their lines can mix. A line continues the last record of its stream if that record is a warning or an error, the line comes in 1 second or less, and one of these is true:
 
 - The line starts with a space or a tab.
 - The line starts with `Traceback (most recent call last):`, `Caused by:` or `goroutine <n> [`, or it is the text between two Python tracebacks.

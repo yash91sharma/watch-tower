@@ -280,6 +280,26 @@ def test_a_line_of_the_other_stream_is_a_new_record() -> None:
     assert reader.read(LogLine(TIME, "stdout", "  indented")).continues is False
 
 
+def test_a_line_of_the_other_stream_does_not_end_a_stack_trace() -> None:
+    # Docker reads stdout and stderr separately, so their lines can mix.
+    reader = RecordReader()
+    lines: list[tuple[Stream, str]] = [
+        ("stderr", "ERROR: job failed"),
+        ("stdout", "WARN: slow"),
+        ("stderr", "    at run (job.js:1:2)"),
+        ("stdout", "  2300 ms"),
+    ]
+
+    records = [reader.read(LogLine(TIME, stream, text)) for stream, text in lines]
+
+    assert [(item.level, item.continues) for item in records] == [
+        (Level.ERROR, False),
+        (Level.WARN, False),
+        (Level.ERROR, True),
+        (Level.WARN, True),
+    ]
+
+
 def test_a_later_line_is_a_new_record() -> None:
     reader = RecordReader()
     reader.read(LogLine(TIME, "stderr", "ERROR: db down"))

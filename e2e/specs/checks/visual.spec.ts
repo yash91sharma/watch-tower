@@ -23,6 +23,23 @@ const sidebar = (page: Page) => page.getByRole("navigation", { name: "Container 
 // The footer shows the app version: it changes at each version bump.
 const footer = (page: Page) => page.getByRole("contentinfo");
 
+// The logs page: one record of each level, and an error with a stack trace.
+const LOG_RECORDS = [
+  { level: "info", group: "Info", message: "start job 1" },
+  { level: "debug", group: "Debug", message: "read 12 files" },
+  { level: "warn", group: "Warning", message: "job 1 is slow: 2300 ms. This is more than the limit of 1000 ms for a job of this type" },
+  { level: "error", group: "Error", message: "job 1 failed", stream: "stderr" },
+  { level: "error", group: "Error", message: "    at run (/app/job.js:41:7)", stream: "stderr", continues: true },
+  { level: null, group: "Other", message: "a line with no level" },
+  { level: "info", group: "Info", message: "start job 2" },
+]
+  .map((record, second) => {
+    const time = `2026-01-02T03:04:0${String(second)}Z`;
+    return { time, stream: "stdout", fields: {}, text: record.message, continues: false, ...record };
+  })
+  .map((record) => `data: ${JSON.stringify(record)}\n\n`)
+  .join("");
+
 async function open(page: Page, path: string, heading: string, colorScheme: (typeof MODES)[number]) {
   await page.emulateMedia({ colorScheme });
   await page.goto(path);
@@ -107,13 +124,20 @@ test.describe("logged in", () => {
       await expect(page).toHaveScreenshot(`settings-${colorScheme}.png`, { fullPage: true, mask: [sidebar(page), footer(page)], stylePath });
     });
 
-    test(`logs page, ${colorScheme}`, async ({ page }) => {
-      await open(page, "/containers/wt_test_e2e_json/logs", "Logs: wt_test_e2e_json", colorScheme);
-      const log = page.getByRole("log");
-      await expect(log.locator("[data-index]").first()).toBeVisible();
+    test.describe("with fixed records", () => {
+      // In WebKit, a request of the service worker does not go to page.route.
+      test.use({ serviceWorkers: "block" });
 
-      // The lines change on each run: mask them.
-      await expect(page).toHaveScreenshot(`logs-${colorScheme}.png`, { fullPage: true, mask: [log, sidebar(page), footer(page)] });
+      test(`logs page, ${colorScheme}`, async ({ page }) => {
+        // The real lines change on each run: show fixed records.
+        await page.route(/\/api\/containers\/wt_test_e2e_json\/logs\?/, (route) =>
+          route.fulfill({ contentType: "text/event-stream", body: LOG_RECORDS }),
+        );
+        await open(page, "/containers/wt_test_e2e_json/logs", "Logs: wt_test_e2e_json", colorScheme);
+        await expect(page.getByRole("log").locator("[data-index]")).toHaveCount(6);
+
+        await expect(page).toHaveScreenshot(`logs-${colorScheme}.png`, { fullPage: true, mask: [sidebar(page), footer(page)] });
+      });
     });
 
     test(`not found page, ${colorScheme}`, async ({ page }) => {

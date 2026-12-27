@@ -189,8 +189,23 @@ _MAX_GAP = timedelta(seconds=1)
 
 class RecordReader:
     """The lines of one log, in order, to records. A line of a stack trace is a part of
-    the warning or error above it, and gets its level.
+    the warning or error above it in the same stream, and gets its level.
     """
+
+    def __init__(self) -> None:
+        # Docker reads stdout and stderr separately, so a line of one stream can come
+        # between an error and its stack trace in the other stream.
+        self._streams: dict[Stream, _StreamReader] = {
+            "stdout": _StreamReader(),
+            "stderr": _StreamReader(),
+        }
+
+    def read(self, line: LogLine) -> LogRecord:
+        return self._streams[line.stream].read(line)
+
+
+class _StreamReader:
+    """The state of one stream for RecordReader."""
 
     def __init__(self) -> None:
         # The warning or error that can get more lines, and the last line of it.
@@ -202,7 +217,7 @@ class RecordReader:
     def read(self, line: LogLine) -> LogRecord:
         record = log_record(line)
         parent = self._parent
-        if parent is not None and self._is_part(record, parent):
+        if parent is not None and self._is_part(record):
             record = replace(
                 record,
                 level=parent.level,
@@ -221,8 +236,8 @@ class RecordReader:
             self._in_traceback = False
         return record
 
-    def _is_part(self, record: LogRecord, parent: LogRecord) -> bool:
-        if record.stream != parent.stream or record.message != record.text:
+    def _is_part(self, record: LogRecord) -> bool:
+        if record.message != record.text:
             # A line with its own time, level or fields is a new record.
             return False
         if (

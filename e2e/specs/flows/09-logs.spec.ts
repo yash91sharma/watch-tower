@@ -1,5 +1,6 @@
-// Flow 9 (task 16.14): the logs of wt_test_e2e_json (a JSON line on stdout and an "error
-// line" on stderr each second): live tail, search, JSON pretty-print, download and the way back.
+// Flow 9 (task 16.14): the logs of wt_test_e2e_json (each second a JSON line, a warning with
+// colors, and an error with a stack trace): live tail, levels, search, details, older lines,
+// download and the way back.
 import { readFileSync } from "node:fs";
 
 import { expect, type Page, test } from "@playwright/test";
@@ -9,6 +10,7 @@ import { useSession } from "../../helpers/admin";
 useSession();
 
 const rows = (page: Page) => page.getByRole("log").locator("[data-index]");
+const messages = (page: Page) => page.getByRole("log").locator('[data-part="message"]');
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/containers/wt_test_e2e_json/logs");
@@ -16,13 +18,26 @@ test.beforeEach(async ({ page }) => {
   await expect(rows(page).first()).toBeVisible();
 });
 
-test("the live tail adds new lines, stderr in another color", async ({ page }) => {
+test("the live tail adds new lines, with a level and no color codes", async ({ page }) => {
   const last = await rows(page).last().textContent();
-
   await expect(rows(page).last()).not.toHaveText(last ?? "", { timeout: 10_000 });
 
-  await expect(rows(page).filter({ hasText: /^error line \d+$/ }).last()).toHaveClass(/text-destructive/);
-  await expect(rows(page).filter({ hasText: /"msg":"tick"/ }).last()).not.toHaveClass(/text-destructive/);
+  await expect(rows(page).filter({ hasText: /info.*tick/ }).last()).toBeVisible();
+  await expect(rows(page).filter({ hasText: /warn.*job \d+ is slow/ }).last()).toBeVisible();
+  await expect(rows(page).filter({ hasText: /error.*error line \d+/ }).last()).toBeVisible();
+  for (const text of await messages(page).allTextContents()) expect(text).not.toContain("[33m");
+});
+
+test("the legend hides a level and shows it again", async ({ page }) => {
+  const errors = messages(page).filter({ hasText: /^error line \d+$/ });
+  await expect(errors.first()).toBeVisible();
+
+  await page.getByRole("button", { name: /^Error/ }).click();
+  await expect(errors).toHaveCount(0);
+  await expect(messages(page).filter({ hasText: /^tick$/ }).first()).toBeVisible();
+
+  await page.getByRole("button", { name: /^Error/ }).click();
+  await expect(errors.first()).toBeVisible();
 });
 
 test("search marks the matches, counts them and can show only them", async ({ page }) => {
@@ -33,16 +48,36 @@ test("search marks the matches, counts them and can show only them", async ({ pa
 
   await page.getByRole("button", { name: "Only matches" }).click();
   await expect(page.getByRole("button", { name: "Only matches" })).toHaveAttribute("aria-pressed", "true");
-  for (const text of await rows(page).allTextContents()) expect(text).toMatch(/^error line \d+$/);
+  await expect(messages(page).filter({ hasText: /^tick$/ })).toHaveCount(0);
+  for (const text of await messages(page).allTextContents()) expect(text).toMatch(/^error line \d+$/);
 });
 
-test("the JSON toggle formats the JSON lines only", async ({ page }) => {
-  await page.getByRole("button", { name: "Format JSON" }).click();
+test("a stack trace is one closed row, and a click on a row shows its details", async ({ page }) => {
+  // A search pauses the log, so that the rows stay in their place.
+  await page.getByLabel("Search").fill("tick");
+  await page.getByRole("button", { name: "2 more lines" }).last().click();
+  await expect(page.locator('[data-part="more"]')).toContainText("at run (/app/job.js:41:7)");
 
-  await expect(rows(page).filter({ hasText: '"level": "info"' }).first()).toBeVisible();
-  const json = (await rows(page).filter({ hasText: '"level": "info"' }).first().textContent()) ?? "";
-  expect(json).toContain('{\n  "level": "info",\n');
-  await expect(rows(page).filter({ hasText: /^error line \d+$/ }).first()).toBeVisible();
+  await messages(page).filter({ hasText: /^tick$/ }).last().click();
+  const details = page.locator('[data-part="details"]');
+  await expect(details).toContainText("Stream");
+  await expect(details).toContainText(/\{"level":"info","n":\d+,"msg":"tick"\}/);
+});
+
+test("older lines load above the first line until the start of the log", async ({ page }) => {
+  const log = page.getByRole("log");
+  // The page asks for older lines at each scroll near the start.
+  await expect(async () => {
+    await log.hover();
+    await page.mouse.wheel(0, -100_000);
+    await expect(log.getByText("Start of the log")).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 30_000 });
+
+  await log.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await messages(page).first().click();
+  await expect(page.locator('[data-part="details"]')).toContainText('{"level":"info","n":1,"msg":"tick"}');
 });
 
 test("download gives the full log as a text file", async ({ page }) => {

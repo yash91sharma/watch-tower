@@ -57,6 +57,21 @@ test("groupLines puts the lines of a stack trace in their record", () => {
   ]);
 });
 
+test("groupLines puts a line in the last record of its stream", () => {
+  const groups = groupLines([
+    logLine({ id: 0, stream: "stderr", text: "ERROR: job failed" }),
+    logLine({ id: 1, stream: "stdout", text: "tick" }),
+    logLine({ id: 2, stream: "stderr", text: "  at run", continues: true }),
+    logLine({ id: 3, stream: "stdout", text: "tock" }),
+  ]);
+
+  expect(groups.map(({ line, more }) => [line.id, more.map((part) => part.id)])).toEqual([
+    [0, [2]],
+    [1, []],
+    [3, []],
+  ]);
+});
+
 test("countLevels counts the records, not the lines", () => {
   expect(countLevels(groupLines(trace))).toEqual({ Error: 2, Warning: 0, Info: 1, Debug: 0, Other: 0 });
   expect(Object.keys(countLevels([]))).toEqual(LEVEL_GROUPS);

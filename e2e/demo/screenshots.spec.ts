@@ -126,7 +126,7 @@ test("README screenshots", async ({ browser }) => {
   await desktop.waitForTimeout(500);
   await desktop.screenshot({ path: `${OUT}/container.png` });
   await desktop.goto("/containers/photos-ml/logs");
-  await expect(desktop.getByText(/face-detect/).first()).toBeVisible({ timeout: 30_000 });
+  await expect(desktop.getByText("slow job").first()).toBeVisible({ timeout: 30_000 });
   await desktop.waitForTimeout(DRAW_MS);
   await desktop.screenshot({ path: `${OUT}/logs.png` });
   // The traffic of an app for 7 days: the red marker is the update that made it slower.

@@ -24,7 +24,7 @@ services:
   json:
     <<: *app
     container_name: wt_test_e2e_json
-    environment: [MODE=json]
+    environment: [MODE=levels]
   tty:
     <<: *app
     container_name: wt_test_e2e_tty

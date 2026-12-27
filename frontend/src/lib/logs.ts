@@ -49,13 +49,22 @@ export function isAfter(a: string, b: string): boolean {
   return key(a) > key(b);
 }
 
-/** The lines as records. A line that continues a line that is not loaded is its own record. */
+/**
+ * The lines as records. A line continues the last record of its stream: the lines of stdout and
+ * stderr can mix. A line that continues a line that is not loaded is its own record.
+ */
 export function groupLines(lines: LogLine[]): LogGroup[] {
   const groups: LogGroup[] = [];
+  const last: Partial<Record<LogLine["stream"], LogGroup>> = {};
   for (const line of lines) {
-    const last = groups.at(-1);
-    if (line.continues && last) last.more.push(line);
-    else groups.push({ line, more: [] });
+    const parent = last[line.stream];
+    if (line.continues && parent) {
+      parent.more.push(line);
+      continue;
+    }
+    const group = { line, more: [] };
+    last[line.stream] = group;
+    groups.push(group);
   }
   return groups;
 }
