@@ -35,3 +35,20 @@ export function formatLogTime(iso: string | null): string {
   const time = logTime.format(new Date(iso));
   return isToday(iso) ? time : `${logDate.format(new Date(iso))} ${time}`;
 }
+
+const fullTime = new Intl.DateTimeFormat("en", {
+  year: "numeric",
+  month: "short",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  fractionalSecondDigits: 3,
+  hourCycle: "h23",
+  timeZoneName: "short",
+});
+
+/** The time with the date, the milliseconds and the time zone: "Dec 23, 2026, 14:07:34.123 UTC". */
+export function formatFullTime(iso: string | null): string {
+  return iso ? fullTime.format(new Date(iso)) : "-";
+}

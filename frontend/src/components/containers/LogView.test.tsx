@@ -245,3 +245,43 @@ test("when paused, the bar shows the number of new lines", async () => {
   await user.click(screen.getByRole("button", { name: "Follow" }));
   expect(screen.getByText("Live")).toBeInTheDocument();
 });
+
+const json = logLine({ id: 0, text: '{"msg":"db down","ms":12}', message: "db down", fields: { ms: "12" } });
+const details = () => document.querySelector('[data-part="details"]');
+
+test("a click on a row or on its button shows the details, and hides them again", async () => {
+  const user = userEvent.setup();
+  render(<LogView groups={groupLines([json, logLine({ id: 1, text: "next" })])} />);
+  expect(details()).toBeNull();
+
+  await user.click(screen.getByText("db down"));
+  expect(details()).toHaveTextContent("ms");
+  expect(screen.getByRole("button", { name: "Follow" })).toBeInTheDocument();
+  // A click in the details, for example to select text, does not close them.
+  await user.click(screen.getByText("Original line"));
+  expect(details()).not.toBeNull();
+
+  const [button] = screen.getAllByRole("button", { name: "Details" });
+  expect(button).toHaveAttribute("aria-expanded", "true");
+  if (button) await user.click(button);
+  expect(details()).toBeNull();
+});
+
+test("a click that selects text does not open the details", async () => {
+  const user = userEvent.setup();
+  render(<LogView groups={groupLines([json])} />);
+  vi.spyOn(window, "getSelection").mockReturnValue({ isCollapsed: false } as Selection);
+
+  await user.click(screen.getByText("db down"));
+
+  expect(details()).toBeNull();
+});
+
+test("a match that is only in the original line opens the details", () => {
+  const { rerender } = render(<LogView groups={groupLines([json])} query="down" currentId={0} />);
+  expect(details()).toBeNull();
+
+  rerender(<LogView groups={groupLines([json])} query='"ms":12' currentId={0} />);
+
+  expect(screen.getByText('"ms":12', { selector: "mark" })).toBeInTheDocument();
+});

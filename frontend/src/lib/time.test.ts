@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { formatAgo, formatLogTime, formatTime, isToday } from "@/lib/time";
+import { formatAgo, formatFullTime, formatLogTime, formatTime, isToday } from "@/lib/time";
 
 test("formatTime shows the time in the browser time zone", () => {
   const iso = "2026-01-01T12:30:00Z";
@@ -46,4 +46,9 @@ test("the time of an older log line has the date", () => {
   expect(isToday(old)).toBe(false);
   expect(formatLogTime(old)).toBe("Jan 02 03:04:05");
   expect(formatLogTime(null)).toBe("-");
+});
+
+test("the full time of a log line has the date, the milliseconds and the time zone", () => {
+  expect(formatFullTime(new Date(2026, 0, 2, 3, 4, 5, 67).toISOString())).toMatch(/^Jan 02, 2026, 03:04:05\.067 \S+$/);
+  expect(formatFullTime(null)).toBe("-");
 });

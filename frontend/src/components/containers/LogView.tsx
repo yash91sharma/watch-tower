@@ -45,8 +45,8 @@ export function LogView({
   const lastTop = useRef(0);
   // null: follow. Else the id of the last record when the view paused, to count the new ones.
   const [pausedAfter, setPausedAfter] = useState<number | null>(null);
-  // The stack traces that the user opened (true) or closed (false).
-  const [traces, setTraces] = useState<ReadonlyMap<number, boolean>>(new Map());
+  // The stack traces ("trace-1") and details ("details-1") that the user opened (true) or closed (false).
+  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const follow = pausedAfter === null;
   function setFollow(on: boolean) {
     if (on) setPausedAfter(null);
@@ -84,6 +84,12 @@ export function LogView({
   useEffect(() => {
     if (currentId !== null) showRecord(currentId);
   }, [currentId]);
+
+  function toggle(key: string, open: boolean) {
+    // Pause: in follow mode, the next line moves the opened row away.
+    setFollow(false);
+    setToggled(new Map(toggled).set(key, open));
+  }
 
   function onScroll() {
     const element = scrollRef.current;
@@ -141,8 +147,11 @@ export function LogView({
             if (!group) return null;
             const { id } = group.line;
             const current = id === currentId;
-            // The current match can be in a closed stack trace: open it.
-            const open = traces.get(id) ?? (current && group.more.some((part) => hasMatch(part.text, query)));
+            // The current match can be in a closed stack trace, or only in the original line: open it.
+            const inTrace = current && group.more.some((part) => hasMatch(part.text, query));
+            const inDetails = current && !inTrace && hasMatch(group.line.text, query) && !hasMatch(group.line.message, query);
+            const traceOpen = toggled.get(`trace-${String(id)}`) ?? inTrace;
+            const detailsOpen = toggled.get(`details-${String(id)}`) ?? inDetails;
             return (
               <div
                 key={item.key}
@@ -157,11 +166,13 @@ export function LogView({
                   current={current}
                   striped={item.index % 2 === 1}
                   showDate={showDate}
-                  open={open}
-                  onToggle={() => {
-                    // Pause: in follow mode, the next line moves the opened row away.
-                    setFollow(false);
-                    setTraces(new Map(traces).set(id, !open));
+                  traceOpen={traceOpen}
+                  onToggleTrace={() => {
+                    toggle(`trace-${String(id)}`, !traceOpen);
+                  }}
+                  detailsOpen={detailsOpen}
+                  onToggleDetails={() => {
+                    toggle(`details-${String(id)}`, !detailsOpen);
                   }}
                 />
               </div>

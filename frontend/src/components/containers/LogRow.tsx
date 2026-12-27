@@ -1,9 +1,12 @@
 // One record of the log: time, level and message in columns. On a phone, the message is below the
 // time and the level. Errors are red and warnings yellow: a tint, a bar on the left and the level word.
-// The lines of a stack trace are below the message, closed at first.
+// The lines of a stack trace are below the message, closed at first. A click on the row shows its details.
 import { ChevronDown, ChevronRight } from "lucide-react";
+import type { MouseEvent } from "react";
 
-import { highlight, type LogGroup, type LogLine } from "@/lib/logs";
+import { LogDetails } from "@/components/containers/LogDetails";
+import { Marked } from "@/components/containers/Marked";
+import type { LogGroup, LogLine } from "@/lib/logs";
 import { formatLogTime } from "@/lib/time";
 import { cn, plural } from "@/lib/utils";
 
@@ -16,27 +19,21 @@ const LEVEL_COLORS: Partial<Record<LogLine["group"], string>> = {
   Warning: "font-semibold text-warning",
 };
 
-/** The text with the matches of the search marked. */
-export function Marked({ text, query }: { text: string; query: string }) {
-  return highlight(text, query).map((part, index) =>
-    part.match ? (
-      <mark key={index} className="rounded-sm bg-yellow-200 text-black">
-        {part.text}
-      </mark>
-    ) : (
-      part.text
-    ),
-  );
+function Chevron({ open }: { open: boolean }) {
+  const Icon = open ? ChevronDown : ChevronRight;
+  return <Icon aria-hidden className="size-3" />;
 }
 
 export function LogRow({
-  group: { line, more },
+  group,
   query,
   current,
   striped,
   showDate,
-  open,
-  onToggle,
+  traceOpen,
+  onToggleTrace,
+  detailsOpen,
+  onToggleDetails,
 }: {
   group: LogGroup;
   query: string;
@@ -45,11 +42,20 @@ export function LogRow({
   striped: boolean;
   /** The log has lines that are not from today: make room for the date. */
   showDate: boolean;
-  /** The stack trace is open. */
-  open: boolean;
-  onToggle: () => void;
+  traceOpen: boolean;
+  onToggleTrace: () => void;
+  detailsOpen: boolean;
+  onToggleDetails: () => void;
 }) {
-  const Chevron = open ? ChevronDown : ChevronRight;
+  const { line, more } = group;
+
+  function onRowClick(event: MouseEvent<HTMLDivElement>) {
+    // Not for a button or the open details, and not when the user selects text to copy it.
+    const inside = event.target instanceof Element && event.target.closest('button, [data-part="details"]');
+    if (inside || window.getSelection()?.isCollapsed === false) return;
+    onToggleDetails();
+  }
+
   return (
     <div
       className={cn(
@@ -58,7 +64,12 @@ export function LogRow({
         TINTS[line.group],
         current && "outline-2 -outline-offset-2 outline-primary",
       )}
+      onClick={onRowClick}
     >
+      {/* For the keyboard and screen readers. On a touch screen, the full row is the target. */}
+      <button type="button" aria-label="Details" aria-expanded={detailsOpen} className="-mr-2 h-5 shrink-0" onClick={onToggleDetails}>
+        <Chevron open={detailsOpen} />
+      </button>
       <span className={cn("shrink-0 text-muted-foreground tabular-nums", showDate ? "sm:w-[15ch]" : "sm:w-[8ch]")}>
         {formatLogTime(line.time)}
       </span>
@@ -70,19 +81,20 @@ export function LogRow({
         {more.length > 0 && (
           <button
             type="button"
-            aria-expanded={open}
+            aria-expanded={traceOpen}
             className="inline-flex items-center gap-1 text-muted-foreground hover:underline pointer-coarse:min-h-11"
-            onClick={onToggle}
+            onClick={onToggleTrace}
           >
-            <Chevron aria-hidden className="size-3" />
+            <Chevron open={traceOpen} />
             {plural(more.length, "more line", "more lines")}
           </button>
         )}
-        {open && (
+        {traceOpen && (
           <div data-part="more">
             <Marked text={more.map((part) => part.text).join("\n")} query={query} />
           </div>
         )}
+        {detailsOpen && <LogDetails group={group} query={query} />}
       </div>
     </div>
   );
