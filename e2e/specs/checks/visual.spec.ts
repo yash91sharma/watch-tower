@@ -74,11 +74,11 @@ const LOG_RECORDS = [
   { level: "error", group: "Error", message: "job 1 failed", stream: "stderr" },
   { level: "error", group: "Error", message: "    at run (/app/job.js:41:7)", stream: "stderr", continues: true },
   { level: null, group: "Other", message: "a line with no level" },
-  { level: "info", group: "Info", message: "start job 2" },
+  { level: "info", group: "Info", message: "start job 2", summary: "type=thumbnail size=12" },
 ]
   .map((record, second) => {
     const time = `2026-01-02T03:04:0${String(second)}Z`;
-    return { time, stream: "stdout", fields: {}, text: record.message, continues: false, ...record };
+    return { time, stream: "stdout", fields: {}, summary: "", text: record.message, continues: false, ...record };
   })
   .map((record) => `data: ${JSON.stringify(record)}\n\n`)
   .join("");
