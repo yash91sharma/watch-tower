@@ -300,6 +300,7 @@ export function logRecord(overrides: Partial<LogRecord> = {}): LogRecord {
     group: "Other",
     message: text,
     fields: {},
+    summary: "",
     continues: false,
     ...overrides,
     text,

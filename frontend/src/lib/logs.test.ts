@@ -87,6 +87,14 @@ test("matchingGroups finds text in the full line and in the stack trace, not cas
   expect(ids("")).toEqual([]);
 });
 
+test("matchingGroups finds the short fields as the row shows them", () => {
+  const groups = groupLines([logLine({ text: '{"msg":"job done","ms":53}', summary: "ms=53" })]);
+
+  expect(matchingGroups(groups, "MS=53")).toHaveLength(1);
+  expect(matchingGroups(groups, '"ms":53')).toHaveLength(1);
+  expect(matchingGroups(groups, "ms=54")).toHaveLength(0);
+});
+
 test("hasMatch of an empty query is false", () => {
   expect(hasMatch("Text", "tex")).toBe(true);
   expect(hasMatch("Text", "")).toBe(false);

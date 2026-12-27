@@ -55,12 +55,14 @@ class LogRecord:
     group: LevelGroup
     message: str
     fields: dict[str, str]   # JSON and logfmt lines only
+    summary: str             # the short fields, for example "job=thumbnail ms=53"
     text: str                # the clean original line
     continues: bool          # part of the record above
 ```
 
 - **Level:** `line_level`, as now.
 - **JSON and logfmt:** `message` is the message and the error, with the rules that `error_types.py` has now (one shared function). `fields` has the other fields. No message field: `message` is the full line.
+- **Summary:** the row shows it in gray after the message. It has the first 5 fields with a text, a number or a boolean of max 40 characters. It does not have the level, the time, the message and the error. Search finds it too.
 - **Text:** WT looks for a time in the first 80 characters. It removes the time if its minutes and seconds are the same as the Docker time (±2 s; time zones differ by a multiple of 15 minutes). Then it removes a level word at the start, or directly after the removed time.
 
 Example (Immich): `[Nest] 21  - 12/26/2026, 2:07:34 PM     LOG [Api:RouterExplorer] Mapped ...` gives level `info` and message `[Nest] 21  - [Api:RouterExplorer] Mapped ...`.

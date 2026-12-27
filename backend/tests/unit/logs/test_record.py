@@ -143,6 +143,34 @@ def test_a_logfmt_line_gives_its_message_and_the_other_fields() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("text", "summary"),
+    [
+        (
+            '{"level":"info","time":1,"msg":"job done","job":"thumbnail","ms":53}',
+            "job=thumbnail ms=53",
+        ),
+        ('level=warn ts=1 msg="disk full" free=5%', "free=5%"),
+        (
+            '{"msg":"x","ok":true,"path":"/a b","ratio":0.5}',
+            'ok=true path="/a b" ratio=0.5',
+        ),
+        # Only in the details: no value, nested, long, or more than one line.
+        ('{"msg":"x","a":null,"b":"","c":{"d":1},"e":[1],"f":"g\\nh","i":1}', "i=1"),
+        (json.dumps({"msg": "x", "a": "b" * 40, "c": "d" * 41}), "a=" + "b" * 40),
+        # The message has the error.
+        ('{"msg":"x","err":"db down","id":7}', "id=7"),
+        # Max 5 fields.
+        ('{"msg":"x","a":1,"b":2,"c":3,"d":4,"e":5,"f":6}', "a=1 b=2 c=3 d=4 e=5"),
+        # The message is the full line, so it has the fields.
+        ('{"status":200}', ""),
+        ("INFO: a=1", ""),
+    ],
+)
+def test_the_summary_has_the_short_fields(text: str, summary: str) -> None:
+    assert record(text).summary == summary
+
+
 def test_a_json_line_with_no_message_shows_the_full_line() -> None:
     result = record('{"status": 200, "message": ""}')
 

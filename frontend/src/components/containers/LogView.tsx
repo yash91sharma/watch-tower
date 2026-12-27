@@ -170,7 +170,8 @@ export function LogView({
             const current = id === currentId;
             // The current match can be in a closed stack trace, or only in the original line: open it.
             const inTrace = current && group.more.some((part) => hasMatch(part.text, query));
-            const inDetails = current && !inTrace && hasMatch(group.line.text, query) && !hasMatch(group.line.message, query);
+            const inRow = hasMatch(group.line.message, query) || hasMatch(group.line.summary, query);
+            const inDetails = current && !inTrace && !inRow && hasMatch(group.line.text, query);
             const traceOpen = toggled.get(`trace-${String(id)}`) ?? inTrace;
             const detailsOpen = toggled.get(`details-${String(id)}`) ?? inDetails;
             return (

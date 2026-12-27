@@ -1625,6 +1625,8 @@ export interface components {
             fields: {
                 [key: string]: string;
             };
+            /** Summary */
+            summary: string;
             /** Text */
             text: string;
             /** Continues */

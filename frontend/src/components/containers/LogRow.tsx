@@ -75,8 +75,15 @@ export function LogRow({
       </span>
       <span className={cn("w-[5ch] shrink-0 text-muted-foreground uppercase", LEVEL_COLORS[line.group])}>{line.level}</span>
       <div className="min-w-0 basis-full wrap-break-word whitespace-pre-wrap sm:grow sm:basis-0">
-        <div data-part="message">
-          <Marked text={line.message} query={query} />
+        <div>
+          <span data-part="message">
+            <Marked text={line.message} query={query} />
+          </span>
+          {line.summary && (
+            <span data-part="summary" className="ml-3 text-muted-foreground">
+              <Marked text={line.summary} query={query} />
+            </span>
+          )}
         </div>
         {more.length > 0 && (
           <button

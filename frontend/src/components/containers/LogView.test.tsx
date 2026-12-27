@@ -300,3 +300,13 @@ test("a scroll near the start asks for older lines, but not in follow mode", () 
 
   expect(onStart).toHaveBeenCalledTimes(1);
 });
+
+test("a row shows the short fields after the message, and a match in them does not open the details", () => {
+  const done = logLine({ text: '{"msg":"job done","ms":53}', message: "job done", summary: "ms=53" });
+  render(<LogView groups={groupLines([done, logLine({ id: 1, text: "plain" })])} query="ms=5" currentId={0} />);
+
+  const parts = document.querySelectorAll('[data-part="summary"]');
+  expect(Array.from(parts, (part) => part.textContent)).toEqual(["ms=53"]);
+  expect(screen.getByText("ms=5", { selector: "mark" })).toBeInTheDocument();
+  expect(details()).toBeNull();
+});

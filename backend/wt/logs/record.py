@@ -11,8 +11,13 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 
 from wt.docker.logs import LogLine, Stream, clean_text
-from wt.logs.fields import MESSAGE_FIELDS, fields_message, line_fields
-from wt.logs.levels import Level, line_level, word_level
+from wt.logs.fields import (
+    ERROR_FIELDS,
+    MESSAGE_FIELDS,
+    fields_message,
+    line_fields,
+)
+from wt.logs.levels import LEVEL_FIELDS, Level, line_level, word_level
 
 
 class LevelGroup(StrEnum):
@@ -49,6 +54,8 @@ class LogRecord:
     message: str
     # The other fields of a JSON or logfmt line.
     fields: dict[str, str]
+    # The short fields for the row, for example "job=thumbnail ms=53".
+    summary: str
     # The full line.
     text: str
     # True: a part of the record above, for example a line of a stack trace.
@@ -137,8 +144,36 @@ def _field_text(value: object) -> str:
     return clean_text(text).encode(errors="replace").decode()
 
 
-def _structured(line: LogLine) -> tuple[str, dict[str, str]] | None:
-    """The message and the other fields of a JSON or logfmt line."""
+# The row has a column for these, or they are a part of the message.
+_NOT_IN_SUMMARY = {
+    *LEVEL_FIELDS,
+    *MESSAGE_FIELDS,
+    *ERROR_FIELDS,
+    *("time", "ts", "timestamp", "@timestamp", "@t", "datetime", "date"),
+}
+_MAX_SUMMARY_FIELDS = 5
+_MAX_SUMMARY_VALUE = 40
+
+
+def _summary(fields: dict[str, object]) -> str:
+    """The first short fields as "name=value". The details of the row have all fields."""
+    parts: list[str] = []
+    for name, value in fields.items():
+        if name in _NOT_IN_SUMMARY or not isinstance(value, str | int | float):
+            continue
+        text = _field_text(value)
+        if not text or len(text) > _MAX_SUMMARY_VALUE or "\n" in text:
+            continue
+        parts.append(
+            f'{_field_text(name)}="{text}"'
+            if " " in text
+            else f"{_field_text(name)}={text}"
+        )
+    return " ".join(parts[:_MAX_SUMMARY_FIELDS])
+
+
+def _structured(line: LogLine) -> tuple[str, dict[str, str], str] | None:
+    """The message, the other fields and the summary of a JSON or logfmt line."""
     fields = line_fields(line.text)
     if fields is None:
         return None
@@ -152,13 +187,18 @@ def _structured(line: LogLine) -> tuple[str, dict[str, str]] | None:
     except RecursionError:
         # The JSON reader can go deeper than the JSON writer.
         others = {}
-    return message or line.text, others
+    # With no message, the row shows the full line, so it has the fields.
+    return message or line.text, others, _summary(fields) if message else ""
 
 
 def log_record(line: LogLine) -> LogRecord:
     """The record of one line. It does not look at the lines above: see RecordReader."""
     level = line_level(line.text)
-    message, fields = _structured(line) or (_text_message(line, level), {})
+    message, fields, summary = _structured(line) or (
+        _text_message(line, level),
+        {},
+        "",
+    )
     return LogRecord(
         time=line.time,
         stream=line.stream,
@@ -166,6 +206,7 @@ def log_record(line: LogLine) -> LogRecord:
         group=_GROUPS[level],
         message=message,
         fields=fields,
+        summary=summary,
         text=line.text,
         continues=False,
     )

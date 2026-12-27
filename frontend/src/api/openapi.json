@@ -5594,6 +5594,10 @@
             "type": "object",
             "title": "Fields"
           },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
           "text": {
             "type": "string",
             "title": "Text"
@@ -5611,6 +5615,7 @@
           "group",
           "message",
           "fields",
+          "summary",
           "text",
           "continues"
         ],

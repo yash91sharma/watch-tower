@@ -205,7 +205,7 @@ def _mid_line_level(text: str) -> Level | None:
 
 
 # JSON fields, in order. The first field that gives a level wins.
-_TEXT_FIELDS = ("level", "severity", "severityText", "@l", "lvl", "log.level")
+LEVEL_FIELDS = ("level", "severity", "severityText", "@l", "lvl", "log.level")
 # Pino and Bunyan: the number in `level`.
 _PINO = {
     10: Level.TRACE,
@@ -247,7 +247,7 @@ def json_level(data: dict[str, object]) -> Level | None:
     fields: dict[str, object] = dict(data)
     if isinstance(log, dict) and "level" in log:
         fields.setdefault("log.level", cast("dict[str, object]", log)["level"])
-    for key in _TEXT_FIELDS:
+    for key in LEVEL_FIELDS:
         if key in fields:
             level = _field_level(fields[key], _PINO if key == "level" else {})
             if level is not None:

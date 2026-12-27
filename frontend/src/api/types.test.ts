@@ -18,6 +18,7 @@ test("the SSE data types come from the API schema", () => {
     group: "Error" | "Warning" | "Info" | "Debug" | "Other";
     message: string;
     fields: Record<string, string>;
+    summary: string;
     text: string;
     continues: boolean;
   }>();

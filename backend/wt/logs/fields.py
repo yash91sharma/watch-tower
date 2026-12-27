@@ -7,7 +7,7 @@ from typing import cast
 
 # The fields with the message, and with the error. The first one with a text wins.
 MESSAGE_FIELDS = ("msg", "message")
-_ERROR_FIELDS = ("err", "error")
+ERROR_FIELDS = ("err", "error")
 # WT looks at this many characters of a logfmt line. A longer line must not make WT slow.
 _MAX_LOGFMT_CHARS = 2000
 # A logfmt line starts with a field, for example: time=... level=error msg="db down".
@@ -46,6 +46,6 @@ def first_text(fields: dict[str, object], names: Iterable[str]) -> str:
 
 def fields_message(fields: dict[str, object]) -> str:
     """The message and the error, or "" if the line has none."""
-    parts = (first_text(fields, MESSAGE_FIELDS), first_text(fields, _ERROR_FIELDS))
+    parts = (first_text(fields, MESSAGE_FIELDS), first_text(fields, ERROR_FIELDS))
     # dict.fromkeys: the same text two times shows once.
     return ": ".join(dict.fromkeys(part for part in parts if part))

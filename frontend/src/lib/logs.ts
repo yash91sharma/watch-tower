@@ -81,10 +81,13 @@ export function hasMatch(text: string, query: string): boolean {
   return query !== "" && text.toLowerCase().includes(query.toLowerCase());
 }
 
-/** The records with the query in one of their full lines. */
+/** The records with the query in one of their full lines, or in the short fields that the row shows. */
 export function matchingGroups(groups: LogGroup[], query: string): LogGroup[] {
   if (!query) return [];
-  return groups.filter(({ line, more }) => hasMatch(line.text, query) || more.some((part) => hasMatch(part.text, query)));
+  return groups.filter(
+    ({ line, more }) =>
+      hasMatch(line.text, query) || hasMatch(line.summary, query) || more.some((part) => hasMatch(part.text, query)),
+  );
 }
 
 /** The text in parts, with each match of the query marked. Not case-sensitive. */

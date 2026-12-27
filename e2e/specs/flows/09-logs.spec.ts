@@ -22,7 +22,8 @@ test("the live tail adds new lines, with a level and no color codes", async ({ p
   const last = await rows(page).last().textContent();
   await expect(rows(page).last()).not.toHaveText(last ?? "", { timeout: 10_000 });
 
-  await expect(rows(page).filter({ hasText: /info.*tick/ }).last()).toBeVisible();
+  // The gray text after the message has the short fields of a JSON line.
+  await expect(rows(page).filter({ hasText: /info.*tick.*n=\d+/ }).last()).toBeVisible();
   await expect(rows(page).filter({ hasText: /warn.*job \d+ is slow/ }).last()).toBeVisible();
   await expect(rows(page).filter({ hasText: /error.*error line \d+/ }).last()).toBeVisible();
   for (const text of await messages(page).allTextContents()) expect(text).not.toContain("[33m");
