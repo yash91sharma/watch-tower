@@ -4,9 +4,9 @@ import { http, HttpResponse } from "msw";
 import { expect, test } from "vitest";
 
 import { formatTime } from "@/lib/time";
-import { FakeSse } from "@/test/sse";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
+import { FakeSse } from "@/test/sse";
 
 const LAST_RUN = "2026-11-02T06:00:00Z";
 

@@ -1,23 +1,12 @@
 // The details of a record: the full time, the stream, the fields and the original line.
-import { useState } from "react";
-
 import { Marked } from "@/components/containers/Marked";
 import { Button } from "@/components/ui/button";
+import { useCopy } from "@/lib/clipboard";
 import type { LogGroup } from "@/lib/logs";
 import { formatFullTime } from "@/lib/time";
 
 export function LogDetails({ group: { line, more }, query }: { group: LogGroup; query: string }) {
-  const [copyStatus, setCopyStatus] = useState("");
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText([line, ...more].map((part) => part.text).join("\n"));
-      setCopyStatus("Copied.");
-    } catch {
-      setCopyStatus("Copy failed.");
-    }
-  }
-
+  const { status, copy } = useCopy();
   const items: [string, string][] = [["Time", formatFullTime(line.time)], ["Stream", line.stream], ...Object.entries(line.fields)];
   return (
     <div data-part="details" className="my-1 space-y-2 rounded-md border bg-card p-2">
@@ -39,11 +28,17 @@ export function LogDetails({ group: { line, more }, query }: { group: LogGroup; 
         </div>
       )}
       <div className="flex items-center gap-2 font-sans">
-        <Button size="xs" variant="outline" onClick={() => void copy()}>
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => {
+            copy([line, ...more].map((part) => part.text).join("\n"), "Copied.");
+          }}
+        >
           Copy
         </Button>
         <span role="status" className="text-muted-foreground">
-          {copyStatus}
+          {status}
         </span>
       </div>
     </div>

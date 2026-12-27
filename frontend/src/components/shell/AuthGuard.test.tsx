@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { expect, test, vi } from "vitest";
 
 import { authStateQuery } from "@/api/queries";
-import { getTabToken } from "@/lib/sessionLock";
+import { getTabToken } from "@/api/tabToken";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
 

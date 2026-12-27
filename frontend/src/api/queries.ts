@@ -11,6 +11,8 @@ export const DEFAULT_IDLE_SECONDS = 300;
 export const authStateQuery = queryOptions({
   queryKey: ["auth", "state"],
   queryFn: async () => unwrap(await api.GET("/api/auth/state")),
+  // The setup and login pages have no event stream.
+  refetchOnWindowFocus: true,
 });
 
 /** Clear all cached private session data while keeping mounted auth-state observers attached. */

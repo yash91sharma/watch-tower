@@ -14,12 +14,7 @@ interface BrowserSubscriptionPayload {
 }
 
 export function isPushSupported(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    "serviceWorker" in navigator &&
-    "PushManager" in window &&
-    "Notification" in window
-  );
+  return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 }
 
 export function urlBase64ToUint8Array(base64Url: string): Uint8Array<ArrayBuffer> {

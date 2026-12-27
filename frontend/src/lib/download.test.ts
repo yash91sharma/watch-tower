@@ -3,8 +3,8 @@ import { http, HttpResponse } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { ApiError, onUnauthorized } from "@/api/client";
+import { clearTabToken, setTabToken } from "@/api/tabToken";
 import { downloadFile, useDownload } from "@/lib/download";
-import { clearTabToken, setTabToken } from "@/lib/sessionLock";
 import { server } from "@/test/server";
 
 afterEach(() => {

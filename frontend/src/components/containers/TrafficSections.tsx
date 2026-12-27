@@ -6,8 +6,9 @@ import { Link } from "react-router";
 
 import { containerErrorsQuery, containerTrafficQuery } from "@/api/queries";
 import type { ErrorsOut, ErrorTypeOut, Range } from "@/api/types";
+import { HistoryCharts } from "@/components/metrics/HistoryCharts";
 import { Badge } from "@/components/ui/badge";
-import { HistoryCharts } from "@/components/metrics/MetricChart";
+import { MutedText } from "@/components/ui/MutedText";
 import { RelativeTime } from "@/components/ui/RelativeTime";
 import { Section } from "@/components/ui/Section";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -40,7 +41,7 @@ export function ErrorsSection({ name, ranges }: { name: string; ranges: Range[] 
 
 /** The top error types: text, count, first and last seen, a "new" label and the link to the lines. */
 function TopErrors({ items }: { items: ErrorTypeOut[] }) {
-  if (items.length === 0) return <p className="text-sm text-muted-foreground">No errors in this range.</p>;
+  if (items.length === 0) return <MutedText>No errors in this range.</MutedText>;
   return (
     <Table aria-label="Top errors">
       <TableHeader>

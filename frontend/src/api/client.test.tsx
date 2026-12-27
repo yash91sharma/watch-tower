@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 import { expect, test, vi } from "vitest";
 
 import { api, ApiError, shouldRetry, unwrap } from "@/api/client";
-import { getTabToken, setTabToken } from "@/lib/sessionLock";
+import { getTabToken, setTabToken } from "@/api/tabToken";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
 

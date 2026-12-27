@@ -1,7 +1,7 @@
 // Fetch-based Server-Sent Events (SSE) client.
 // Unlike EventSource, fetch sends the per-tab Authorization Bearer header and exposes HTTP status codes.
 import { triggerUnauthorized } from "@/api/client";
-import { authHeaders } from "@/lib/sessionLock";
+import { authHeaders } from "@/api/tabToken";
 
 export interface SseOptions {
   onOpen?: () => void;
@@ -13,12 +13,54 @@ export interface SseConnection {
   close: () => void;
 }
 
+/** Parses the text of an SSE stream. The chunks can split a line. */
+function createSseParser(onEvent: SseOptions["onEvent"]) {
+  let buffer = "";
+  let event = "";
+  let data: string[] = [];
+
+  function dispatch(): void {
+    if (data.length > 0) onEvent(event || "message", data.join("\n"));
+    event = "";
+    data = [];
+  }
+
+  function readLine(rawLine: string): void {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    if (line === "") {
+      dispatch();
+      return;
+    }
+    // Comments (": open") and other fields (id, retry) do not match.
+    const [, field, value = ""] = /^(event|data): ?([^]*)$/.exec(line) ?? [];
+    if (field === "event") event = value;
+    else if (field === "data") data.push(value);
+  }
+
+  return {
+    push(chunk: string): void {
+      const lines = (buffer + chunk).split("\n");
+      buffer = lines.pop() ?? "";
+      lines.forEach(readLine);
+    },
+    /** The stream ended: read a last line that has no line end. */
+    end(): void {
+      readLine(buffer);
+      dispatch();
+    },
+  };
+}
+
 /** Open an authenticated SSE stream using fetch() and ReadableStream. */
 export function connectSse(url: string, options: SseOptions): SseConnection {
   const controller = new AbortController();
 
+  /** Report the end of the stream. A stream that `close` stopped reports nothing. */
+  function reportLost(): void {
+    if (!controller.signal.aborted) options.onError?.(null);
+  }
+
   async function run(): Promise<void> {
-    const isAborted = () => controller.signal.aborted;
     let response: Response;
     try {
       response = await globalThis.fetch(url, {
@@ -27,75 +69,34 @@ export function connectSse(url: string, options: SseOptions): SseConnection {
         signal: controller.signal,
       });
     } catch {
-      if (!isAborted()) options.onError?.(null);
+      reportLost();
       return;
     }
 
-    if (response.status === 401) {
-      triggerUnauthorized();
-      options.onError?.(401);
-      return;
-    }
+    if (response.status === 401) triggerUnauthorized();
     if (!response.ok || !response.body) {
       options.onError?.(response.status);
       return;
     }
 
     options.onOpen?.();
-
-    const reader = response.body.getReader();
+    const parser = createSseParser(options.onEvent);
     const decoder = new TextDecoder();
-    let buffer = "";
-    let eventName = "";
-    let dataLines: string[] = [];
-
-    function dispatch(): void {
-      if (dataLines.length > 0) {
-        options.onEvent(eventName || "message", dataLines.join("\n"));
-      }
-      eventName = "";
-      dataLines = [];
-    }
-
-    function processLine(rawLine: string): void {
-      const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-      if (line === "") {
-        dispatch();
-        return;
-      }
-      if (line.startsWith(":")) return;
-      const colon = line.indexOf(":");
-      if (colon === -1) return;
-      const field = line.slice(0, colon);
-      const rawValue = line.slice(colon + 1);
-      const value = rawValue.startsWith(" ") ? rawValue.slice(1) : rawValue;
-      if (field === "event") {
-        eventName = value;
-      } else if (field === "data") {
-        dataLines.push(value);
-      }
-    }
-
+    const reader = response.body.getReader();
     try {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const line of lines) {
-          processLine(line);
-        }
+        parser.push(decoder.decode(value, { stream: true }));
       }
-      buffer += decoder.decode();
-      if (buffer.length > 0) processLine(buffer);
-      dispatch();
-      if (!isAborted()) options.onError?.(null);
+      parser.push(decoder.decode());
+      parser.end();
     } catch {
-      if (!isAborted()) options.onError?.(null);
+      // The connection dropped. The caller connects again.
     } finally {
       reader.releaseLock();
     }
+    reportLost();
   }
 
   void run();

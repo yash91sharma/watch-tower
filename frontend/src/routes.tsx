@@ -5,14 +5,13 @@ import type { RouteObject } from "react-router";
 
 import { AuthGuard } from "@/components/shell/AuthGuard";
 import { Layout } from "@/components/shell/Layout";
+import { PageLoading } from "@/components/ui/PageLoading";
 import { ErrorPage } from "@/pages/ErrorPage";
-
-const fallback = <p className="px-4 py-8 text-center text-muted-foreground">Loading…</p>;
 
 function lazyPage<M>(load: () => Promise<M>, pick: (module: M) => ComponentType) {
   const Page = lazy(async () => ({ default: pick(await load()) }));
   return (
-    <Suspense fallback={fallback}>
+    <Suspense fallback={<PageLoading />}>
       <Page />
     </Suspense>
   );

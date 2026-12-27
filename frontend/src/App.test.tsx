@@ -1,12 +1,15 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { version } from "../package.json";
 
 import { containersQuery } from "@/api/queries";
+import { setTabToken } from "@/api/tabToken";
 import { App, queryClient } from "@/App";
+import { notificationsOut } from "@/test/fixtures";
 import { server } from "@/test/server";
+import { FakeSse } from "@/test/sse";
 
 test("the app renders the container list at /", async () => {
   render(<App />);
@@ -53,4 +56,41 @@ test("the footer shows the app version from package.json", async () => {
 
   const footer = await screen.findByRole("contentinfo");
   expect(footer).toHaveTextContent(`WT v${version}`);
+});
+
+test("a return to the tab gets the data 1 time: from the event stream, not from the window focus too", async () => {
+  let requests = 0;
+  server.use(
+    http.get("*/api/notifications", () => {
+      requests += 1;
+      return HttpResponse.json(notificationsOut());
+    }),
+  );
+  const show = (state: "hidden" | "visible") => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(state === "hidden");
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  };
+  queryClient.clear();
+  render(<App />);
+  await screen.findByRole("contentinfo");
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(1);
+  });
+  setTabToken("tok");
+  requests = 0;
+
+  act(() => {
+    show("hidden");
+  });
+  act(() => {
+    show("visible");
+  });
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(2);
+  });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  vi.restoreAllMocks();
+
+  expect(requests).toBe(1);
 });

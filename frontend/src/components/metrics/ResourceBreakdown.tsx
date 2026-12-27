@@ -4,6 +4,7 @@ import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router";
 
 import type { Breakdown, BreakdownSlice } from "@/api/types";
+import { MutedText } from "@/components/ui/MutedText";
 import { seriesColorVar } from "@/lib/ticks";
 
 const TABS: readonly { key: keyof Breakdown; label: string }[] = [
@@ -85,9 +86,7 @@ export function ResourceBreakdown({ breakdown }: { breakdown: Breakdown }) {
       <div id={`${baseId}-panel-${active}`} role="tabpanel" aria-labelledby={`${baseId}-tab-${active}`} className="space-y-3">
         <SliceList slices={breakdown[active]} label={TABS.find((tab) => tab.key === active)?.label ?? ""} text={TAB_TEXT[active]} />
       </div>
-      <p className="text-xs text-muted-foreground">
-        Load is VM-wide; CPU and Disk I/O show which apps drive it.
-      </p>
+      <MutedText small>Load is VM-wide; CPU and Disk I/O show which apps drive it.</MutedText>
     </div>
   );
 }
@@ -102,11 +101,11 @@ function SliceList({
   text: { empty: string; note?: string };
 }) {
   if (slices.length === 0) {
-    return <p className="text-xs text-muted-foreground">{text.empty}</p>;
+    return <MutedText small>{text.empty}</MutedText>;
   }
   return (
     <>
-      {text.note && <p className="text-xs text-muted-foreground">{text.note}</p>}
+      {text.note && <MutedText small>{text.note}</MutedText>}
       <div role="img" aria-label={`${label} share by app`} className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted">
         {slices.map((slice, index) => (
           <div

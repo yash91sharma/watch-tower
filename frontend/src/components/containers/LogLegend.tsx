@@ -1,14 +1,9 @@
 // The legend of the log: each level with its color and its number of records. It is also the
 // level filter: a click hides or shows the level.
+import { LEVEL_TINTS } from "@/components/containers/logLevels";
 import { Button } from "@/components/ui/button";
 import { LEVEL_GROUPS, type LevelGroup } from "@/lib/logs";
 import { cn } from "@/lib/utils";
-
-// The same tint and bar color as the rows.
-const COLORS: Partial<Record<LevelGroup, string>> = {
-  Error: "border-log-error-bar bg-log-error",
-  Warning: "border-log-warning-bar bg-log-warning",
-};
 
 export function LogLegend({
   counts,
@@ -24,7 +19,7 @@ export function LogLegend({
     <div role="group" aria-label="Levels" className="contents">
       {LEVEL_GROUPS.map((group) => {
         const shown = !hidden.has(group);
-        const color = COLORS[group];
+        const color = LEVEL_TINTS[group];
         return (
           <Button
             key={group}

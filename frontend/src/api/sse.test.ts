@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { onUnauthorized } from "@/api/client";
 import { connectSse } from "@/api/sse";
-import { clearTabToken, setTabToken } from "@/lib/sessionLock";
+import { clearTabToken, setTabToken } from "@/api/tabToken";
 import { server } from "@/test/server";
 
 afterEach(() => {

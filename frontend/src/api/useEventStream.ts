@@ -16,6 +16,26 @@ import type { DockerEvent, MetricsEvent } from "@/api/types";
 
 const RETRY_MS = 3000;
 
+/** The keys of the queries that an event makes old. */
+function changedKeys(event: string, data: string): QueryKey[] {
+  switch (event) {
+    case "container":
+      return [containersQuery.queryKey];
+    case "check":
+      return [checkStatusQuery.queryKey, containersQuery.queryKey];
+    case "metrics":
+      return (JSON.parse(data) as MetricsEvent).kind === "current"
+        ? [overviewKey]
+        : [sparklinesQuery.queryKey, historyKey];
+    case "notification":
+      return [notificationsQuery.queryKey, overviewKey];
+    case "docker":
+      return (JSON.parse(data) as DockerEvent).connected ? [containersQuery.queryKey] : [];
+    default:
+      return [];
+  }
+}
+
 export function useEventStream(): { wt: boolean; docker: boolean } {
   const queryClient = useQueryClient();
   const [wt, setWt] = useState(true);
@@ -26,7 +46,6 @@ export function useEventStream(): { wt: boolean; docker: boolean } {
     let retry: ReturnType<typeof setTimeout> | undefined;
     let lost = false;
     let stopped = false;
-    const refetch = (queryKey: QueryKey) => void queryClient.invalidateQueries({ queryKey });
 
     function disconnect() {
       clearTimeout(retry);
@@ -46,27 +65,8 @@ export function useEventStream(): { wt: boolean; docker: boolean } {
           lost = false;
         },
         onEvent: (event, data) => {
-          if (event === "container") {
-            refetch(containersQuery.queryKey);
-          } else if (event === "check") {
-            refetch(checkStatusQuery.queryKey);
-            refetch(containersQuery.queryKey);
-          } else if (event === "metrics") {
-            const { kind } = JSON.parse(data) as MetricsEvent;
-            if (kind === "current") {
-              refetch(overviewKey);
-            } else {
-              refetch(sparklinesQuery.queryKey);
-              refetch(historyKey);
-            }
-          } else if (event === "notification") {
-            refetch(notificationsQuery.queryKey);
-            refetch(overviewKey);
-          } else if (event === "docker") {
-            const { connected } = JSON.parse(data) as DockerEvent;
-            setDocker(connected);
-            if (connected) refetch(containersQuery.queryKey);
-          }
+          if (event === "docker") setDocker((JSON.parse(data) as DockerEvent).connected);
+          for (const queryKey of changedKeys(event, data)) void queryClient.invalidateQueries({ queryKey });
         },
         onError: (status) => {
           conn = null;

@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { Navigate, useLocation } from "react-router";
 
 import { authStateQuery } from "@/api/queries";
-import { isManualLogout, safeReturnPath } from "@/lib/sessionLock";
+import { PageLoading } from "@/components/ui/PageLoading";
+import { isManualLogout, readLoginState, safeReturnPath } from "@/lib/sessionLock";
 
 type Area = "setup" | "login" | "app";
 
@@ -17,7 +18,7 @@ export function AuthGuard({ area, children }: { area: Area; children: ReactNode 
     // The router error boundary shows the error page. A failed refetch keeps the old
     // state (for example while WT restarts): the connection banner shows it.
     if (error) throw error;
-    return <p className="px-4 py-8 text-center text-muted-foreground">Loading…</p>;
+    return <PageLoading />;
   }
 
   const target: Area = data.setup_required ? "setup" : data.logged_in ? "app" : "login";
@@ -29,8 +30,7 @@ export function AuthGuard({ area, children }: { area: Area; children: ReactNode 
       return <Navigate to="/login" replace state={{ from, skipAutoPasskey: wasManual }} />;
     }
     if (target === "app") {
-      const state = location.state as { from?: unknown } | null;
-      return <Navigate to={safeReturnPath(state?.from)} replace />;
+      return <Navigate to={safeReturnPath(readLoginState(location.state).from)} replace />;
     }
     return <Navigate to={areaPath[target]} replace />;
   }

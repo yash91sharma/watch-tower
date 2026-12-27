@@ -1,42 +1,47 @@
-// The groups that the admin collapsed on a page. The browser keeps them in localStorage
-// under the key of the page, so each page has its own collapsed groups.
+// The open and closed groups of a page. The browser keeps them in localStorage under the key of
+// the page, so each page has its own groups.
 import { useState } from "react";
 
 import { readStored, writeStored } from "@/lib/storage";
 
-function read(key: string): string[] {
+function readLabels(key: string): string[] {
   try {
     const parsed: unknown = JSON.parse(readStored(key) ?? "[]");
-    return Array.isArray(parsed) ? (parsed as string[]) : [];
+    return Array.isArray(parsed) ? parsed.filter((label: unknown) => typeof label === "string") : [];
   } catch {
     return [];
   }
 }
 
-/**
- * The collapsed group labels and the functions that collapse or expand the groups.
- * `open` is a label that starts expanded, also if it was collapsed (for example ?group=).
- */
-export function useCollapsed(key: string, open?: string | null) {
-  const [collapsed, setCollapsed] = useState(() => new Set(read(key).filter((label) => label !== open)));
+/** A set of labels in localStorage. `skip` is a kept label that the set does not start with. */
+function useStoredLabels(key: string, skip?: string | null) {
+  const [labels, setLabels] = useState(() => new Set(readLabels(key).filter((label) => label !== skip)));
 
   function save(next: Iterable<string>) {
     const set = new Set(next);
     writeStored(key, JSON.stringify([...set]));
-    setCollapsed(set);
+    setLabels(set);
   }
 
   function toggle(label: string) {
-    const next = new Set(collapsed);
-    if (next.has(label)) next.delete(label);
-    else next.add(label);
+    const next = new Set(labels);
+    if (!next.delete(label)) next.add(label);
     save(next);
   }
 
+  return { labels, save, toggle };
+}
+
+/**
+ * The groups of a page where all groups start open. The browser keeps the collapsed ones.
+ * `open` is a label that starts open, also if it was collapsed (for example ?group=).
+ */
+export function useCollapsed(key: string, open?: string | null) {
+  const { labels: collapsed, save, toggle } = useStoredLabels(key, open);
   return {
     isOpen: (label: string) => !collapsed.has(label),
     toggle,
-    /** Collapses all the groups of the page. `labels` are the labels of all its groups. */
+    /** `labels` are the labels of all the groups of the page. */
     collapseAll: (labels: string[]) => {
       save(labels);
     },
@@ -46,32 +51,17 @@ export function useCollapsed(key: string, open?: string | null) {
   };
 }
 
-/**
- * The expanded labels of a page where all groups start collapsed (for example the Settings page),
- * and the functions that expand or collapse them.
- */
+/** The groups of a page where all groups start closed (Settings). The browser keeps the open ones. */
 export function useExpanded(key: string) {
-  const [expanded, setExpanded] = useState(() => new Set(read(key)));
-
-  function save(next: Iterable<string>) {
-    const set = new Set(next);
-    writeStored(key, JSON.stringify([...set]));
-    setExpanded(set);
-  }
-
+  const { labels: expanded, save, toggle } = useStoredLabels(key);
   return {
     isOpen: (label: string) => expanded.has(label),
-    toggle: (label: string) => {
-      const next = new Set(expanded);
-      if (next.has(label)) next.delete(label);
-      else next.add(label);
-      save(next);
-    },
-    /** Expands `labels` and keeps the open ones open. */
+    toggle,
+    /** Open `labels` and keep the open ones open. */
     open: (labels: Iterable<string>) => {
       save([...expanded, ...labels]);
     },
-    /** Expands all the groups of the page. `labels` are the labels of all its groups. */
+    /** `labels` are the labels of all the groups of the page. */
     expandAll: (labels: string[]) => {
       save(labels);
     },

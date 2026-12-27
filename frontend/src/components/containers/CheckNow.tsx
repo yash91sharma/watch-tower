@@ -5,9 +5,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, unwrap } from "@/api/client";
 import { checkStatusQuery } from "@/api/queries";
+import { Button } from "@/components/ui/button";
 import { FormError } from "@/components/ui/FormError";
 import { RelativeTime } from "@/components/ui/RelativeTime";
-import { Button } from "@/components/ui/button";
 
 export function CheckNow({ group }: { group?: string }) {
   const queryClient = useQueryClient();

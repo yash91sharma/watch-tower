@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
 import { overviewQuery, sparklinesQuery } from "@/api/queries";
-import type { ContainerUsage, GroupUsage, Sparkline as SparklineData } from "@/api/types";
+import type { ContainerUsage, GroupUsage, SparklineData } from "@/api/types";
 import { Sparkline } from "@/components/metrics/Sparkline";
 
 /** The lookups of a page. Call useUsage once per page and give the result to the rows. */

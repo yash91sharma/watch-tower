@@ -1,16 +1,17 @@
-// The traffic and log alert settings of an app ("Alerts for this app"): each of the 4 alerts
-// on or off, and the numbers that replace the Settings preset. An empty number uses the
-// preset: the API gives its value as the placeholder, and converts the text of each input.
+// The traffic and log alerts of an app: each of the 4 alerts on or off, and the numbers that replace
+// the Settings preset. An empty number uses the preset: the API gives its value as the placeholder.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type SubmitEvent } from "react";
+import type { SubmitEvent } from "react";
 
 import { api, unwrap } from "@/api/client";
 import { containersQuery } from "@/api/queries";
 import type { AlertConfig, AlertConfigIn } from "@/api/types";
 import { Field, SelectField } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
+import { MutedText } from "@/components/ui/MutedText";
+import { SaveActions } from "@/components/ui/SaveActions";
 import { Section } from "@/components/ui/Section";
-import { Button } from "@/components/ui/button";
+import { type FormValues, keysOf, toBody, toFormValues, useDraftForm } from "@/lib/draftForm";
 
 type Key = keyof AlertConfigIn;
 type Toggle = "alert_errors" | "alert_slow" | "alert_log_errors" | "alert_auth";
@@ -28,7 +29,6 @@ const LABELS: Record<Key, string> = {
   alert_auth: "Failed logins alert",
   alert_failed_logins: "Failed logins: limit in 10 min",
 };
-const KEYS = Object.keys(LABELS) as Key[];
 
 // Each alert with its numbers and the key of their placeholder (the preset value).
 const ALERTS: { toggle: Toggle; numbers: { key: NumberKey; default: keyof AlertConfig["defaults"] }[] }[] = [
@@ -50,40 +50,32 @@ const ON_OFF = [
   { value: "false", label: "Off" },
 ];
 
-/** The text of each input. An alert is on unless it is false. No number is an empty text. */
-function formValues(config: AlertConfig): Record<Key, string> {
-  return Object.fromEntries(
-    KEYS.map((key) => {
-      const value = config[key];
-      if (typeof value === "boolean") return [key, value ? "" : "false"];
-      return [key, String(value ?? "")];
-    }),
-  ) as Record<Key, string>;
+/** The text of each input. An alert is on unless it is false. */
+function formValues(config: AlertConfig): FormValues<Key> {
+  const values = toFormValues(keysOf(LABELS), config);
+  for (const { toggle } of ALERTS) values[toggle] = config[toggle] === false ? "false" : "";
+  return values;
 }
 
 export function AlertSettings({ name, config }: { name: string; config: AlertConfig }) {
   const queryClient = useQueryClient();
-  const saved = formValues(config);
-  const [draft, setDraft] = useState<Record<Key, string> | null>(null);
-  const form = draft ?? saved;
-  const changed = KEYS.some((key) => form[key] !== saved[key]);
-
+  const form = useDraftForm(formValues(config));
   const save = useMutation({
     mutationFn: async () =>
       unwrap(
         await api.PUT("/api/containers/{name}/alert-config", {
           params: { path: { name } },
-          body: form as unknown as AlertConfigIn,
+          body: toBody<AlertConfigIn>(form.values),
         }),
       ),
     onSuccess: async () => {
-      setDraft(null);
+      form.discard();
       await queryClient.invalidateQueries({ queryKey: containersQuery.queryKey });
     },
   });
 
   function update(key: Key, value: string) {
-    setDraft({ ...form, [key]: value });
+    form.update(key, value);
     save.reset();
   }
 
@@ -94,57 +86,43 @@ export function AlertSettings({ name, config }: { name: string; config: AlertCon
 
   return (
     <Section title="Alerts for this app">
-      {config.note && <p className="text-sm text-muted-foreground">{config.note}</p>}
+      {config.note && <MutedText>{config.note}</MutedText>}
       <form className="space-y-4" onSubmit={onSubmit}>
-        {ALERTS.map((alert) => (
-          <div key={alert.toggle} className="space-y-3">
+        {ALERTS.map(({ toggle, numbers }) => (
+          <div key={toggle} className="space-y-3">
             <SelectField
-              label={LABELS[alert.toggle]}
-              value={form[alert.toggle]}
+              label={LABELS[toggle]}
+              value={form.values[toggle]}
               options={ON_OFF}
               onChange={(value) => {
-                update(alert.toggle, value);
+                update(toggle, value);
               }}
             />
-            {alert.numbers.map((item) => (
+            {numbers.map((item) => (
               <Field
                 key={item.key}
                 label={LABELS[item.key]}
                 inputMode="decimal"
                 placeholder={config.defaults[item.default]}
-                value={form[item.key]}
-                onChange={(event) => {
-                  update(item.key, event.target.value);
+                value={form.values[item.key]}
+                onChange={(value) => {
+                  update(item.key, value);
                 }}
               />
             ))}
           </div>
         ))}
         <FormError error={save.error} labels={LABELS} />
-        <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" size="sm" disabled={!changed || save.isPending}>
-            Save
-          </Button>
-          {changed && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setDraft(null);
-                save.reset();
-              }}
-            >
-              Discard
-            </Button>
-          )}
-          {changed && <span className="text-sm font-medium text-warning">Unsaved changes</span>}
-          {save.isSuccess && (
-            <span role="status" className="text-sm text-muted-foreground">
-              Saved.
-            </span>
-          )}
-        </div>
+        <SaveActions
+          size="sm"
+          changed={form.changed}
+          saving={save.isPending}
+          saved={save.isSuccess}
+          onDiscard={() => {
+            form.discard();
+            save.reset();
+          }}
+        />
       </form>
     </Section>
   );

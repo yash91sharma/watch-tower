@@ -8,9 +8,10 @@ import { Link } from "react-router";
 
 import { api, unwrap } from "@/api/client";
 import { notificationsQuery } from "@/api/queries";
-import { RelativeTime } from "@/components/ui/RelativeTime";
+import type { NotificationOut } from "@/api/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 
 export function NotificationBell() {
   const queryClient = useQueryClient();
@@ -102,43 +103,58 @@ export function NotificationBell() {
           ) : (
             <ul className="divide-y overflow-y-auto">
               {items.map((item) => (
-                <li key={item.id} className="flex items-start gap-2 px-3 py-2.5 text-sm">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge variant={item.priority === "high" ? "destructive" : "outline"}>{item.kind_label}</Badge>
-                      <span className="text-xs text-muted-foreground">
-                        <RelativeTime iso={item.created_at} />
-                      </span>
-                    </div>
-                    <Link
-                      to={item.path}
-                      onClick={() => {
-                        setOpen(false);
-                      }}
-                      className="block space-y-0.5 hover:underline"
-                    >
-                      <p className="font-medium break-words">{item.title}</p>
-                      <p className="text-xs text-muted-foreground break-words">{item.body}</p>
-                    </Link>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={`Clear notification ${item.title}`}
-                    disabled={dismissOne.isPending}
-                    onClick={() => {
-                      dismissOne.mutate(item.id);
-                    }}
-                  >
-                    <X aria-hidden />
-                  </Button>
-                </li>
+                <NotificationItem
+                  key={item.id}
+                  item={item}
+                  dismissing={dismissOne.isPending}
+                  onOpen={() => {
+                    setOpen(false);
+                  }}
+                  onDismiss={() => {
+                    dismissOne.mutate(item.id);
+                  }}
+                />
               ))}
             </ul>
           )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+interface NotificationItemProps {
+  item: NotificationOut;
+  dismissing: boolean;
+  onOpen: () => void;
+  onDismiss: () => void;
+}
+
+function NotificationItem({ item, dismissing, onOpen, onDismiss }: NotificationItemProps) {
+  return (
+    <li className="flex items-start gap-2 px-3 py-2.5 text-sm">
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge variant={item.priority === "high" ? "destructive" : "outline"}>{item.kind_label}</Badge>
+          <span className="text-xs text-muted-foreground">
+            <RelativeTime iso={item.created_at} />
+          </span>
+        </div>
+        <Link to={item.path} onClick={onOpen} className="block space-y-0.5 hover:underline">
+          <p className="font-medium break-words">{item.title}</p>
+          <p className="text-xs text-muted-foreground break-words">{item.body}</p>
+        </Link>
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={`Clear notification ${item.title}`}
+        disabled={dismissing}
+        onClick={onDismiss}
+      >
+        <X aria-hidden />
+      </Button>
+    </li>
   );
 }

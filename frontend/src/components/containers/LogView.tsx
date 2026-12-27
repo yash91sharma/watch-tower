@@ -1,15 +1,12 @@
 // A virtual list of log records. Follow mode keeps the end in view. Scroll up or Pause stops it.
-// The bar above the log has the legend, and shows "Live", or "Paused" and the number of new
-// records since the pause.
 // Search: the matches of the query are marked, and the current match is shown.
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
+import { LogBar } from "@/components/containers/LogBar";
 import { LogRow } from "@/components/containers/LogRow";
-import { Button } from "@/components/ui/button";
 import { hasMatch, type LogGroup } from "@/lib/logs";
 import { isToday } from "@/lib/time";
-import { plural } from "@/lib/utils";
 
 const ROW_HEIGHT = 24;
 // The room for the line above the first record. On a touch screen, its button has 40 px.
@@ -30,15 +27,14 @@ function countAfter(groups: LogGroup[], pausedAfter: number): number {
   return groups.length - low;
 }
 
-export function LogView({
-  groups,
-  legend,
-  query = "",
-  currentId = null,
-  emptyText = null,
-  start,
-  onStart,
-}: {
+/** The closed part of a record that has the match: the stack trace, or the details (the original line). */
+function hiddenMatch({ line, more }: LogGroup, query: string): "trace" | "details" | null {
+  if (more.some((part) => hasMatch(part.text, query))) return "trace";
+  if (hasMatch(line.message, query) || hasMatch(line.summary, query)) return null;
+  return hasMatch(line.text, query) ? "details" : null;
+}
+
+interface LogViewProps {
   groups: LogGroup[];
   legend?: ReactNode;
   query?: string;
@@ -50,7 +46,17 @@ export function LogView({
   start?: ReactNode;
   /** The user scrolls near the start. */
   onStart?: () => void;
-}) {
+}
+
+export function LogView({
+  groups,
+  legend,
+  query = "",
+  currentId = null,
+  emptyText = null,
+  start,
+  onStart,
+}: LogViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastTop = useRef(0);
   // null: follow. Else the id of the last record when the view paused, to count the new ones.
@@ -121,31 +127,7 @@ export function LogView({
 
   return (
     <div className="overflow-hidden rounded-lg border">
-      {/* A bar above the log, not on it: a button on the log covers the newest line. */}
-      <div className="flex flex-wrap items-center gap-1 border-b bg-card px-2 py-1 text-xs">
-        {legend}
-        <div className="ml-auto flex items-center gap-2">
-          {follow ? (
-            <span className="inline-flex items-center gap-1.5 font-medium text-success">
-              <span aria-hidden className="size-2 animate-pulse rounded-full bg-success motion-reduce:animate-none" />
-              Live
-            </span>
-          ) : (
-            <span className="text-muted-foreground">
-              {newRecords > 0 ? `Paused · ${plural(newRecords, "new line", "new lines")}` : "Paused"}
-            </span>
-          )}
-          <Button
-            size="xs"
-            variant={follow ? "outline" : "default"}
-            onClick={() => {
-              setFollow(!follow);
-            }}
-          >
-            {follow ? "Pause" : "Follow"}
-          </Button>
-        </div>
-      </div>
+      <LogBar legend={legend} follow={follow} newRecords={newRecords} onFollowChange={setFollow} />
       <div
         ref={scrollRef}
         role="log"
@@ -168,12 +150,10 @@ export function LogView({
             if (!group) return null;
             const { id } = group.line;
             const current = id === currentId;
-            // The current match can be in a closed stack trace, or only in the original line: open it.
-            const inTrace = current && group.more.some((part) => hasMatch(part.text, query));
-            const inRow = hasMatch(group.line.message, query) || hasMatch(group.line.summary, query);
-            const inDetails = current && !inTrace && !inRow && hasMatch(group.line.text, query);
-            const traceOpen = toggled.get(`trace-${String(id)}`) ?? inTrace;
-            const detailsOpen = toggled.get(`details-${String(id)}`) ?? inDetails;
+            // Open the part with the current match, unless the user closed it.
+            const match = current ? hiddenMatch(group, query) : null;
+            const traceOpen = toggled.get(`trace-${String(id)}`) ?? match === "trace";
+            const detailsOpen = toggled.get(`details-${String(id)}`) ?? match === "details";
             return (
               <div
                 key={item.key}

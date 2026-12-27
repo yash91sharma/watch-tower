@@ -5,16 +5,13 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import type { MouseEvent } from "react";
 
 import { LogDetails } from "@/components/containers/LogDetails";
+import { LEVEL_TINTS } from "@/components/containers/logLevels";
 import { Marked } from "@/components/containers/Marked";
-import type { LogGroup, LogLine } from "@/lib/logs";
+import type { LevelGroup, LogGroup } from "@/lib/logs";
 import { formatLogTime } from "@/lib/time";
 import { cn, plural } from "@/lib/utils";
 
-const TINTS: Partial<Record<LogLine["group"], string>> = {
-  Error: "border-log-error-bar bg-log-error",
-  Warning: "border-log-warning-bar bg-log-warning",
-};
-const LEVEL_COLORS: Partial<Record<LogLine["group"], string>> = {
+const LEVEL_COLORS: Partial<Record<LevelGroup, string>> = {
   Error: "font-semibold text-destructive",
   Warning: "font-semibold text-warning",
 };
@@ -61,7 +58,7 @@ export function LogRow({
       className={cn(
         "flex flex-wrap gap-x-3 border-l-4 border-transparent px-2 py-0.5 leading-5 sm:flex-nowrap",
         striped && "bg-log-stripe",
-        TINTS[line.group],
+        LEVEL_TINTS[line.group],
         current && "outline-2 -outline-offset-2 outline-primary",
       )}
       onClick={onRowClick}

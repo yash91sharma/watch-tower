@@ -3,18 +3,19 @@
 import type { Status, Update } from "@/api/types";
 import { SeverityBadge } from "@/components/containers/badges";
 import { DetailList } from "@/components/ui/DetailList";
+import { MutedText } from "@/components/ui/MutedText";
 import { Section } from "@/components/ui/Section";
 
 export function UpdateBlock({ update, status }: { update: Update | null; status: Status }) {
   return (
     <Section title="Update">
       {update === null ? (
-        <p className="text-sm text-muted-foreground">
+        <MutedText>
           {/* Status "update" with no row: the repo is known, but no check made the notes yet. */}
           {status === "update"
             ? "A new version is available. The next check gets the release notes."
             : `No update. Status: ${status}.`}
-        </p>
+        </MutedText>
       ) : (
         <>
           <DetailList
@@ -27,7 +28,7 @@ export function UpdateBlock({ update, status }: { update: Update | null; status:
           />
           {update.summary && <p className="text-sm">{update.summary}</p>}
           {update.summary_status === "failed" && (
-            <p className="text-sm text-muted-foreground">Update available - summary not available.</p>
+            <MutedText>Update available - summary not available.</MutedText>
           )}
           <pre
             data-testid="release-notes"

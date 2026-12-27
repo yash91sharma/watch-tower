@@ -5,15 +5,16 @@ import { useState } from "react";
 
 import { api, unwrap } from "@/api/client";
 import { pushQuery } from "@/api/queries";
-import type { PushState, PushSubscription } from "@/api/types";
-import { InlineAddForm, SettingsItemRow } from "@/components/settings/SettingsList";
-import { FormError } from "@/components/ui/FormError";
-import { QueryPending } from "@/components/ui/QueryPending";
+import type { PushState, PushDevice } from "@/api/types";
 import { PART_HELP } from "@/components/settings/settingsHelp";
-import { HelpButton } from "@/components/ui/HelpButton";
-import { Section } from "@/components/ui/Section";
+import { InlineAddForm, ItemList, SettingsItemRow } from "@/components/settings/SettingsList";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { FormError } from "@/components/ui/FormError";
+import { HelpButton } from "@/components/ui/HelpButton";
+import { MutedText } from "@/components/ui/MutedText";
+import { QueryPending } from "@/components/ui/QueryPending";
+import { Section } from "@/components/ui/Section";
 import {
   defaultDeviceLabel,
   readBrowserPushState,
@@ -60,7 +61,7 @@ function NotificationsBody({ state, browser }: { state: PushState; browser: Brow
   });
 
   const remove = useMutation({
-    mutationFn: async (item: PushSubscription) => {
+    mutationFn: async (item: PushDevice) => {
       unwrap(await api.DELETE("/api/push/subscriptions/{subscription_id}", { params: { path: { subscription_id: item.id } } }));
       if (currentEndpointHash !== null && item.endpoint_hash === currentEndpointHash) await unsubscribeBrowser();
     },
@@ -82,18 +83,14 @@ function NotificationsBody({ state, browser }: { state: PushState; browser: Brow
 
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">
-        End-to-end encrypted Web Push notifications for this browser or installed PWA.
-      </p>
+      <MutedText>End-to-end encrypted Web Push notifications for this browser or installed PWA.</MutedText>
 
       {!browser.supported ? (
-        <p className="text-sm text-muted-foreground">
-          This browser does not support Web Push. On iOS, add WT to the Home Screen first.
-        </p>
+        <MutedText>This browser does not support Web Push. On iOS, add WT to the Home Screen first.</MutedText>
       ) : browser.permission === "denied" ? (
-        <p className="text-sm text-muted-foreground">
+        <MutedText>
           Notifications are blocked in browser settings. Allow notifications for this site to enable push.
-        </p>
+        </MutedText>
       ) : !isCurrentSubscribed ? (
         <InlineAddForm
           label="Device name"
@@ -112,9 +109,9 @@ function NotificationsBody({ state, browser }: { state: PushState; browser: Brow
       ) : null}
 
       {state.subscriptions.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No devices subscribed.</p>
+        <MutedText>No devices subscribed.</MutedText>
       ) : (
-        <ul className="divide-y rounded-xl border bg-card text-sm shadow-xs">
+        <ItemList>
           {state.subscriptions.map((item) => (
             <SettingsItemRow
               key={item.id}
@@ -133,7 +130,7 @@ function NotificationsBody({ state, browser }: { state: PushState; browser: Brow
               }}
             />
           ))}
-        </ul>
+        </ItemList>
       )}
 
       {state.subscriptions.length > 0 && (
@@ -151,9 +148,7 @@ function NotificationsBody({ state, browser }: { state: PushState; browser: Brow
             Send test notification
           </Button>
           {sendTest.isSuccess && (
-            <span role="status" className="text-sm text-muted-foreground">
-              Test notification sent.
-            </span>
+            <MutedText role="status">Test notification sent.</MutedText>
           )}
         </div>
       )}

@@ -2,7 +2,7 @@
 import createClient, { type Middleware } from "openapi-fetch";
 
 import type { paths } from "@/api/schema";
-import { getTabToken } from "@/lib/sessionLock";
+import { getTabToken } from "@/api/tabToken";
 
 /** A 422 error for one field. */
 interface FieldError {
@@ -89,26 +89,30 @@ interface Result<T> {
 }
 
 /** The error text of a response with no WT detail. HTTP/2 has no status text. */
-export function statusMessage(response: Response): string {
+function statusMessage(response: Response): string {
   return response.statusText || `HTTP ${String(response.status)}`;
+}
+
+/**
+ * The ApiError of a failed response. `body` is its parsed body. WT sends {error, detail}: the
+ * detail is a text, or the field errors for a 422. Other servers (a proxy) send no JSON.
+ */
+export function responseError(response: Response, body: unknown): ApiError {
+  const { error, detail } = (body ?? {}) as { error?: string; detail?: unknown };
+  const retryAfterHeader = response.headers.get("Retry-After");
+  const retryAfter = retryAfterHeader === null ? null : Number(retryAfterHeader);
+  if (Array.isArray(detail)) {
+    return new ApiError(response.status, error ?? statusMessage(response), { fields: detail as FieldError[], retryAfter });
+  }
+  const message = typeof detail === "string" ? detail : statusMessage(response);
+  const reauthRequired = response.status === 403 && response.headers.get("X-WT-Reauth-Required") === "true";
+  return new ApiError(response.status, message, { retryAfter, reauthRequired });
 }
 
 /** The data of a result (undefined for a 204), or an ApiError. For TanStack Query functions. */
 export function unwrap<T>(result: Result<T>): T {
-  const { response } = result;
-  if (response.ok) return result.data as T;
-
-  // WT errors: {error, detail}. The detail is a text, or the field errors for a 422.
-  const body = result.error as { error?: string; detail?: unknown } | undefined;
-  const header = response.headers.get("Retry-After");
-  const retryAfter = header === null ? null : Number(header);
-  if (Array.isArray(body?.detail)) {
-    const fields = body.detail as FieldError[];
-    throw new ApiError(response.status, body.error ?? statusMessage(response), { fields, retryAfter });
-  }
-  const detail = typeof body?.detail === "string" ? body.detail : statusMessage(response);
-  const reauthRequired = response.status === 403 && response.headers.get("X-WT-Reauth-Required") === "true";
-  throw new ApiError(response.status, detail, { retryAfter, reauthRequired });
+  if (!result.response.ok) throw responseError(result.response, result.error);
+  return result.data as T;
 }
 
 /**

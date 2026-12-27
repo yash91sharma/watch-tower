@@ -30,6 +30,10 @@ interface State {
   start: LogStart;
 }
 
+function emptyState(key: string): State {
+  return { key, lines: [], error: null, start: "more" };
+}
+
 export function useLogStream(
   name: string,
   range: LogWindow | null = null,
@@ -39,16 +43,15 @@ export function useLogStream(
     : `tail=${String(TAIL)}`;
   const isWindow = range !== null;
   const streamKey = `${name}:${query}`;
-  const empty: State = { key: streamKey, lines: [], error: null, start: "more" };
-  const [saved, setState] = useState<State>(empty);
+  const [saved, setState] = useState(() => emptyState(streamKey));
   // The state of another container or window is not for this stream.
-  const state = saved.key === streamKey ? saved : empty;
+  const state = saved.key === streamKey ? saved : emptyState(streamKey);
 
   useEffect(() => {
     /** Change the state of this stream. */
     function update(change: (current: State) => Partial<State>) {
       setState((saved) => {
-        const current: State = saved.key === streamKey ? saved : { key: streamKey, lines: [], error: null, start: "more" };
+        const current = saved.key === streamKey ? saved : emptyState(streamKey);
         return { ...current, ...change(current) };
       });
     }

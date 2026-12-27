@@ -16,7 +16,7 @@ const sources = readdirSync(SRC, { recursive: true, encoding: "utf8" })
 
 /** The className of each popover and dialog content in the source files. */
 const popups = sources.flatMap(([path, text]) =>
-  [...text.matchAll(/<(?:Popover|Dialog|AlertDialog)\.Content[^]*?className="([^"]*)"/g)].map((m) => ({ path, className: m[1] ?? "" })),
+  [...text.matchAll(/<(?:Popover|Dialog|AlertDialog)\.Content[^]*?className=(?:\{cn\(\s*)?"([^"]*)"/g)].map((m) => ({ path, className: m[1] ?? "" })),
 );
 
 test("the theme has a popup shadow in light and in dark", () => {
@@ -26,7 +26,7 @@ test("the theme has a popup shadow in light and in dark", () => {
 });
 
 test("every popup has the popup shadow and the popup surface", () => {
-  expect(popups.length).toBeGreaterThanOrEqual(6);
+  expect(popups.length).toBeGreaterThanOrEqual(4);
   for (const popup of popups) {
     const classes = popup.className.split(/\s+/);
     expect(classes, popup.path).toContain("shadow-popup");

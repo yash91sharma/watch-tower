@@ -2,16 +2,19 @@
 // and the crash alert (on or off, wait). An empty input uses the Settings default. The API gives
 // the options and the default labels, and converts the text of each input.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type SubmitEvent } from "react";
+import type { SubmitEvent } from "react";
 
 import { api, unwrap } from "@/api/client";
 import { containersQuery } from "@/api/queries";
 import type { HealthConfig, HealthConfigIn, Uptime } from "@/api/types";
+import { Button } from "@/components/ui/button";
 import { Field, SelectField } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
+import { MutedText } from "@/components/ui/MutedText";
 import { RelativeTime } from "@/components/ui/RelativeTime";
+import { SaveActions } from "@/components/ui/SaveActions";
 import { Section } from "@/components/ui/Section";
-import { Button } from "@/components/ui/button";
+import { keysOf, toBody, toFormValues, useDraftForm } from "@/lib/draftForm";
 
 type Key = keyof HealthConfigIn;
 
@@ -23,19 +26,10 @@ const LABELS: Record<Key, string> = {
   crash_alert: "Crash alert",
   crash_wait_minutes: "Crash alert: wait (minutes)",
 };
-const KEYS = Object.keys(LABELS) as Key[];
-
-/** The text of each input. No override is an empty text. */
-function formValues(config: HealthConfig): Record<Key, string> {
-  return Object.fromEntries(KEYS.map((key) => [key, String(config[key] ?? "")])) as Record<Key, string>;
-}
 
 export function HealthChecks({ name, config, uptime }: { name: string; config: HealthConfig; uptime: Uptime | null }) {
   const queryClient = useQueryClient();
-  const saved = formValues(config);
-  const [draft, setDraft] = useState<Record<Key, string> | null>(null);
-  const form = draft ?? saved;
-  const changed = KEYS.some((key) => form[key] !== saved[key]);
+  const form = useDraftForm(toFormValues(keysOf(LABELS), config));
   // The container, its badge and the list change too.
   const refresh = () => queryClient.invalidateQueries({ queryKey: containersQuery.queryKey });
 
@@ -44,11 +38,11 @@ export function HealthChecks({ name, config, uptime }: { name: string; config: H
       unwrap(
         await api.PUT("/api/containers/{name}/health-config", {
           params: { path: { name } },
-          body: form as unknown as HealthConfigIn,
+          body: toBody<HealthConfigIn>(form.values),
         }),
       ),
     onSuccess: async () => {
-      setDraft(null);
+      form.discard();
       await refresh();
     },
   });
@@ -59,7 +53,7 @@ export function HealthChecks({ name, config, uptime }: { name: string; config: H
   });
 
   function update(key: Key, value: string) {
-    setDraft({ ...form, [key]: value });
+    form.update(key, value);
     save.reset();
   }
 
@@ -85,14 +79,14 @@ export function HealthChecks({ name, config, uptime }: { name: string; config: H
             label={LABELS.uptime_url}
             inputMode="url"
             placeholder="http://app:8080/health"
-            value={form.uptime_url}
-            onChange={(event) => {
-              update("uptime_url", event.target.value);
+            value={form.values.uptime_url}
+            onChange={(value) => {
+              update("uptime_url", value);
             }}
           />
           <SelectField
             label={LABELS.uptime_interval_minutes}
-            value={form.uptime_interval_minutes}
+            value={form.values.uptime_interval_minutes}
             options={intervals}
             onChange={(value) => {
               update("uptime_interval_minutes", value);
@@ -102,13 +96,13 @@ export function HealthChecks({ name, config, uptime }: { name: string; config: H
             label={LABELS.uptime_failures}
             inputMode="numeric"
             placeholder={config.failures_default_label}
-            value={form.uptime_failures}
-            onChange={(event) => {
-              update("uptime_failures", event.target.value);
+            value={form.values.uptime_failures}
+            onChange={(value) => {
+              update("uptime_failures", value);
             }}
           />
           {config.uptime_url === null ? (
-            <p className="text-sm text-muted-foreground">No uptime check. Enter a URL to check the app.</p>
+            <MutedText>No uptime check. Enter a URL to check the app.</MutedText>
           ) : (
             <div className="flex flex-wrap items-center gap-3 text-sm">
               <UptimeResult uptime={uptime} />
@@ -130,7 +124,7 @@ export function HealthChecks({ name, config, uptime }: { name: string; config: H
         <div className="space-y-3">
           <SelectField
             label={LABELS.crash_alert}
-            value={form.crash_alert}
+            value={form.values.crash_alert}
             options={crashOptions}
             onChange={(value) => {
               update("crash_alert", value);
@@ -140,37 +134,23 @@ export function HealthChecks({ name, config, uptime }: { name: string; config: H
             label={LABELS.crash_wait_minutes}
             inputMode="numeric"
             placeholder={config.crash_wait_default_label}
-            value={form.crash_wait_minutes}
-            onChange={(event) => {
-              update("crash_wait_minutes", event.target.value);
+            value={form.values.crash_wait_minutes}
+            onChange={(value) => {
+              update("crash_wait_minutes", value);
             }}
           />
         </div>
         <FormError error={save.error} labels={LABELS} />
-        <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" size="sm" disabled={!changed || save.isPending}>
-            Save
-          </Button>
-          {changed && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setDraft(null);
-                save.reset();
-              }}
-            >
-              Discard
-            </Button>
-          )}
-          {changed && <span className="text-sm font-medium text-warning">Unsaved changes</span>}
-          {save.isSuccess && (
-            <span role="status" className="text-sm text-muted-foreground">
-              Saved.
-            </span>
-          )}
-        </div>
+        <SaveActions
+          size="sm"
+          changed={form.changed}
+          saving={save.isPending}
+          saved={save.isSuccess}
+          onDiscard={() => {
+            form.discard();
+            save.reset();
+          }}
+        />
       </form>
     </Section>
   );

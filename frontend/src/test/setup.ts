@@ -4,7 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from "vitest";
 
-import { clearTabToken } from "@/lib/sessionLock";
+import { clearTabToken } from "@/api/tabToken";
 import { setDesktop } from "@/test/media";
 import { server } from "@/test/server";
 import { FakeSse } from "@/test/sse";

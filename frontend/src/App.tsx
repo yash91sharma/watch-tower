@@ -6,7 +6,11 @@ import { onUnauthorized, shouldRetry } from "@/api/client";
 import { lockToLogin, safeReturnPath } from "@/lib/sessionLock";
 import { routes } from "@/routes";
 
-export const queryClient = new QueryClient({ defaultOptions: { queries: { retry: shouldRetry } } });
+// A return to the tab opens the event stream again, which refetches all data (useEventStream). So the
+// queries do not also refetch on focus.
+export const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: shouldRetry, refetchOnWindowFocus: false } },
+});
 const router = createBrowserRouter(routes);
 // Clear the RAM token and all cached session data, so nothing sensitive stays in memory after a 401.
 onUnauthorized(() => {

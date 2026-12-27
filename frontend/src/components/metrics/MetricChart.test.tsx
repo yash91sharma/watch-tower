@@ -5,7 +5,8 @@ import type uPlot from "uplot";
 import { expect, test } from "vitest";
 
 import type { HistoryView, RangeKey } from "@/api/types";
-import { HistoryCharts, MetricChart } from "@/components/metrics/MetricChart";
+import { HistoryCharts } from "@/components/metrics/HistoryCharts";
+import { MetricChart } from "@/components/metrics/MetricChart";
 import { history, overview } from "@/test/fixtures";
 import { gate } from "@/test/gate";
 import { plots, resizeCallbacks } from "@/test/uplot";

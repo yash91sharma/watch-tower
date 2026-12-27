@@ -1,19 +1,18 @@
-// The (i) button of the Overview: a dialog that tells, for each VM tile, what the value is,
-// how to read it and why it matters on a home-lab server. Static help text: the values and
-// labels come from the API. The header with the X stays at the top; only the list scrolls.
-import { Info, X } from "lucide-react";
+// The (i) button of the Overview: for each VM tile, what the value is, how to read it and why it
+// matters on a home-lab server. Static help text: the values and labels come from the API.
+import { Info } from "lucide-react";
 import { Dialog } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
+import { DetailList } from "@/components/ui/DetailList";
+import { DialogPanel } from "@/components/ui/DialogPanel";
 
 interface HelpItem {
-  // The tile title on the Overview.
+  /** The tile title on the Overview. */
   title: string;
-  // One sentence: what the value is.
   what: string;
-  // One sentence: what a normal value is, and when to look closer.
+  /** What a normal value is, and when to look closer. */
   read: string;
-  // One sentence: why it is important to monitor on a home-lab server.
   why: string;
 }
 
@@ -68,6 +67,12 @@ const HELP: HelpItem[] = [
   },
 ];
 
+const TERMS: { key: "what" | "read" | "why"; term: string }[] = [
+  { key: "what", term: "What" },
+  { key: "read", term: "Read" },
+  { key: "why", term: "Why" },
+];
+
 export function MetricsHelp() {
   return (
     <Dialog.Root>
@@ -76,39 +81,21 @@ export function MetricsHelp() {
           <Info aria-hidden />
         </Button>
       </Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 flex max-h-[85svh] w-[min(42rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border bg-popover shadow-popup">
-          <div className="flex items-start gap-3 border-b p-5 pb-4">
-            <div className="flex-1 space-y-1">
-              <Dialog.Title className="text-lg font-semibold">How to read the metrics</Dialog.Title>
-              <Dialog.Description className="text-sm text-muted-foreground">
-                The values are for the Docker VM (on OrbStack, the OrbStack VM), not the Mac.
-              </Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Close" title="Close">
-                <X aria-hidden />
-              </Button>
-            </Dialog.Close>
-          </div>
-          <div className="space-y-4 overflow-y-auto p-5 pt-4">
-            {HELP.map((item) => (
-              <section key={item.title} className="space-y-1 text-sm">
-                <h3 className="font-medium">{item.title}</h3>
-                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-                  <dt className="text-muted-foreground">What</dt>
-                  <dd>{item.what}</dd>
-                  <dt className="text-muted-foreground">Read</dt>
-                  <dd>{item.read}</dd>
-                  <dt className="text-muted-foreground">Why</dt>
-                  <dd>{item.why}</dd>
-                </dl>
-              </section>
-            ))}
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
+      <DialogPanel
+        title="How to read the metrics"
+        description="The values are for the Docker VM (on OrbStack, the OrbStack VM), not the Mac."
+        className="w-[min(42rem,calc(100vw-2rem))]"
+      >
+        {HELP.map((item) => (
+          <section key={item.title} className="space-y-1 text-sm">
+            <h3 className="font-medium">{item.title}</h3>
+            <DetailList
+              className="gap-x-3 gap-y-1"
+              items={TERMS.map(({ key, term }) => ({ term, value: item[key] }))}
+            />
+          </section>
+        ))}
+      </DialogPanel>
     </Dialog.Root>
   );
 }

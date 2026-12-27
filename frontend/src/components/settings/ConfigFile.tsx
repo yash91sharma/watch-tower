@@ -1,17 +1,18 @@
 // Config export and import. Import: read the file, send it to the dry run, show the
 // counts and errors, and import it only after the admin confirms.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type ChangeEvent } from "react";
+import { useState } from "react";
 
 import { api, ApiError, unwrap } from "@/api/client";
 import { containersQuery, settingsQuery } from "@/api/queries";
 import type { ConfigImportBody } from "@/api/types";
-import { Field } from "@/components/ui/Field";
-import { FormError } from "@/components/ui/FormError";
 import { PART_HELP } from "@/components/settings/settingsHelp";
-import { HelpButton } from "@/components/ui/HelpButton";
-import { Section } from "@/components/ui/Section";
 import { Button } from "@/components/ui/button";
+import { FileField } from "@/components/ui/Field";
+import { FormError } from "@/components/ui/FormError";
+import { HelpButton } from "@/components/ui/HelpButton";
+import { MutedText } from "@/components/ui/MutedText";
+import { Section } from "@/components/ui/Section";
 import { useDownload } from "@/lib/download";
 import { plural } from "@/lib/utils";
 
@@ -39,9 +40,7 @@ export function ConfigFile() {
     setInputKey((key) => key + 1);
   }
 
-  async function onFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
+  async function readFile(file: File) {
     save.reset();
     check.reset();
     let parsed: unknown;
@@ -66,18 +65,15 @@ export function ConfigFile() {
       help={<HelpButton title="Export and import" help={PART_HELP.export} />}
       className="space-y-3"
     >
-      <p className="text-sm text-muted-foreground">
-        The file has the settings and the release sources. It has no secrets.
-      </p>
+      <MutedText>The file has the settings and the release sources. It has no secrets.</MutedText>
       <Button type="button" variant="outline" size="sm" disabled={exportFile.pending} onClick={exportFile.start}>
         Export
       </Button>
-      <Field
+      <FileField
         key={inputKey}
         label="Config file"
-        type="file"
         accept="application/json,.json"
-        onChange={(event) => void onFile(event)}
+        onFile={(file) => void readFile(file)}
       />
       <FormError error={fileError ?? exportFile.error ?? dryRunError ?? check.error ?? save.error} />
       {result?.valid && (
@@ -104,9 +100,7 @@ export function ConfigFile() {
         </div>
       )}
       {save.isSuccess && (
-        <p role="status" className="text-sm text-muted-foreground">
-          Imported.
-        </p>
+        <MutedText role="status">Imported.</MutedText>
       )}
     </Section>
   );

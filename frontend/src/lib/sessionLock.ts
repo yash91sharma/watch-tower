@@ -1,39 +1,23 @@
-// Per-tab session lock: RAM-only tab token, activity-driven keepalive, visibility privacy cover,
-// wall-clock idle and background timeout checks, and best-effort pagehide logout.
+// The session of this tab: login, lock and logout, and the watch that locks the tab when the admin
+// is away. The token itself is in api/tabToken.ts.
 import type { QueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { api } from "@/api/client";
 import { authStateQuery, clearSessionCache } from "@/api/queries";
+import { clearTabToken, getTabToken, setTabToken } from "@/api/tabToken";
 import type { AuthSession } from "@/api/types";
 
 const KEEPALIVE_INTERVAL_MS = 60_000;
 const IDLE_CHECK_INTERVAL_MS = 15_000;
 const ACTIVITY_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart", "scroll"] as const;
 
-// Strictly in browser RAM: never written to sessionStorage or localStorage.
-let tabToken: string | null = null;
 let manualLogout = false;
-
-/** Return the active tab's Bearer token from RAM, or null. */
-export function getTabToken(): string | null {
-  return tabToken;
-}
-
-/** Store the tab's Bearer token in RAM after login or setup finish. */
-export function setTabToken(token: string | null): void {
-  tabToken = token;
-  manualLogout = false;
-}
-
-/** Remove the tab's Bearer token from RAM. */
-export function clearTabToken(): void {
-  tabToken = null;
-}
 
 /** Save a login or setup result: the tab token in RAM, the auth state in the cache. */
 export function saveLogin(queryClient: QueryClient, { tab_token, ...state }: AuthSession): void {
   setTabToken(tab_token);
+  manualLogout = false;
   queryClient.setQueryData(authStateQuery.queryKey, state);
 }
 
@@ -41,6 +25,11 @@ export function saveLogin(queryClient: QueryClient, { tab_token, ...state }: Aut
 export interface LoginState {
   from?: string;
   skipAutoPasskey?: boolean;
+}
+
+/** The state of the current page as a login state. The page can have none, or another state. */
+export function readLoginState(state: unknown): LoginState {
+  return typeof state === "object" ? (state as LoginState | null) ?? {} : {};
 }
 
 /** Lock the tab: clear the RAM token and all cached session data, then open Login. */
@@ -59,14 +48,9 @@ export function markManualLogout(): void {
   manualLogout = true;
 }
 
-/** True after Log out, until the next login (setTabToken clears it). */
+/** True after Log out, until the next login. */
 export function isManualLogout(): boolean {
   return manualLogout;
-}
-
-/** Authorization header for the active tab token, or an empty object. */
-export function authHeaders(): Record<string, string> {
-  return tabToken ? { Authorization: `Bearer ${tabToken}` } : {};
 }
 
 /** Return a safe internal app path to reopen after login, or "/". */
@@ -104,10 +88,7 @@ interface SessionLockOptions {
  */
 export function useSessionLock({ idleTimeoutSeconds, onLock }: SessionLockOptions): { covered: boolean } {
   const [covered, setCovered] = useState(() => document.hidden);
-  const onLockRef = useRef(onLock);
-  useEffect(() => {
-    onLockRef.current = onLock;
-  }, [onLock]);
+  const lock = useEffectEvent(onLock);
 
   useEffect(() => {
     const idleMs = idleTimeoutSeconds * 1000;
@@ -119,10 +100,10 @@ export function useSessionLock({ idleTimeoutSeconds, onLock }: SessionLockOption
     function lockNow(callLogout: boolean): void {
       if (locked) return;
       locked = true;
-      const token = tabToken;
+      const token = getTabToken();
       clearTabToken();
       if (callLogout) postLogout(token, false);
-      onLockRef.current();
+      lock();
     }
 
     async function sendKeepalive(): Promise<boolean> {
@@ -178,7 +159,7 @@ export function useSessionLock({ idleTimeoutSeconds, onLock }: SessionLockOption
     function onPageShow(event: PageTransitionEvent): void {
       if (!event.persisted) return;
       setCovered(true);
-      if (!tabToken || Date.now() - lastActivityAt >= idleMs) {
+      if (!getTabToken() || Date.now() - lastActivityAt >= idleMs) {
         lockNow(false);
         return;
       }
@@ -186,7 +167,7 @@ export function useSessionLock({ idleTimeoutSeconds, onLock }: SessionLockOption
     }
 
     function onPageHide(): void {
-      const token = tabToken;
+      const token = getTabToken();
       clearTabToken();
       postLogout(token, true);
     }

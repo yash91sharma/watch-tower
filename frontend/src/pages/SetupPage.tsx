@@ -8,12 +8,13 @@ import { useState, type SubmitEvent } from "react";
 import { api, unwrap } from "@/api/client";
 import type { SetupBegin } from "@/api/types";
 import { AuthCard } from "@/components/shell/AuthCard";
+import { Button } from "@/components/ui/button";
 import { Field, isTotpCode, TOTP_CODE_ERROR, TotpCodeField } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { MutedText } from "@/components/ui/MutedText";
 import { usePageTitle } from "@/lib/pageTitle";
 import { saveLogin } from "@/lib/sessionLock";
+import { cn } from "@/lib/utils";
 
 /** The result of step 1: the token (step 2 sends it again) and the new TOTP key. */
 interface Started {
@@ -48,17 +49,13 @@ function TokenStep({ onStarted }: { onStarted: (started: Started) => void }) {
 
   return (
     <form className="space-y-4" onSubmit={onSubmit}>
-      <p className="text-sm text-muted-foreground">
-        Get the setup token from the WT log: <code>docker logs wt</code>
-      </p>
+      <MutedText>Get the setup token from the WT log: <code>docker logs wt</code></MutedText>
       <Field
         label="Setup token"
         autoComplete="off"
         required
         value={token}
-        onChange={(event) => {
-          setToken(event.target.value);
-        }}
+        onChange={setToken}
       />
       <FormError error={begin.error} />
       <Button type="submit" disabled={begin.isPending}>
@@ -94,7 +91,7 @@ function FinishStep({ token, totp }: Started) {
   return (
     <form className="space-y-4" onSubmit={onSubmit}>
       <h2 className="font-medium">Authenticator app</h2>
-      <p className="text-sm text-muted-foreground">Add this TOTP key to your authenticator app.</p>
+      <MutedText>Add this TOTP key to your authenticator app.</MutedText>
       <img
         className="size-48 bg-white p-2"
         alt="QR code for the authenticator app"
@@ -110,9 +107,7 @@ function FinishStep({ token, totp }: Started) {
         autoComplete="new-password"
         required
         value={password}
-        onChange={(event) => {
-          setPassword(event.target.value);
-        }}
+        onChange={setPassword}
       />
       <Field
         label="Password again"
@@ -120,9 +115,7 @@ function FinishStep({ token, totp }: Started) {
         autoComplete="new-password"
         required
         value={password2}
-        onChange={(event) => {
-          setPassword2(event.target.value);
-        }}
+        onChange={setPassword2}
       />
       <TotpCodeField value={code} onChange={setCode} />
       <FormError error={formError ?? finish.error} />

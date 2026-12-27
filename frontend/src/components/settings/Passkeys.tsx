@@ -8,14 +8,15 @@ import { api, unwrap } from "@/api/client";
 import { authStateQuery, passkeysQuery } from "@/api/queries";
 import type { PasskeyItem, PasskeyState } from "@/api/types";
 import { ReauthDialog, useStepUpAction } from "@/components/settings/ReauthDialog";
-import { InlineAddForm, SettingsItemRow } from "@/components/settings/SettingsList";
+import { PART_HELP } from "@/components/settings/settingsHelp";
+import { InlineAddForm, ItemList, SettingsItemRow } from "@/components/settings/SettingsList";
+import { Badge } from "@/components/ui/badge";
 import { CheckboxField } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
-import { QueryPending } from "@/components/ui/QueryPending";
-import { PART_HELP } from "@/components/settings/settingsHelp";
 import { HelpButton } from "@/components/ui/HelpButton";
+import { MutedText } from "@/components/ui/MutedText";
+import { QueryPending } from "@/components/ui/QueryPending";
 import { Section } from "@/components/ui/Section";
-import { Badge } from "@/components/ui/badge";
 import {
   createBrowserPasskey,
   devicePasskeyId,
@@ -87,14 +88,8 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
       queryClient.setQueryData(authStateQuery.queryKey, (prev) => (prev ? { ...prev, has_passkeys: true } : prev));
       await refresh();
     },
-    onError: (error) => {
-      if (
-        stepUp.handleReauth(error, () => {
-          add.mutate();
-        })
-      ) {
-        add.reset();
-      }
+    onError: (error, variables) => {
+      stepUp.onError(error, variables, add);
     },
   });
 
@@ -104,13 +99,7 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
     },
     onSuccess: refresh,
     onError: (error, item) => {
-      if (
-        stepUp.handleReauth(error, () => {
-          remove.mutate(item);
-        })
-      ) {
-        remove.reset();
-      }
+      stepUp.onError(error, item, remove);
     },
   });
 
@@ -121,16 +110,14 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
 
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">
+      <MutedText>
         Log in with one tap using a passkey on this device or password manager. Password and TOTP stay as a fallback.
-      </p>
+      </MutedText>
 
       {!supported ? (
-        <p className="text-sm text-muted-foreground">This browser does not support passkeys.</p>
+        <MutedText>This browser does not support passkeys.</MutedText>
       ) : state.rp_id === null ? (
-        <p className="text-sm text-muted-foreground">
-          Open WT through a domain name (not an IP address) to add a passkey.
-        </p>
+        <MutedText>Open WT through a domain name (not an IP address) to add a passkey.</MutedText>
       ) : (
         <InlineAddForm
           label="Passkey name"
@@ -150,7 +137,7 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
       )}
 
       {state.passkeys.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No passkeys saved.</p>
+        <MutedText>No passkeys saved.</MutedText>
       ) : (
         <>
           {supported && state.rp_id !== null && (
@@ -160,7 +147,7 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
               onChange={setAutoPasskey}
             />
           )}
-          <ul className="divide-y rounded-xl border bg-card text-sm shadow-xs">
+          <ItemList>
             {state.passkeys.map((item) => (
               <SettingsItemRow
                 key={item.id}
@@ -175,7 +162,7 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
                 }}
               />
             ))}
-          </ul>
+          </ItemList>
         </>
       )}
 

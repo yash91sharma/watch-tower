@@ -1,15 +1,13 @@
-// The sidebar: the Compose groups and their containers, in API order, so that the admin
-// can see and change the open container from each page.
-// On a large screen the sidebar is a column. It is open by default, and the browser keeps the
-// choice of the admin in localStorage. On a small screen it is a drawer over the page: closed by
-// default, and a page link, a tap on the backdrop or Escape closes it.
-// The admin can collapse a group. The browser keeps the collapsed groups in localStorage.
+// The sidebar: the Compose groups and their containers, in API order. On a large screen it is a
+// column, open by default. On a small screen it is a drawer over the page, closed by default.
+// The browser keeps the choice of the admin and the collapsed groups.
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, NavLink, useMatch } from "react-router";
 
 import { containersQuery } from "@/api/queries";
+import type { Group } from "@/api/types";
 import { useCollapsed } from "@/lib/collapsed";
 import { containerLogsPath, containerPath } from "@/lib/paths";
 import { readStored, writeStored } from "@/lib/storage";
@@ -66,57 +64,76 @@ export function Sidebar({ id, onNavigate, onClose }: { id: string; onNavigate: (
       >
         <nav aria-label="Container list" className="space-y-4 px-2 py-4 text-sm md:sticky md:top-0 md:max-h-svh md:overflow-y-auto">
           {data?.length === 0 && <p className="px-2 text-muted-foreground">No containers.</p>}
-          {data?.map((group) => {
-            const open = groups.isOpen(group.label);
-            return (
-              <div key={group.label}>
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  onClick={() => {
-                    groups.toggle(group.label);
-                  }}
-                  className="flex w-full items-center gap-1 rounded-md px-2 pb-1 text-left text-xs font-medium text-muted-foreground uppercase hover:text-foreground active:text-foreground pointer-coarse:py-2"
-                >
-                  <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
-                  {group.label}
-                </button>
-                <ul hidden={!open}>
-                  {group.containers.map((item) => (
-                    <li key={item.name}>
-                      <Link
-                        to={containerPath(item.name)}
-                        onClick={onNavigate}
-                        className={cn(
-                          "block rounded-md px-2 py-1 break-all hover:bg-muted active:bg-muted pointer-coarse:py-2.5",
-                          item.name === current && "bg-muted font-semibold",
-                        )}
-                      >
-                        {item.name}
-                      </Link>
-                      {item.name === current && (
-                        <ul className="my-1 ml-4 border-l pl-2">
-                          <SubLink to={containerPath(item.name)} onNavigate={onNavigate}>
-                            Details
-                          </SubLink>
-                          <SubLink to={containerLogsPath(item.name)} onNavigate={onNavigate}>
-                            Logs
-                          </SubLink>
-                        </ul>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            );
-          })}
+          {data?.map((group) => (
+            <SidebarGroup
+              key={group.label}
+              group={group}
+              open={groups.isOpen(group.label)}
+              onToggle={() => {
+                groups.toggle(group.label);
+              }}
+              current={current}
+              onNavigate={onNavigate}
+            />
+          ))}
         </nav>
       </aside>
     </>
   );
 }
 
-// A link to a page of the open container. It is marked when its page is open.
+interface SidebarGroupProps {
+  group: Group;
+  open: boolean;
+  onToggle: () => void;
+  /** The name of the open container. */
+  current: string | undefined;
+  onNavigate: () => void;
+}
+
+function SidebarGroup({ group, open, onToggle, current, onNavigate }: SidebarGroupProps) {
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="flex w-full items-center gap-1 rounded-md px-2 pb-1 text-left text-xs font-medium text-muted-foreground uppercase hover:text-foreground active:text-foreground pointer-coarse:py-2"
+      >
+        <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+        {group.label}
+      </button>
+      <ul hidden={!open}>
+        {group.containers.map((item) => (
+          <li key={item.name}>
+            <Link
+              to={containerPath(item.name)}
+              onClick={onNavigate}
+              className={cn(
+                "block rounded-md px-2 py-1 break-all hover:bg-muted active:bg-muted pointer-coarse:py-2.5",
+                item.name === current && "bg-muted font-semibold",
+              )}
+            >
+              {item.name}
+            </Link>
+            {item.name === current && (
+              <ul className="my-1 ml-4 border-l pl-2">
+                <SubLink to={containerPath(item.name)} onNavigate={onNavigate}>
+                  Details
+                </SubLink>
+                <SubLink to={containerLogsPath(item.name)} onNavigate={onNavigate}>
+                  Logs
+                </SubLink>
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** A link to a page of the open container. It is marked when its page is open. */
 function SubLink({ to, onNavigate, children }: { to: string; onNavigate: () => void; children: string }) {
   return (
     <li>

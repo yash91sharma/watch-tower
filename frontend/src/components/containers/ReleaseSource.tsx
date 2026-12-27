@@ -5,12 +5,13 @@ import { useState, type SubmitEvent } from "react";
 
 import { api, unwrap } from "@/api/client";
 import { containersQuery } from "@/api/queries";
-import { Field } from "@/components/ui/Field";
-import { FormError } from "@/components/ui/FormError";
-import { Section } from "@/components/ui/Section";
 import { SourceHelp } from "@/components/containers/SourceHelp";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/Field";
+import { FormError } from "@/components/ui/FormError";
+import { MutedText } from "@/components/ui/MutedText";
+import { Section } from "@/components/ui/Section";
 
 export function ReleaseSource({ name, source, confirmed }: { name: string; source: string | null; confirmed: boolean }) {
   const queryClient = useQueryClient();
@@ -39,11 +40,9 @@ export function ReleaseSource({ name, source, confirmed }: { name: string; sourc
           <Field
             label="GitHub or Docker Hub URL"
             value={value}
-            onChange={(event) => {
-              setValue(event.target.value);
-            }}
+            onChange={setValue}
           />
-          <p className="text-sm text-muted-foreground">Leave it empty to clear the source. WT then does no check.</p>
+          <MutedText>Leave it empty to clear the source. WT then does no check.</MutedText>
           <div className="flex gap-2">
             <Button type="submit" size="sm" disabled={save.isPending}>
               Save

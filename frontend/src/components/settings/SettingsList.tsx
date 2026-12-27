@@ -1,9 +1,10 @@
 // Small shared pieces for the Settings management sections (Passkeys, Notifications, MCP).
 import type { ReactNode } from "react";
 
-import { Field } from "@/components/ui/Field";
-import { RelativeTime } from "@/components/ui/RelativeTime";
 import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/Field";
+import { MutedText } from "@/components/ui/MutedText";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 
 /** One-row label input with a primary action button beside it. */
 export function InlineAddForm({
@@ -27,13 +28,18 @@ export function InlineAddForm({
   return (
     <div className="flex flex-wrap items-end gap-2">
       <div className="min-w-48 flex-1">
-        <Field label={label} value={value} disabled={disabled} onChange={(event) => { onChange(event.target.value); }} />
+        <Field label={label} value={value} disabled={disabled} onChange={onChange} />
       </div>
       <Button type="button" size="sm" disabled={disabled || pending || value.trim().length === 0} onClick={onSubmit}>
         {actionLabel}
       </Button>
     </div>
   );
+}
+
+/** The card with the rows of a list. */
+export function ItemList({ children }: { children: ReactNode }) {
+  return <ul className="divide-y rounded-xl border bg-card text-sm shadow-xs">{children}</ul>;
 }
 
 /**
@@ -64,7 +70,7 @@ export function SettingsItemRow({
           <span className="font-medium break-all">{label}</span>
           {meta}
         </div>
-        <p className="text-xs text-muted-foreground">
+        <MutedText small>
           Added <RelativeTime iso={created} />
           {lastUsed !== undefined && (
             <>
@@ -72,7 +78,7 @@ export function SettingsItemRow({
               {lastUsed ? <>Last used <RelativeTime iso={lastUsed} /></> : "Never used"}
             </>
           )}
-        </p>
+        </MutedText>
       </div>
       <div className="flex shrink-0 items-center gap-3">
         {actions}

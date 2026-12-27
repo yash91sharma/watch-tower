@@ -5,15 +5,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 
 import { authStateQuery } from "@/api/queries";
-import {
-  clearTabToken,
-  getTabToken,
-  lockToLogin,
-  saveLogin,
-  safeReturnPath,
-  setTabToken,
-  useSessionLock,
-} from "@/lib/sessionLock";
+import { clearTabToken, getTabToken, setTabToken } from "@/api/tabToken";
+import { lockToLogin, saveLogin, safeReturnPath, useSessionLock } from "@/lib/sessionLock";
 import { server } from "@/test/server";
 
 function setHidden(hidden: boolean) {
