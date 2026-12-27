@@ -6,12 +6,14 @@ import {
   groupLines,
   hasMatch,
   highlight,
+  isAfter,
   LEVEL_GROUPS,
   matchingGroups,
   MAX_LINES,
   parseLine,
+  prependLines,
 } from "@/lib/logs";
-import { logLine } from "@/test/fixtures";
+import { logLine, logRecord } from "@/test/fixtures";
 
 const line = (id: number) => logLine({ id, text: `line ${String(id)}` });
 
@@ -86,4 +88,23 @@ test("highlight marks each match, not case-sensitive", () => {
 test("highlight with no match or no query gives the text", () => {
   expect(highlight("plain", "x")).toEqual([{ text: "plain", match: false }]);
   expect(highlight("plain", "")).toEqual([{ text: "plain", match: false }]);
+});
+
+test("prependLines puts the older lines before the lines, with ids that go up", () => {
+  const record = logRecord({ text: "old" });
+
+  const lines = prependLines([line(0), line(1)], [record, record, record]);
+
+  expect(lines.map((item) => item.id)).toEqual([-3, -2, -1, 0, 1]);
+  expect(prependLines([], [record])[0]?.id).toBe(-1);
+});
+
+test.each([
+  ["2026-01-01T00:00:02.000001Z", "2026-01-01T00:00:02Z", true],
+  ["2026-01-01T00:00:02Z", "2026-01-01T00:00:01.999999Z", true],
+  ["2026-01-01T00:00:02.123457Z", "2026-01-01T00:00:02.123456Z", true],
+  ["2026-01-01T00:00:02Z", "2026-01-01T00:00:02Z", false],
+  ["2026-01-01T00:00:02Z", "2026-01-01T00:00:02.5Z", false],
+])("%s after %s is %s", (a, b, expected) => {
+  expect(isAfter(a, b)).toBe(expected);
 });

@@ -22,6 +22,8 @@ export const MAX_LINES = 10_000;
 // A full buffer drops this many lines at once. So the rows do not change their stripe and
 // their position with each new line.
 const DROP_LINES = 1_000;
+/** The API gives max this many older lines. */
+export const OLDER_LINES = 500;
 
 export function parseLine(data: string, id: number): LogLine {
   return { ...(JSON.parse(data) as LogRecord), id };
@@ -30,6 +32,21 @@ export function parseLine(data: string, id: number): LogLine {
 export function appendLines(lines: LogLine[], newLines: LogLine[]): LogLine[] {
   const all = lines.concat(newLines);
   return all.length > MAX_LINES ? all.slice(DROP_LINES - MAX_LINES) : all;
+}
+
+/** Put older lines before the lines. Their ids go down from the first id, so that all ids go up. */
+export function prependLines(lines: LogLine[], older: LogRecord[]): LogLine[] {
+  const firstId = (lines[0]?.id ?? 0) - older.length;
+  return [...older.map((record, index) => ({ ...record, id: firstId + index })), ...lines];
+}
+
+/** True if the API time `a` is after `b`. JavaScript dates have no microseconds, so this compares the text. */
+export function isAfter(a: string, b: string): boolean {
+  const key = (iso: string) => {
+    const [seconds = "", fraction = ""] = iso.replace("Z", "").split(".");
+    return `${seconds}.${fraction.padEnd(6, "0")}`;
+  };
+  return key(a) > key(b);
 }
 
 /** The lines as records. A line that continues a line that is not loaded is its own record. */

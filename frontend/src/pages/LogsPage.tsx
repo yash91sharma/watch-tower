@@ -1,6 +1,8 @@
-// The live log of a container, with search and a level filter (in the browser) and a tail size.
-// The controls are in one toolbar above the log. The legend of the log is the level filter. With ?since=...&until=... in the URL, the page
-// shows only the lines of that time window, with no follow (for example from an error type).
+// The live log of a container, with search and a level filter (in the browser). A scroll to the
+// start of the log loads older lines.
+// The controls are in one toolbar above the log. The legend of the log is the level filter.
+// With ?since=...&until=... in the URL, the page shows only the lines of that time window, with
+// no follow (for example from an error type).
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Download } from "lucide-react";
@@ -11,6 +13,7 @@ import { useLogStream } from "@/api/useLogStream";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
 import { FormError } from "@/components/ui/FormError";
 import { LogLegend } from "@/components/containers/LogLegend";
+import { LogStart } from "@/components/containers/LogStart";
 import { LogView } from "@/components/containers/LogView";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,17 +23,14 @@ import { usePageTitle } from "@/lib/pageTitle";
 import { containerLogsPath, containerPath } from "@/lib/paths";
 import { formatTime } from "@/lib/time";
 
-const TAIL_SIZES = [100, 500, 1000, 5000, 10000];
-
 export function LogsPage() {
   const { name = "" } = useParams();
   usePageTitle("Logs", name);
-  const [tail, setTail] = useState(500);
   const [params] = useSearchParams();
   const since = params.get("since");
   const until = params.get("until");
   const range = since && until ? { since, until } : null;
-  const { lines, error } = useLogStream(name, tail, range);
+  const { lines, error, start, loadOlder } = useLogStream(name, range);
   const [hidden, setHidden] = useState<ReadonlySet<LevelGroup>>(new Set());
   const allGroups = useMemo(() => groupLines(lines), [lines]);
   const counts = useMemo(() => countLevels(allGroups), [allGroups]);
@@ -62,7 +62,7 @@ export function LogsPage() {
         crumbs={[{ label: "Apps", to: "/apps" }, { label: name, to: containerPath(name) }, { label: "Logs" }]}
       />
       <h1 className="text-xl font-semibold break-all">Logs: {name}</h1>
-      {/* One row: search, the view toggles, then the tail size and the download at the end. */}
+      {/* One row: search, the view toggle, then the download at the end. */}
       <div role="toolbar" aria-label="Log controls" className="flex flex-wrap items-center gap-2 text-sm">
         <LogSearch
           query={query}
@@ -76,28 +76,17 @@ export function LogsPage() {
         />
         <span aria-hidden className="mx-1 h-5 w-px bg-border max-sm:hidden" />
         <Toggle label="Only matches" pressed={onlyMatches} onChange={setOnlyMatches} />
-        <div className="ml-auto flex items-center gap-2">
-          <label className="flex items-center gap-2">
-            Tail
-            <select
-              className="h-8 rounded-lg border bg-transparent px-2 pointer-coarse:h-11"
-              value={tail}
-              onChange={(event) => {
-                setTail(Number(event.target.value));
-              }}
-            >
-              {TAIL_SIZES.map((size) => (
-                <option key={size} value={size}>
-                  {size}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Button type="button" size="sm" variant="outline" disabled={download.pending} onClick={download.start}>
-            <Download aria-hidden />
-            Download
-          </Button>
-        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="ml-auto"
+          disabled={download.pending}
+          onClick={download.start}
+        >
+          <Download aria-hidden />
+          Download
+        </Button>
       </div>
       {range && (
         <p className="text-sm text-muted-foreground">
@@ -113,6 +102,9 @@ export function LogsPage() {
         legend={<LogLegend counts={counts} hidden={hidden} onToggle={toggleLevel} />}
         query={query}
         currentId={matches[current]?.line.id ?? null}
+        start={range || lines.length === 0 ? null : <LogStart start={start} onLoad={loadOlder} />}
+        // After an error, only the button tries again.
+        onStart={range || start !== "more" ? undefined : loadOlder}
         emptyText={lines.length > 0 ? "No lines to show. Change the levels or the search." : null}
       />
     </div>

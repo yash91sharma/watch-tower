@@ -7,6 +7,7 @@ import type {
   GroupUsage,
   HealthConfig,
   History,
+  LogRecord,
   McpTokensState,
   NotificationsOut,
   Overview,
@@ -289,11 +290,10 @@ export function history(fields: Partial<History> = {}): History {
   };
 }
 
-/** A log line of the browser. The message is the text, if the test gives no message. */
-export function logLine(overrides: Partial<LogLine> = {}): LogLine {
+/** A log record of the API. The message is the text, if the test gives no message. */
+export function logRecord(overrides: Partial<LogRecord> = {}): LogRecord {
   const text = overrides.text ?? "line";
   return {
-    id: 0,
     time: null,
     stream: "stdout",
     level: null,
@@ -304,4 +304,9 @@ export function logLine(overrides: Partial<LogLine> = {}): LogLine {
     ...overrides,
     text,
   };
+}
+
+/** A log line of the browser: a record with an id. */
+export function logLine({ id = 0, ...overrides }: Partial<LogLine> = {}): LogLine {
+  return { id, ...logRecord(overrides) };
 }

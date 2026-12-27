@@ -1,15 +1,15 @@
-"""Container logs API: the live log (SSE) and the log download."""
+"""Container logs API: the live log (SSE), older lines and the log download."""
 
 import asyncio
 import json
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import TypeAdapter
+from pydantic import AwareDatetime, BaseModel, TypeAdapter
 from sqlmodel import Session
 
 from wt import clock
@@ -38,6 +38,13 @@ MAX_LOG_STREAMS = 10
 TOO_MANY_STREAMS = "Too many log streams"
 _DOWNLOAD_CHUNK_BYTES = 16_384
 
+
+OLDER_LINES = 500
+# Docker reads the log from `since`. So WT looks at the time just before first: this is
+# fast for a large log. None: the full log.
+_OLDER_WINDOWS = (timedelta(hours=1), timedelta(days=1), None)
+# No log is older than Docker. An earlier time can be too small for a calculation.
+_FIRST_TIME = datetime(2000, 1, 1, tzinfo=UTC)
 
 # Log record -> JSON.
 _LOG_RECORD = TypeAdapter(LogRecord)
@@ -164,6 +171,41 @@ async def container_logs(
             ctx.active_log_streams.discard(slot)
 
     return sse_response(events())
+
+
+class OlderLogs(BaseModel):
+    """The lines before a time, oldest first. more: there are lines before them too."""
+
+    records: list[LogRecord]
+    more: bool
+
+
+@router.get("/{name}/logs/older")
+async def older_logs(name: str, before: AwareDatetime, ctx: Ctx) -> OlderLogs:
+    """The last 500 lines before a time, for the scroll to older lines."""
+    live = await asyncio.to_thread(_live, ctx, name)
+    # `until` includes its time. The page has the line of `before`.
+    until = max(before, _FIRST_TIME) - timedelta(microseconds=1)
+    lines: list[LogLine] = []
+    try:
+        for window in _OLDER_WINDOWS:
+            since = until - window if window else None
+            # One line more, to know if there are lines before.
+            async with aclosing(
+                _log_lines(ctx, live, OLDER_LINES + 1, since, False, until)
+            ) as stream:
+                lines = [line async for line in stream]
+            if len(lines) > OLDER_LINES:
+                break
+    except ContainerNotFoundError:
+        raise HTTPException(404, f"No container {name!r}") from None
+    except DockerUnavailableError as error:
+        raise HTTPException(503, str(error)) from None
+    reader = RecordReader()
+    return OlderLogs(
+        records=[reader.read(line) for line in lines[-OLDER_LINES:]],
+        more=len(lines) > OLDER_LINES,
+    )
 
 
 @router.get("/{name}/logs.txt", response_class=StreamingResponse)

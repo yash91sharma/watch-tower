@@ -712,6 +712,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/containers/{name}/logs/older": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Older Logs
+         * @description The last 500 lines before a time, for the scroll to older lines.
+         */
+        get: operations["older_logs_api_containers__name__logs_older_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/containers/{name}/logs.txt": {
         parameters: {
             query?: never;
@@ -1736,6 +1756,16 @@ export interface components {
             unread_count: number;
             /** Items */
             items: components["schemas"]["NotificationOut"][];
+        };
+        /**
+         * OlderLogs
+         * @description The lines before a time, oldest first. more: there are lines before them too.
+         */
+        OlderLogs: {
+            /** Records */
+            records: components["schemas"]["LogRecord"][];
+            /** More */
+            more: boolean;
         };
         /** OverviewOut */
         OverviewOut: {
@@ -3976,6 +4006,50 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": components["schemas"]["LogRecord"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    older_logs_api_containers__name__logs_older_get: {
+        parameters: {
+            query: {
+                before: string;
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: {
+                wt_browser?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OlderLogs"];
                 };
             };
             /** @description Validation error */

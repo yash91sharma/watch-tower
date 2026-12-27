@@ -1,93 +1,109 @@
-// The log SSE of a container, as a buffer of lines. New lines go into the buffer once
-// per animation frame, so that a fast log does not render for each line.
+// The log of a container as a buffer of lines: the live lines from the SSE, and older lines on
+// request. New lines go into the buffer once per animation frame, so that a fast log does not
+// render for each line.
 import { useEffect, useState } from "react";
 
+import { api, unwrap } from "@/api/client";
 import { connectSse, type SseConnection } from "@/api/sse";
-import { appendLines, type LogLine, parseLine } from "@/lib/logs";
+import { appendLines, isAfter, type LogLine, MAX_LINES, OLDER_LINES, parseLine, prependLines } from "@/lib/logs";
 
 const STOPPED = "The log stream stopped. Reload the page to try again.";
 const RETRY_MS = 3000;
+const TAIL = 500;
 
-/** A time window: only the lines from `since` to `until`, with no follow. */
+/** A time window: only the lines from `since` to `until`, with no follow and no older lines. */
 export interface LogWindow {
   since: string;
   until: string;
 }
 
+/**
+ * What is above the first line. more: older lines can come. end: the start of the log.
+ * full: the buffer has no room for more lines.
+ */
+export type LogStart = "more" | "loading" | "failed" | "end" | "full";
+
+interface State {
+  key: string;
+  lines: LogLine[];
+  error: string | null;
+  start: LogStart;
+}
+
 export function useLogStream(
   name: string,
-  tail: number,
   range: LogWindow | null = null,
-): { lines: LogLine[]; error: string | null } {
+): { lines: LogLine[]; error: string | null; start: LogStart; loadOlder: () => void } {
   const query = range
-    ? `tail=${String(tail)}&follow=false&since=${encodeURIComponent(range.since)}&until=${encodeURIComponent(range.until)}`
-    : `tail=${String(tail)}`;
+    ? `tail=${String(MAX_LINES)}&follow=false&since=${encodeURIComponent(range.since)}&until=${encodeURIComponent(range.until)}`
+    : `tail=${String(TAIL)}`;
+  const isWindow = range !== null;
   const streamKey = `${name}:${query}`;
-  const [state, setState] = useState<{ key: string; lines: LogLine[]; error: string | null }>({
-    key: streamKey,
-    lines: [],
-    error: null,
-  });
+  const empty: State = { key: streamKey, lines: [], error: null, start: "more" };
+  const [saved, setState] = useState<State>(empty);
+  // The state of another container or window is not for this stream.
+  const state = saved.key === streamKey ? saved : empty;
 
   useEffect(() => {
-    const url = `/api/containers/${encodeURIComponent(name)}/logs?${query}`;
+    /** Change the state of this stream. */
+    function update(change: (current: State) => Partial<State>) {
+      setState((saved) => {
+        const current: State = saved.key === streamKey ? saved : { key: streamKey, lines: [], error: null, start: "more" };
+        return { ...current, ...change(current) };
+      });
+    }
+
     let conn: SseConnection | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
+    let opened = false;
     let pending: LogLine[] = [];
     let frame: number | null = null;
     let nextId = 0;
-    // True from a (re)connect until its first batch: that batch replaces the old lines.
-    let replace = false;
+    // The time of the newest line. A reconnect continues after it.
+    let newest: string | null = null;
 
     function flush() {
       const batch = pending;
       pending = [];
       frame = null;
-      if (batch.length === 0) return;
-      // The first batch of each stream replaces: so the lines of another container or tail size go too.
-      const keep = !replace;
-      replace = false;
-      setState((current) => ({
-        key: streamKey,
-        lines: appendLines(keep ? current.lines : [], batch),
-        error: null,
-      }));
+      update(({ lines, start }) => {
+        const all = appendLines(lines, batch);
+        const dropped = all.length < lines.length + batch.length;
+        return { lines: all, error: null, start: dropped && start === "end" ? "more" : start };
+      });
     }
 
     function connect() {
-      conn = connectSse(url, {
-        // A reconnect sends the tail again. Keep the old lines until the new tail comes, then replace
-        // them: no duplicate lines, and no empty log between the two streams.
+      const resumeAfter = newest;
+      const params = resumeAfter === null ? query : `tail=${String(MAX_LINES)}&since=${encodeURIComponent(resumeAfter)}`;
+      conn = connectSse(`/api/containers/${encodeURIComponent(name)}/logs?${params}`, {
         onOpen: () => {
-          pending = [];
-          replace = true;
+          opened = true;
         },
         onEvent: (event, data) => {
           if (event === "error") {
-            const message = JSON.parse(data) as string;
             conn?.close();
             conn = null;
             stopped = true;
-            setState((current) => ({
-              key: streamKey,
-              lines: current.key === streamKey ? current.lines : [],
-              error: message,
-            }));
+            const error = JSON.parse(data) as string;
+            update(() => ({ error }));
             return;
           }
-          pending.push(parseLine(data, nextId++));
+          const line = parseLine(data, nextId);
+          // `since` gives the newest line again.
+          if (resumeAfter !== null && line.time !== null && !isAfter(line.time, resumeAfter)) return;
+          nextId += 1;
+          newest = line.time ?? newest;
+          pending.push(line);
           frame ??= requestAnimationFrame(flush);
         },
         onError: (status) => {
           conn = null;
-          if (stopped || status === 401) return;
+          // A window has all of its lines when its stream ends.
+          if (stopped || status === 401 || (isWindow && opened)) return;
           if (status !== null && status >= 400 && status < 500) {
-            setState((current) => ({
-              key: streamKey,
-              lines: current.key === streamKey ? current.lines : [],
-              error: STOPPED,
-            }));
+            update(() => ({ error: STOPPED }));
             return;
           }
           retry = setTimeout(connect, RETRY_MS);
@@ -102,7 +118,32 @@ export function useLogStream(
       conn?.close();
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [name, query, streamKey]);
+  }, [name, query, isWindow, streamKey]);
 
-  return state.key === streamKey ? { lines: state.lines, error: state.error } : { lines: [], error: null };
+  const { lines, error } = state;
+  const start = state.start === "more" && lines.length > MAX_LINES - OLDER_LINES ? "full" : state.start;
+
+  async function loadOlder() {
+    const first = lines[0];
+    if (!first?.time || isWindow || (start !== "more" && start !== "failed")) return;
+    const before = first.time;
+    // If the buffer dropped its first lines in the meantime, the older lines do not fit.
+    const change = (next: (current: State) => Partial<State>) => {
+      setState((current) => {
+        if (current.key !== streamKey) return current;
+        return { ...current, ...(current.lines[0]?.id === first.id ? next(current) : { start: "more" }) };
+      });
+    };
+    change(() => ({ start: "loading" }));
+    try {
+      const older = unwrap(
+        await api.GET("/api/containers/{name}/logs/older", { params: { path: { name }, query: { before } } }),
+      );
+      change((current) => ({ lines: prependLines(current.lines, older.records), start: older.more ? "more" : "end" }));
+    } catch {
+      change(() => ({ start: "failed" }));
+    }
+  }
+
+  return { lines, error, start, loadOlder: () => void loadOlder() };
 }

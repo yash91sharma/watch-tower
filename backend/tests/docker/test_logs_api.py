@@ -93,3 +93,25 @@ async def test_download_of_the_full_log(
     assert len(lines_) > 10
     assert any(" stderr error line " in line for line in lines_)
     assert any(' stdout {"level"' in line for line in lines_)
+
+
+async def test_older_lines_continue_before_the_live_lines(
+    ctx: AppContext, user_client: httpx.AsyncClient
+) -> None:
+    live = lines(
+        (
+            await user_client.get(
+                "/api/containers/wt_test_healthy/logs?tail=2&follow=false"
+            )
+        ).text
+    )
+
+    response = await user_client.get(
+        "/api/containers/wt_test_healthy/logs/older",
+        params={"before": live[0]["time"]},
+    )
+
+    older = response.json()["records"]
+    first = int(live[0]["text"].removeprefix("tick "))
+    assert older[-1]["text"] == f"tick {first - 1}"
+    assert all(item["time"] < live[0]["time"] for item in older)

@@ -10,7 +10,7 @@ Watch Tower (WT) watches the Docker containers on your home-lab server. It shows
 - **Updates:** new versions from GitHub releases or Docker Hub tags. Release notes with "security" or a CVE make an update critical. An optional LLM writes a short summary.
 - **Resources:** CPU, memory, disk and network of the Docker VM and of each container, for up to 30 days. Alerts when the use is not normal.
 - **Traffic:** the requests, server errors, response times and error log lines of each app, from the Traefik access log and the container logs. Alerts when they are not normal. The result of each update, for example `Errors 0.2% → 4.1%`.
-- **Logs:** live logs, with search, JSON format and colors for errors and warnings.
+- **Logs:** live logs in columns, with search, level filters, closed stack traces, and colors for errors and warnings.
 - **Notifications:** encrypted Web Push to your phone. No cloud account is necessary. Your scripts can send notifications too.
 - **Login:** a passkey, or a password and a TOTP code.
 - **MCP:** read-only access for AI agents, for example Open WebUI.

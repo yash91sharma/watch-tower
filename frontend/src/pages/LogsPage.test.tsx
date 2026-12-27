@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { LogLine } from "@/lib/logs";
-import { logLine } from "@/test/fixtures";
+import { logLine, logRecord } from "@/test/fixtures";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
 import { FakeSse } from "@/test/sse";
@@ -42,19 +42,18 @@ async function openWithLines(lines: (string | Partial<LogLine>)[]) {
 const rows = () =>
   Array.from(screen.getByRole("log").querySelectorAll('[data-part="message"]'), (message) => message.textContent);
 
-test("the page reads the log with the tail size from the select", async () => {
-  const user = userEvent.setup();
-  renderRoute("/containers/web/logs");
-  await screen.findByRole("heading", { level: 1, name: "Logs: web" });
-  await waitFor(() => {
-    expect(logStream()?.url).toBe("/api/containers/web/logs?tail=500");
-  });
+test("the page loads older lines above the first line", async () => {
+  server.use(
+    http.get("*/api/containers/web/logs/older", () =>
+      HttpResponse.json({ records: [logRecord({ text: "old" })], more: false }),
+    ),
+  );
+  const user = await openWithLines([{ text: "live", time: "2026-11-02T06:00:00Z" }]);
 
-  await user.selectOptions(screen.getByLabelText("Tail"), "5000");
+  await user.click(screen.getByRole("button", { name: "Load older lines" }));
 
-  await waitFor(() => {
-    expect(logStream()?.url).toBe("/api/containers/web/logs?tail=5000");
-  });
+  expect(await screen.findByText("Start of the log")).toBeInTheDocument();
+  expect(rows()).toEqual(["old", "live"]);
 });
 
 test("the page shows a stream error", async () => {
@@ -204,15 +203,7 @@ test("all log controls are in one toolbar", async () => {
     expect(within(toolbar).getByRole("button", { name })).toBeInTheDocument();
   }
   expect(within(toolbar).getByLabelText("Search")).toBeInTheDocument();
-  expect(within(toolbar).getByLabelText("Tail")).toBeInTheDocument();
   expect(within(toolbar).getByRole("button", { name: "Download" })).toBeInTheDocument();
-});
-
-test("on a touch screen, the tail select is large enough to tap", async () => {
-  renderRoute("/containers/web/logs");
-  await screen.findByRole("heading", { level: 1, name: "Logs: web" });
-
-  expect(screen.getByLabelText("Tail")).toHaveClass("pointer-coarse:h-11");
 });
 
 const LEVEL_LINES: Partial<LogLine>[] = [
@@ -264,9 +255,10 @@ test("a time window in the URL reads only those lines, with no follow", async ()
 
   await waitFor(() => {
     expect(logStream()?.url).toBe(
-      `/api/containers/web/logs?tail=500&follow=false&since=${encodeURIComponent(since)}&until=${encodeURIComponent(until)}`,
+      `/api/containers/web/logs?tail=10000&follow=false&since=${encodeURIComponent(since)}&until=${encodeURIComponent(until)}`,
     );
   });
   expect(screen.getByText(/^Lines from/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Load older lines" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Show the live log" })).toHaveAttribute("href", "/containers/web/logs");
 });

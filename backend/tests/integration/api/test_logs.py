@@ -4,7 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -474,3 +474,82 @@ async def test_download_gives_an_error_before_the_file_starts(
     assert down.status_code == 503
     assert "Docker is not there" in down.json()["detail"]
     assert fake.closed is True
+
+
+OLDER = "/api/containers/web/logs/older"
+BEFORE = datetime(2026, 1, 5, tzinfo=UTC)
+
+
+def older_line(before: timedelta, text: str) -> LogLine:
+    return LogLine(BEFORE - before, "stdout", text)
+
+
+async def test_older_logs_gives_the_last_lines_before_a_time(
+    fake: FakeDocker, user_client: httpx.AsyncClient
+) -> None:
+    second = timedelta(seconds=1)
+    fake.log_lines["web"] = [
+        *(older_line((502 - n) * second, f"line {n}") for n in range(502)),
+        older_line(timedelta(), "the line at that time"),
+    ]
+
+    response = await user_client.get(OLDER, params={"before": BEFORE.isoformat()})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["text"] for item in body["records"]] == [
+        f"line {n}" for n in range(2, 502)
+    ]
+    assert body["more"] is True
+    assert fake.closed is True
+
+
+@pytest.mark.parametrize(
+    "age", [timedelta(minutes=1), timedelta(hours=5), timedelta(days=90)]
+)
+async def test_older_logs_looks_back_until_the_start_of_the_log(
+    fake: FakeDocker, user_client: httpx.AsyncClient, age: timedelta
+) -> None:
+    fake.log_lines["web"] = [
+        older_line(age, "ERROR: db down"),
+        older_line(age, "  at run"),
+    ]
+
+    response = await user_client.get(OLDER, params={"before": BEFORE.isoformat()})
+
+    body = response.json()
+    assert [item["message"] for item in body["records"]] == ["db down", "  at run"]
+    assert [item["continues"] for item in body["records"]] == [False, True]
+    assert body["more"] is False
+
+
+async def test_older_logs_before_the_first_line_or_docker_is_empty(
+    fake: FakeDocker, user_client: httpx.AsyncClient
+) -> None:
+    for before in ("2026-01-01T00:00:00Z", "0001-01-01T00:00:00Z"):
+        response = await user_client.get(OLDER, params={"before": before})
+
+        assert response.status_code == 200
+        assert response.json() == {"records": [], "more": False}
+
+
+async def test_older_logs_needs_a_time_with_a_time_zone(
+    fake: FakeDocker, user_client: httpx.AsyncClient
+) -> None:
+    for params in ({}, {"before": "x"}, {"before": "2026-01-01T00:00:00"}):
+        assert (await user_client.get(OLDER, params=params)).status_code == 422
+
+
+async def test_older_logs_errors(
+    fake: FakeDocker, user_client: httpx.AsyncClient
+) -> None:
+    params = {"before": BEFORE.isoformat()}
+    unknown = await user_client.get("/api/containers/nope/logs/older", params=params)
+    fake.remove("id-web")
+    gone = await user_client.get(OLDER, params=params)
+    fake.fail = True
+    down = await user_client.get(OLDER, params=params)
+
+    assert (unknown.status_code, gone.status_code) == (404, 404)
+    assert down.status_code == 503
+    assert "Docker is not there" in down.json()["detail"]

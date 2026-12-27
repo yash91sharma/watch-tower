@@ -2595,6 +2595,85 @@
         }
       }
     },
+    "/api/containers/{name}/logs/older": {
+      "get": {
+        "tags": [
+          "containers"
+        ],
+        "summary": "Older Logs",
+        "description": "The last 500 lines before a time, for the scroll to older lines.",
+        "operationId": "older_logs_api_containers__name__logs_older_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "title": "Before"
+            }
+          },
+          {
+            "name": "wt_browser",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wt Browser"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OlderLogs"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/containers/{name}/logs.txt": {
       "get": {
         "tags": [
@@ -5830,6 +5909,28 @@
           "items"
         ],
         "title": "NotificationsOut"
+      },
+      "OlderLogs": {
+        "properties": {
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/LogRecord"
+            },
+            "type": "array",
+            "title": "Records"
+          },
+          "more": {
+            "type": "boolean",
+            "title": "More"
+          }
+        },
+        "type": "object",
+        "required": [
+          "records",
+          "more"
+        ],
+        "title": "OlderLogs",
+        "description": "The lines before a time, oldest first. more: there are lines before them too."
       },
       "OverviewOut": {
         "properties": {

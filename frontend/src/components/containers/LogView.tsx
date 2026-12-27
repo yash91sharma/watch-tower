@@ -12,6 +12,10 @@ import { isToday } from "@/lib/time";
 import { plural } from "@/lib/utils";
 
 const ROW_HEIGHT = 24;
+// The room for the line above the first record. On a touch screen, its button has 40 px.
+const START_HEIGHT = 48;
+// Ask for older lines when the user is this near to the start (px).
+const NEAR_START = 200;
 
 /** Count the records with id > pausedAfter in O(log N) because line ids always go up. */
 function countAfter(groups: LogGroup[], pausedAfter: number): number {
@@ -32,6 +36,8 @@ export function LogView({
   query = "",
   currentId = null,
   emptyText = null,
+  start,
+  onStart,
 }: {
   groups: LogGroup[];
   legend?: ReactNode;
@@ -40,6 +46,10 @@ export function LogView({
   currentId?: number | null;
   /** The text when there are no records. */
   emptyText?: string | null;
+  /** The line above the first record, for example the button to load older lines. */
+  start?: ReactNode;
+  /** The user scrolls near the start. */
+  onStart?: () => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastTop = useRef(0);
@@ -64,6 +74,9 @@ export function LogView({
     estimateSize: () => ROW_HEIGHT,
     getItemKey: (index) => groups[index]?.line.id ?? index,
     overscan: 20,
+    paddingStart: start ? START_HEIGHT : 0,
+    // Keep the rows in their place when older lines come above them, or old lines go.
+    anchorTo: "end",
   });
 
   // The height changes with new records, and when a row with wrapped text gets its real height.
@@ -100,7 +113,10 @@ export function LogView({
     // At the end: follow. The user scrolled up: pause. Not at the end, but not up: the rows
     // became higher, so nothing changes.
     if (top + element.clientHeight >= element.scrollHeight - ROW_HEIGHT / 2) setFollow(true);
-    else if (up) setFollow(false);
+    else if (up) {
+      setFollow(false);
+      if (top < NEAR_START) onStart?.();
+    }
   }
 
   return (
@@ -142,6 +158,11 @@ export function LogView({
       >
         {groups.length === 0 && emptyText && <p className="p-3 font-sans text-sm text-muted-foreground">{emptyText}</p>}
         <div className="relative w-full" style={{ height }}>
+          {start && (
+            <div className="absolute inset-x-0 top-0 flex items-center justify-center gap-2 font-sans" style={{ height: START_HEIGHT }}>
+              {start}
+            </div>
+          )}
           {virtualizer.getVirtualItems().map((item) => {
             const group = groups[item.index];
             if (!group) return null;

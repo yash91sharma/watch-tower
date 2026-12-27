@@ -285,3 +285,18 @@ test("a match that is only in the original line opens the details", () => {
 
   expect(screen.getByText('"ms":12', { selector: "mark" })).toBeInTheDocument();
 });
+
+test("a scroll near the start asks for older lines, but not in follow mode", () => {
+  const onStart = vi.fn();
+  render(<LogView groups={groups(2)} start={<p>The start</p>} onStart={onStart} />);
+  const log = screen.getByRole("log");
+  fakeScroll(log);
+  expect(within(log).getByText("The start")).toBeInTheDocument();
+
+  scrollTo(log, 900);
+  scrollTo(log, 500);
+  expect(onStart).not.toHaveBeenCalled();
+  scrollTo(log, 50);
+
+  expect(onStart).toHaveBeenCalledTimes(1);
+});
