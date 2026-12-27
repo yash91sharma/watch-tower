@@ -76,7 +76,10 @@ test("older lines load above the first line until the start of the log", async (
   await log.evaluate((element) => {
     element.scrollTop = 0;
   });
-  await messages(page).first().click();
+  // The list draws the first rows after the scroll.
+  const first = log.locator('[data-index="0"]');
+  await expect(first).toBeInViewport();
+  await first.locator('[data-part="message"]').click();
   await expect(page.locator('[data-part="details"]')).toContainText('{"level":"info","n":1,"msg":"tick"}');
 });
 
