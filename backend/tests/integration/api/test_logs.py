@@ -5,6 +5,7 @@ import json
 from collections.abc import AsyncGenerator
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 import pytest
@@ -43,7 +44,7 @@ async def fake(app: FastAPI) -> FakeDocker:
     return docker
 
 
-def events(text: str) -> list[dict[str, str]]:
+def events(text: str) -> list[dict[str, Any]]:
     return [
         json.loads(chunk.removeprefix("data: "))
         for chunk in text.strip().split("\n\n")
@@ -62,14 +63,22 @@ async def test_tail_and_stream_fields(
         {
             "time": "2026-01-01T00:00:02Z",
             "stream": "stdout",
-            "text": "line 2",
             "level": None,
+            "group": "Other",
+            "message": "line 2",
+            "fields": {},
+            "text": "line 2",
+            "continues": False,
         },
         {
             "time": "2026-01-01T00:00:03Z",
             "stream": "stdout",
-            "text": "line 3",
             "level": None,
+            "group": "Other",
+            "message": "line 3",
+            "fields": {},
+            "text": "line 3",
+            "continues": False,
         },
     ]
     assert fake.closed is True
@@ -111,7 +120,27 @@ async def test_each_line_has_its_level(
 
     response = await user_client.get("/api/containers/web/logs?follow=false")
 
-    assert [item["level"] for item in events(response.text)] == ["error", "warn", None]
+    lines = events(response.text)
+    assert [item["level"] for item in lines] == ["error", "warn", None]
+    assert [item["group"] for item in lines] == ["Error", "Warning", "Other"]
+    assert [item["message"] for item in lines] == ["db down", "slow", "no level here"]
+
+
+async def test_the_lines_of_a_stack_trace_continue_the_error(
+    fake: FakeDocker, user_client: httpx.AsyncClient
+) -> None:
+    time = datetime(2026, 1, 1, 0, 0, 5, tzinfo=UTC)
+    fake.log_lines["web"] = [
+        LogLine(time, "stderr", "ERROR: db down"),
+        LogLine(time, "stderr", "    at run (job.js:41)"),
+        LogLine(time, "stderr", "INFO: next"),
+    ]
+
+    response = await user_client.get("/api/containers/web/logs?follow=false")
+
+    lines = events(response.text)
+    assert [item["continues"] for item in lines] == [False, True, False]
+    assert [item["group"] for item in lines] == ["Error", "Error", "Info"]
 
 
 async def test_until_gives_the_lines_up_to_that_time(

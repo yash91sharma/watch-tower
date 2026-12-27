@@ -65,15 +65,15 @@ class LogRecord:
 
 Example (Immich): `[Nest] 21  - 12/26/2026, 2:07:34 PM     LOG [Api:RouterExplorer] Mapped ...` gives level `info` and message `[Nest] 21  - [Api:RouterExplorer] Mapped ...`.
 
-### Groups (`wt/logs/grouping.py`, pure)
+### Groups (`wt/logs/record.py`, pure)
 
-`Grouper` keeps the state of one stream. A line continues the record above if both are on the same stream (stdout or stderr), the record above is a warning or an error, and one of these is true:
+`RecordReader` keeps the state of one log. A line continues the record above if both are on the same stream (stdout or stderr), the record above is a warning or an error, the line comes in 1 second or less, and one of these is true:
 
 - The line starts with a space or a tab.
 - The line starts with `Traceback (most recent call last):`, `Caused by:` or `goroutine <n> [`, or it is the text between two Python tracebacks.
-- The line is the first line after the frames of a Python traceback (`ValueError: ...`).
+- The line is the exception (`ValueError: ...`, `java.io.IOException: ...`).
 
-A continuation gets the level and the group of its record. A line with its own time always starts a new record. Only warnings and errors have groups, so an indented info line is never hidden.
+A continuation gets the level and the group of its record. A line with its own time, level or fields always starts a new record. Only warnings and errors have groups, so an indented info line is never hidden.
 
 ### API (`wt/api/logs.py`)
 

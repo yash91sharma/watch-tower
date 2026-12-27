@@ -4,9 +4,10 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { LogView } from "@/components/containers/LogView";
 import type { LogLine } from "@/lib/logs";
+import { logLine } from "@/test/fixtures";
 
 function lines(count: number, stream: LogLine["stream"] = "stdout"): LogLine[] {
-  return Array.from({ length: count }, (_, id) => ({ id, time: null, stream, text: `line ${String(id)}`, level: null }));
+  return Array.from({ length: count }, (_, id) => logLine({ id, stream, text: `line ${String(id)}` }));
 }
 
 // TanStack Virtual reads the size of the scroll element (client size) and of each row
@@ -39,10 +40,10 @@ test("the view shows error lines in red and warnings in amber, not stderr", () =
     <LogView
       lines={[
         ...lines(1),
-        { id: 1, time: null, stream: "stderr", text: "stderr info", level: "info" },
-        { id: 2, time: null, stream: "stdout", text: "boom", level: "error" },
-        { id: 3, time: null, stream: "stdout", text: "dead", level: "fatal" },
-        { id: 4, time: null, stream: "stdout", text: "slow", level: "warn" },
+        logLine({ id: 1, stream: "stderr", text: "stderr info", level: "info" }),
+        logLine({ id: 2, stream: "stdout", text: "boom", level: "error" }),
+        logLine({ id: 3, stream: "stdout", text: "dead", level: "fatal" }),
+        logLine({ id: 4, stream: "stdout", text: "slow", level: "warn" }),
       ]}
     />,
   );
@@ -134,7 +135,7 @@ test("the query is marked in the lines, and the current match line has a color",
 });
 
 test("pretty shows JSON object lines formatted", () => {
-  const json: LogLine = { id: 0, time: null, stream: "stdout", text: '{"level":"info"}', level: "info" };
+  const json: LogLine = logLine({ id: 0, stream: "stdout", text: '{"level":"info"}', level: "info" });
 
   const { rerender } = render(<LogView lines={[json]} />);
   expect(screen.getByRole("log")).toHaveTextContent('{"level":"info"}');

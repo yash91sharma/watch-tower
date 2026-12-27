@@ -2476,7 +2476,7 @@
           "containers"
         ],
         "summary": "Container Logs",
-        "description": "The log as SSE: one event per line, {time, stream, text, level}. With `until`,\nuse follow=false: the lines from `since` to `until`.\n\nWhen the client goes or the session ends, WT stops the Docker log stream.",
+        "description": "The log as SSE: one event per line, a LogRecord. With `until`,\nuse follow=false: the lines from `since` to `until`.\n\nWhen the client goes or the session ends, WT stops the Docker log stream.",
         "operationId": "container_logs_api_containers__name__logs_get",
         "parameters": [
           {
@@ -2567,7 +2567,7 @@
             "content": {
               "text/event-stream": {
                 "schema": {
-                  "$ref": "#/components/schemas/LogEntry"
+                  "$ref": "#/components/schemas/LogRecord"
                 }
               }
             }
@@ -5414,6 +5414,18 @@
         ],
         "title": "Level"
       },
+      "LevelGroup": {
+        "type": "string",
+        "enum": [
+          "Error",
+          "Warning",
+          "Info",
+          "Debug",
+          "Other"
+        ],
+        "title": "LevelGroup",
+        "description": "The levels in the legend of the log view. The value is the label."
+      },
       "LlmTestIn": {
         "properties": {
           "llm_url": {
@@ -5457,7 +5469,7 @@
         ],
         "title": "LlmTestOut"
       },
-      "LogEntry": {
+      "LogRecord": {
         "properties": {
           "time": {
             "anyOf": [
@@ -5479,10 +5491,6 @@
             ],
             "title": "Stream"
           },
-          "text": {
-            "type": "string",
-            "title": "Text"
-          },
           "level": {
             "anyOf": [
               {
@@ -5492,17 +5500,43 @@
                 "type": "null"
               }
             ]
+          },
+          "group": {
+            "$ref": "#/components/schemas/LevelGroup"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Fields"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "continues": {
+            "type": "boolean",
+            "title": "Continues"
           }
         },
         "type": "object",
         "required": [
           "time",
           "stream",
+          "level",
+          "group",
+          "message",
+          "fields",
           "text",
-          "level"
+          "continues"
         ],
-        "title": "LogEntry",
-        "description": "A log line for the browser. level: WT finds it in the text (None: no level)."
+        "title": "LogRecord",
+        "description": "A log line for the browser."
       },
       "LoginIn": {
         "properties": {

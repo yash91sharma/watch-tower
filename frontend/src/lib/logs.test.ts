@@ -9,9 +9,10 @@ import {
   parseLine,
   prettyJson,
 } from "@/lib/logs";
+import { logLine } from "@/test/fixtures";
 
 function line(id: number): LogLine {
-  return { id, time: null, stream: "stdout", text: `line ${String(id)}`, level: null };
+  return logLine({ id, text: `line ${String(id)}` });
 }
 
 test("parseLine reads the SSE data and adds the id", () => {
@@ -36,7 +37,7 @@ test("appendLines keeps the newest MAX_LINES lines", () => {
 });
 
 const texts = ["GET /health 200", "ERROR db timeout", "get /api 500", "done"].map(
-  (text, id): LogLine => ({ id, time: null, stream: "stdout", text, level: null }),
+  (text, id) => logLine({ id, text }),
 );
 
 test("matchingLines gives the lines with the query, not case-sensitive", () => {

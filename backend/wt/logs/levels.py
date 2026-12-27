@@ -218,7 +218,7 @@ _PINO = {
 _LOGFMT = re.compile(r'(?:^|\s)(?:level|lvl|severity)="?([A-Za-z]+)', _AI)
 
 
-def _word_level(value: str) -> Level | None:
+def word_level(value: str) -> Level | None:
     """A level field value: "ERROR", "Information", "WARN2" (OpenTelemetry)."""
     word = value.strip().rstrip("1234").lower()
     return _WORDS.get(word) or _TAGGED_ONLY.get(word) or _UPPER_ONLY.get(word.upper())
@@ -235,7 +235,7 @@ def _otel_level(number: int) -> Level | None:
 
 def _field_level(value: object, numbers: dict[int, Level]) -> Level | None:
     if isinstance(value, str):
-        return _word_level(value)
+        return word_level(value)
     if isinstance(value, int) and not isinstance(value, bool):
         return numbers.get(value)
     return None
@@ -272,7 +272,7 @@ def line_level(text: str) -> Level | None:
             pass
     match = _LOGFMT.search(text)
     if match is not None:
-        level = _word_level(match.group(1))
+        level = word_level(match.group(1))
         if level is not None:
             return level
     return text_level(text)

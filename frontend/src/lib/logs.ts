@@ -1,15 +1,15 @@
 // Log lines in the browser: parse the SSE data and keep a buffer with a size limit.
 
-import type { LogLineEvent } from "@/api/types";
+import type { LogRecord } from "@/api/types";
 
 /** A log line with an id for the list key. */
-export type LogLine = LogLineEvent & { id: number };
+export type LogLine = LogRecord & { id: number };
 
 /** The buffer keeps the newest lines only. */
 export const MAX_LINES = 10_000;
 
 export function parseLine(data: string, id: number): LogLine {
-  return { ...(JSON.parse(data) as LogLineEvent), id };
+  return { ...(JSON.parse(data) as LogRecord), id };
 }
 
 /** The lines with the level error or fatal (the API gives the level). */

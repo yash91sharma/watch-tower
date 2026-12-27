@@ -16,6 +16,7 @@ import type {
   Sparklines,
   VmOut,
 } from "@/api/types";
+import type { LogLine } from "@/lib/logs";
 
 /** A running, healthy container with no update. */
 export function container(fields: Partial<ContainerOut> = {}): ContainerOut {
@@ -285,5 +286,22 @@ export function history(fields: Partial<History> = {}): History {
     empty_label: null,
     markers: [],
     ...fields,
+  };
+}
+
+/** A log line of the browser. The message is the text, if the test gives no message. */
+export function logLine(overrides: Partial<LogLine> = {}): LogLine {
+  const text = overrides.text ?? "line";
+  return {
+    id: 0,
+    time: null,
+    stream: "stdout",
+    level: null,
+    group: "Other",
+    message: text,
+    fields: {},
+    continues: false,
+    ...overrides,
+    text,
   };
 }

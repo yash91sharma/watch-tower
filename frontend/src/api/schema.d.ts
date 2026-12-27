@@ -698,7 +698,7 @@ export interface paths {
         };
         /**
          * Container Logs
-         * @description The log as SSE: one event per line, {time, stream, text, level}. With `until`,
+         * @description The log as SSE: one event per line, a LogRecord. With `until`,
          *     use follow=false: the lines from `since` to `until`.
          *
          *     When the client goes or the session ends, WT stops the Docker log stream.
@@ -1567,6 +1567,12 @@ export interface components {
          * @enum {string}
          */
         Level: "error" | "warn" | "info" | "debug" | "trace" | "fatal";
+        /**
+         * LevelGroup
+         * @description The levels in the legend of the log view. The value is the label.
+         * @enum {string}
+         */
+        LevelGroup: "Error" | "Warning" | "Info" | "Debug" | "Other";
         /** LlmTestIn */
         LlmTestIn: {
             /** Llm Url */
@@ -1580,10 +1586,10 @@ export interface components {
             latency_ms: number;
         };
         /**
-         * LogEntry
-         * @description A log line for the browser. level: WT finds it in the text (None: no level).
+         * LogRecord
+         * @description A log line for the browser.
          */
-        LogEntry: {
+        LogRecord: {
             /** Time */
             time: string | null;
             /**
@@ -1591,9 +1597,18 @@ export interface components {
              * @enum {string}
              */
             stream: "stdout" | "stderr";
+            level: components["schemas"]["Level"] | null;
+            group: components["schemas"]["LevelGroup"];
+            /** Message */
+            message: string;
+            /** Fields */
+            fields: {
+                [key: string]: string;
+            };
             /** Text */
             text: string;
-            level: components["schemas"]["Level"] | null;
+            /** Continues */
+            continues: boolean;
         };
         /** LoginIn */
         LoginIn: {
@@ -3960,7 +3975,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/event-stream": components["schemas"]["LogEntry"];
+                    "text/event-stream": components["schemas"]["LogRecord"];
                 };
             };
             /** @description Validation error */

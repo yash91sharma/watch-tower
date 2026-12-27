@@ -4,7 +4,6 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated
 
@@ -27,9 +26,9 @@ from wt.api.sse import (
 from wt.bus import Topic
 from wt.context import AppContext
 from wt.docker.inventory import LiveContainer
-from wt.docker.logs import LogLine, Stream
+from wt.docker.logs import LogLine
 from wt.docker.types import ContainerNotFoundError, DockerUnavailableError
-from wt.logs.levels import Level, line_level
+from wt.logs.record import LogRecord, RecordReader
 
 # The same tag as the other container routes.
 router = APIRouter(prefix="/containers", tags=["containers"])
@@ -40,22 +39,8 @@ TOO_MANY_STREAMS = "Too many log streams"
 _DOWNLOAD_CHUNK_BYTES = 16_384
 
 
-@dataclass(frozen=True)
-class LogEntry:
-    """A log line for the browser. level: WT finds it in the text (None: no level)."""
-
-    time: datetime | None
-    stream: Stream
-    text: str
-    level: Level | None
-
-
-def log_entry(line: LogLine) -> LogEntry:
-    return LogEntry(line.time, line.stream, line.text, line_level(line.text))
-
-
-# Log entry -> JSON.
-_LOG_ENTRY = TypeAdapter(LogEntry)
+# Log record -> JSON.
+_LOG_RECORD = TypeAdapter(LogRecord)
 
 
 async def _log_lines(
@@ -92,8 +77,8 @@ async def _log_lines(
 @router.get(
     "/{name}/logs",
     response_class=StreamingResponse,
-    response_model=LogEntry,
-    responses=sse_doc(LogEntry),
+    response_model=LogRecord,
+    responses=sse_doc(LogRecord),
 )
 async def container_logs(
     name: str,
@@ -105,7 +90,7 @@ async def container_logs(
     until: datetime | None = None,
     wt_browser: BrowserCookie = None,
 ) -> StreamingResponse:
-    """The log as SSE: one event per line, {time, stream, text, level}. With `until`,
+    """The log as SSE: one event per line, a LogRecord. With `until`,
     use follow=false: the lines from `since` to `until`.
 
     When the client goes or the session ends, WT stops the Docker log stream.
@@ -124,6 +109,7 @@ async def container_logs(
             return
         slot = object()
         ctx.active_log_streams.add(slot)
+        reader = RecordReader()
         try:
             with ctx.bus.subscribe([Topic.AUTH]) as auth_sub:
                 async with aclosing(
@@ -155,7 +141,7 @@ async def container_logs(
                                     return
                                 yield (
                                     b"data: "
-                                    + _LOG_ENTRY.dump_json(log_entry(line))
+                                    + _LOG_RECORD.dump_json(reader.read(line))
                                     + b"\n\n"
                                 )
                                 next_line = asyncio.create_task(_next_line(lines))

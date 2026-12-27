@@ -8,12 +8,10 @@ WT does not look for secrets: an app must not write them to its log.
 """
 
 import hashlib
-import json
 import re
-from collections.abc import Iterable
-from typing import cast
 
 from wt.docker.logs import clean_text
+from wt.logs.fields import fields_message, line_fields
 
 # WT looks at this many characters of a line. A longer line must not make WT slow.
 MAX_LINE_CHARS = 2000
@@ -30,16 +28,6 @@ _VALUES = re.compile(r"<\*>(?:[ :,./-]*<\*>)+")
 # The time at the start of a line, also in brackets.
 _START = re.compile(r"^(?:<\*>|\[<\*>\]) ")
 
-# The fields of a JSON line with the message, and with the error. The first one with a
-# text wins.
-_MESSAGE_FIELDS = ("msg", "message")
-_ERROR_FIELDS = ("err", "error")
-# A logfmt line starts with a field, for example: time=... level=error msg="db down".
-_LOGFMT_START = re.compile(r"\w+=")
-_LOGFMT_FIELD = re.compile(
-    r'(?:^|\s)(msg|message|err|error)=(?:"((?:[^"\\]|\\.)*)"|([^\s"]+))'
-)
-
 
 def _word(match: re.Match[str]) -> str:
     word = match.group()
@@ -54,34 +42,10 @@ def _replace_values(text: str) -> str:
     return " ".join(_WORD.sub(_word, clean_text(text)).split())
 
 
-def _field(fields: dict[str, object], names: Iterable[str]) -> str:
-    """The first text in these fields, or "". An error can be an object with a message."""
-    for name in names:
-        value = fields.get(name)
-        if isinstance(value, dict):
-            value = cast("dict[str, object]", value).get("message")
-        if isinstance(value, str) and value.strip():
-            return value
-    return ""
-
-
 def _message(line: str) -> str:
     """The message and the error of a JSON or logfmt line. Else the full line."""
-    fields: dict[str, object] = {}
-    if line.lstrip().startswith("{"):
-        try:
-            # A JSON text that starts with "{" is an object.
-            fields = cast("dict[str, object]", json.loads(line))
-        except ValueError, RecursionError:
-            return line
-    elif _LOGFMT_START.match(line):
-        for name, quoted, plain in _LOGFMT_FIELD.findall(line[:MAX_LINE_CHARS]):
-            fields[name] = quoted.replace('\\"', '"') or plain
-        if not _field(fields, _MESSAGE_FIELDS):
-            return line
-    parts = (_field(fields, _MESSAGE_FIELDS), _field(fields, _ERROR_FIELDS))
-    # dict.fromkeys: the same text two times shows once.
-    return ": ".join(dict.fromkeys(part for part in parts if part)) or line
+    fields = line_fields(line)
+    return (fields_message(fields) if fields else "") or line
 
 
 def error_text(line: str) -> str:
