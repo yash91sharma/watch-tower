@@ -107,7 +107,7 @@ Error 2 | Warning 1 | Info 480 | Debug 0 | Other 3                 Live  [Pause]
 - **Details:** click a row to see the full time, the stream, the fields, the original line and **Copy**. It replaces **Format JSON**. Nested JSON values show formatted.
 - **Search:** in the original line. If the match is not in the visible text, the current match opens its group or its details.
 - **Older lines:** at the top, the page loads 500 more and keeps the scroll position. It stops when the next 500 lines do not fit in the limit of 10,000 lines, and tells you to use **Download**. After an error, a button tries again. The first load is 500 lines. The **Tail** menu goes away.
-- **Reconnect:** the page keeps all lines and continues after the newest one. A time window does not connect again after its end.
+- **Reconnect:** the page keeps all lines and continues after the newest one. A time window does not connect again after its end. It has no **Live** and no **Pause**, and it says when it has no lines.
 - **Phone:** check on Pixel 10 Pro, dark mode. Touch targets are 44 px.
 
 ## Limits

@@ -1,5 +1,6 @@
 // One container: its state, resources, traffic, errors, checks, alerts, release source, update and events.
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link, useParams } from "react-router";
 
 import { containerHistoryQuery, containerQuery, overviewQuery } from "@/api/queries";
@@ -16,6 +17,7 @@ import { HistoryCharts } from "@/components/metrics/HistoryCharts";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
 import { buttonClass } from "@/components/ui/button";
 import { DetailList } from "@/components/ui/DetailList";
+import { LeaveGuard } from "@/components/ui/LeaveGuard";
 import { QueryPending } from "@/components/ui/QueryPending";
 import { Section } from "@/components/ui/Section";
 import { usePageTitle } from "@/lib/pageTitle";
@@ -43,8 +45,14 @@ export function ContainerPage() {
 
 function Details({ container }: { container: ContainerDetail }) {
   const { name } = container;
+  // The forms with unsaved changes. The page has one guard for all of them, because the router
+  // supports only one blocker at a time.
+  const [healthChanged, setHealthChanged] = useState(false);
+  const [alertsChanged, setAlertsChanged] = useState(false);
+  const [sourceChanged, setSourceChanged] = useState(false);
   return (
     <>
+      <LeaveGuard when={healthChanged || alertsChanged || sourceChanged} />
       <DetailList
         items={[
           { term: "State", value: <StateLabel state={container.state} /> },
@@ -62,10 +70,15 @@ function Details({ container }: { container: ContainerDetail }) {
         ]}
       />
       <Metrics name={name} />
-      <HealthChecks name={name} config={container.health_config} uptime={container.uptime} />
-      <AlertSettings name={name} config={container.alert_config} />
-      <ReleaseSource name={name} source={container.release_source} confirmed={container.source_confirmed} />
-      <UpdateBlock update={container.update} status={container.status} />
+      <HealthChecks name={name} config={container.health_config} uptime={container.uptime} onChangedChange={setHealthChanged} />
+      <AlertSettings name={name} config={container.alert_config} onChangedChange={setAlertsChanged} />
+      <ReleaseSource
+        name={name}
+        source={container.release_source}
+        confirmed={container.source_confirmed}
+        onChangedChange={setSourceChanged}
+      />
+      <UpdateBlock update={container.update} status={container.status} statusDetail={container.status_detail} />
       <EventList events={container.events} />
     </>
   );

@@ -1283,6 +1283,8 @@ export interface components {
             status: components["schemas"]["Status"];
             /** Status Label */
             status_label: string;
+            /** Status Detail */
+            status_detail: string | null;
             /** Latest Version */
             latest_version: string | null;
             /** Latest Url */
@@ -1328,6 +1330,8 @@ export interface components {
             status: components["schemas"]["Status"];
             /** Status Label */
             status_label: string;
+            /** Status Detail */
+            status_detail: string | null;
             /** Latest Version */
             latest_version: string | null;
             /** Latest Url */

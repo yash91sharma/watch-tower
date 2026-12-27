@@ -37,6 +37,8 @@ function hiddenMatch({ line, more }: LogGroup, query: string): "trace" | "detail
 interface LogViewProps {
   groups: LogGroup[];
   legend?: ReactNode;
+  /** False for a time window: no new lines come, so there is no "Live" and no Pause. */
+  live?: boolean;
   query?: string;
   /** The id of the line of the current match. */
   currentId?: number | null;
@@ -51,6 +53,7 @@ interface LogViewProps {
 export function LogView({
   groups,
   legend,
+  live = true,
   query = "",
   currentId = null,
   emptyText = null,
@@ -127,7 +130,7 @@ export function LogView({
 
   return (
     <div className="overflow-hidden rounded-lg border">
-      <LogBar legend={legend} follow={follow} newRecords={newRecords} onFollowChange={setFollow} />
+      <LogBar legend={legend} live={live} follow={follow} newRecords={newRecords} onFollowChange={setFollow} />
       <div
         ref={scrollRef}
         role="log"

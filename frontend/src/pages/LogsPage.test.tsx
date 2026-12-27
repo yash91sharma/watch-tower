@@ -276,4 +276,24 @@ test("a time window in the URL reads only those lines, with no follow", async ()
   expect(screen.getByText(/^Lines from/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Load older lines" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Show the live log" })).toHaveAttribute("href", "/containers/web/logs");
+  // No new lines come, so the page does not say "Live".
+  expect(screen.queryByText("Live")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Levels" })).toBeInTheDocument();
+});
+
+const NO_LINES = /^No lines in this time window\./;
+
+test("a time window with no lines says so after the end of its stream", async () => {
+  renderRoute("/containers/web/logs?since=2026-12-23T10:00:00Z&until=2026-12-23T10:10:00Z");
+  await waitFor(() => {
+    expect(logStream()).toBeDefined();
+  });
+  expect(screen.queryByText(NO_LINES)).not.toBeInTheDocument();
+
+  act(() => {
+    logStream()?.disconnect();
+  });
+
+  expect(await screen.findByText(NO_LINES)).toBeInTheDocument();
 });

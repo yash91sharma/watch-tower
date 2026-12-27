@@ -88,7 +88,7 @@ function ContainerRow({ item, usage }: { item: ContainerOut; usage: Usage }) {
         <Version item={item} />
       </TableCell>
       <TableCell>
-        <StatusBadge status={item.status} label={item.status_label} severity={item.severity} />
+        <StatusBadge status={item.status} label={item.status_label} severity={item.severity} detail={item.status_detail} />
       </TableCell>
     </TableRow>
   );

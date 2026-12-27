@@ -2,7 +2,7 @@
 // and the crash alert (on or off, wait). An empty input uses the Settings default. The API gives
 // the options and the default labels, and converts the text of each input.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { SubmitEvent } from "react";
+import { type SubmitEvent, useEffect } from "react";
 
 import { api, unwrap } from "@/api/client";
 import { containersQuery } from "@/api/queries";
@@ -27,9 +27,20 @@ const LABELS: Record<Key, string> = {
   crash_wait_minutes: "Crash alert: wait (minutes)",
 };
 
-export function HealthChecks({ name, config, uptime }: { name: string; config: HealthConfig; uptime: Uptime | null }) {
+interface HealthChecksProps {
+  name: string;
+  config: HealthConfig;
+  uptime: Uptime | null;
+  /** Tells the page if the form has unsaved changes. */
+  onChangedChange: (changed: boolean) => void;
+}
+
+export function HealthChecks({ name, config, uptime, onChangedChange }: HealthChecksProps) {
   const queryClient = useQueryClient();
   const form = useDraftForm(toFormValues(keysOf(LABELS), config));
+  useEffect(() => {
+    onChangedChange(form.changed);
+  }, [form.changed, onChangedChange]);
   // The container, its badge and the list change too.
   const refresh = () => queryClient.invalidateQueries({ queryKey: containersQuery.queryKey });
 

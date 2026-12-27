@@ -1,7 +1,7 @@
 // The traffic and log alerts of an app: each of the 4 alerts on or off, and the numbers that replace
 // the Settings preset. An empty number uses the preset: the API gives its value as the placeholder.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { SubmitEvent } from "react";
+import { type SubmitEvent, useEffect } from "react";
 
 import { api, unwrap } from "@/api/client";
 import { containersQuery } from "@/api/queries";
@@ -57,9 +57,19 @@ function formValues(config: AlertConfig): FormValues<Key> {
   return values;
 }
 
-export function AlertSettings({ name, config }: { name: string; config: AlertConfig }) {
+interface AlertSettingsProps {
+  name: string;
+  config: AlertConfig;
+  /** Tells the page if the form has unsaved changes. */
+  onChangedChange: (changed: boolean) => void;
+}
+
+export function AlertSettings({ name, config, onChangedChange }: AlertSettingsProps) {
   const queryClient = useQueryClient();
   const form = useDraftForm(formValues(config));
+  useEffect(() => {
+    onChangedChange(form.changed);
+  }, [form.changed, onChangedChange]);
   const save = useMutation({
     mutationFn: async () =>
       unwrap(

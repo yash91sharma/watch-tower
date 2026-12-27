@@ -102,3 +102,12 @@ test("status update with no update row says that the next check gets the notes",
     (await block()).getByText("A new version is available. The next check gets the release notes."),
   ).toBeInTheDocument();
 });
+
+test("a failed check shows its reason, and does not say that there is no update", async () => {
+  answer(containerDetail({ status: "error", status_detail: "The repo has no release on GitHub", update: null }));
+  renderRoute("/containers/web");
+
+  const update = await block();
+  expect(update.getByText("The last check failed: The repo has no release on GitHub")).toBeInTheDocument();
+  expect(update.queryByText(/^No update/)).not.toBeInTheDocument();
+});

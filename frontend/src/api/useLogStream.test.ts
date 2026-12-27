@@ -137,12 +137,15 @@ test("a time window has no follow, no older lines and no reconnect", async () =>
   );
   send("a");
   await showBatch();
+  expect(result.current.ended).toBe(false);
 
   act(() => {
     FakeSse.last.disconnect();
     result.current.loadOlder();
   });
   await act(() => vi.advanceTimersByTimeAsync(6000));
+
+  expect(result.current.ended).toBe(true);
 
   expect(FakeSse.instances).toHaveLength(1);
   expect(texts(result.current.lines)).toEqual(["a"]);

@@ -78,3 +78,9 @@ test.each([
 
   expect(screen.getByText(state)).toHaveAttribute("data-variant", variant);
 });
+
+test("the update badge shows the detail on hover", () => {
+  render(<StatusBadge status="error" label="error" detail="HTTP 500" />);
+
+  expect(screen.getByText("error")).toHaveAttribute("title", "HTTP 500");
+});

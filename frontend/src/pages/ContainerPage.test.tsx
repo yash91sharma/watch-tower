@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { expect, test } from "vitest";
 
+import { triggerUnauthorized } from "@/api/client";
 import type { ContainerDetail, History } from "@/api/types";
 import { formatTime } from "@/lib/time";
 import { containerDetail, history } from "@/test/fixtures";
@@ -293,4 +294,72 @@ test("with no error types the Errors section says so", async () => {
 
   const errors = await screen.findByRole("region", { name: "Errors" });
   expect(await within(errors).findByText("No errors in this range.")).toBeInTheDocument();
+});
+
+/** Open the page of "web" and change one form. */
+async function openWithChange(form: string) {
+  const user = userEvent.setup();
+  answer(containerDetail({ name: "web" }));
+  const { router } = renderRoute("/containers/web");
+  const section = within(await screen.findByRole("region", { name: form }));
+  if (form === "Release source") await user.click(section.getByRole("button", { name: "Edit" }));
+  const [input] = section.getAllByRole("textbox");
+  if (!input) throw new Error("No input");
+  await user.type(input, "5");
+  return { user, router, section };
+}
+
+const settingsLink = () => within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Settings" });
+
+test.each(["Health checks", "Alerts for this app", "Release source"])(
+  "a link to another page with unsaved changes in %s asks first",
+  async (form) => {
+    const { user, router } = await openWithChange(form);
+
+    await user.click(settingsLink());
+    const dialog = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+    await user.click(within(dialog).getByRole("button", { name: "Stay" }));
+    expect(router.state.location.pathname).toBe("/containers/web");
+
+    await user.click(settingsLink());
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Leave" }));
+    expect(router.state.location.pathname).toBe("/settings");
+  },
+);
+
+test.each([
+  ["Health checks", "Discard"],
+  ["Alerts for this app", "Discard"],
+  ["Release source", "Cancel"],
+])("after the changes in %s go, a link does not ask", async (form, button) => {
+  const { user, router, section } = await openWithChange(form);
+  await user.click(section.getByRole("button", { name: button }));
+
+  await user.click(settingsLink());
+
+  expect(router.state.location.pathname).toBe("/settings");
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+});
+
+test("the end of the session opens the login page, also with unsaved changes", async () => {
+  const { router } = await openWithChange("Health checks");
+  server.use(
+    http.get("*/api/auth/state", () =>
+      HttpResponse.json({
+        setup_required: false,
+        logged_in: false,
+        has_passkeys: false,
+        idle_timeout_seconds: 300,
+        expires_at: null,
+      }),
+    ),
+  );
+
+  act(() => {
+    triggerUnauthorized();
+  });
+
+  expect(await screen.findByRole("heading", { level: 1, name: "Log in" })).toBeInTheDocument();
+  expect(router.state.location.pathname).toBe("/login");
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
 });

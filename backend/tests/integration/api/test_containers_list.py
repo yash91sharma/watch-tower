@@ -116,6 +116,7 @@ async def test_fields_per_status(
         "tag": "1.26",
         "status": "update",
         "status_label": "critical update",
+        "status_detail": None,
         "latest_version": "1.27",
         "latest_url": "https://github.com/nginx/nginx/releases/tag/1.27",
         "severity": "critical",
@@ -125,10 +126,12 @@ async def test_fields_per_status(
     }
     assert (
         items["api"]["status"],
+        items["api"]["status_detail"],
         items["api"]["latest_version"],
         items["api"]["health"],
     ) == (
         "error",
+        "HTTP 500",
         None,
         "starting",
     )

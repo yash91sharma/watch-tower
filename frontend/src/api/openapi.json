@@ -4541,6 +4541,17 @@
             "type": "string",
             "title": "Status Label"
           },
+          "status_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Detail"
+          },
           "latest_version": {
             "anyOf": [
               {
@@ -4642,6 +4653,7 @@
           "tag",
           "status",
           "status_label",
+          "status_detail",
           "latest_version",
           "latest_url",
           "severity",
@@ -4722,6 +4734,17 @@
             "type": "string",
             "title": "Status Label"
           },
+          "status_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Detail"
+          },
           "latest_version": {
             "anyOf": [
               {
@@ -4790,6 +4813,7 @@
           "tag",
           "status",
           "status_label",
+          "status_detail",
           "latest_version",
           "latest_url",
           "severity",

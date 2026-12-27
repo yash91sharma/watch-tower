@@ -6,16 +6,18 @@ import { DetailList } from "@/components/ui/DetailList";
 import { MutedText } from "@/components/ui/MutedText";
 import { Section } from "@/components/ui/Section";
 
-export function UpdateBlock({ update, status }: { update: Update | null; status: Status }) {
+interface UpdateBlockProps {
+  update: Update | null;
+  status: Status;
+  /** Why the last check failed. */
+  statusDetail: string | null;
+}
+
+export function UpdateBlock({ update, status, statusDetail }: UpdateBlockProps) {
   return (
     <Section title="Update">
       {update === null ? (
-        <MutedText>
-          {/* Status "update" with no row: the repo is known, but no check made the notes yet. */}
-          {status === "update"
-            ? "A new version is available. The next check gets the release notes."
-            : `No update. Status: ${status}.`}
-        </MutedText>
+        <MutedText>{noUpdateText(status, statusDetail)}</MutedText>
       ) : (
         <>
           <DetailList
@@ -40,4 +42,13 @@ export function UpdateBlock({ update, status }: { update: Update | null; status:
       )}
     </Section>
   );
+}
+
+/** The text when there is no update to show. */
+function noUpdateText(status: Status, statusDetail: string | null): string {
+  // After a failed check, WT does not know if there is an update.
+  if (statusDetail !== null) return `The last check failed: ${statusDetail}`;
+  // Status "update" with no row: the repo is known, but no check made the notes yet.
+  if (status === "update") return "A new version is available. The next check gets the release notes.";
+  return `No update. Status: ${status}.`;
 }

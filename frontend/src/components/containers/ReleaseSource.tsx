@@ -1,7 +1,7 @@
 // The release source of a container: show it, confirm it, or edit it.
 // A saved edit is confirmed. An empty value clears the source.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type SubmitEvent } from "react";
+import { useEffect, useState, type SubmitEvent } from "react";
 
 import { api, unwrap } from "@/api/client";
 import { containersQuery } from "@/api/queries";
@@ -13,10 +13,22 @@ import { FormError } from "@/components/ui/FormError";
 import { MutedText } from "@/components/ui/MutedText";
 import { Section } from "@/components/ui/Section";
 
-export function ReleaseSource({ name, source, confirmed }: { name: string; source: string | null; confirmed: boolean }) {
+interface ReleaseSourceProps {
+  name: string;
+  source: string | null;
+  confirmed: boolean;
+  /** Tells the page if the form has unsaved changes. */
+  onChangedChange: (changed: boolean) => void;
+}
+
+export function ReleaseSource({ name, source, confirmed, onChangedChange }: ReleaseSourceProps) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
+  const changed = editing && value !== (source ?? "");
+  useEffect(() => {
+    onChangedChange(changed);
+  }, [changed, onChangedChange]);
 
   const save = useMutation({
     mutationFn: async (body: { source: string | null; confirmed: boolean }) =>

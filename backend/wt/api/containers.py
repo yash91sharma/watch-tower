@@ -105,6 +105,8 @@ class ContainerOut(BaseModel):
     status: Status
     # The status text for the UI.
     status_label: str
+    # Why the last check failed, for example "HTTP 500". None if the status is not "error".
+    status_detail: str | None
     latest_version: str | None
     # The web page of the latest version (GitHub release or Docker Hub tag). None with
     # no latest version.
@@ -175,6 +177,7 @@ def container_out(
         tag=row.tag,
         status=status,
         status_label=status_label(status, severity),
+        status_detail=cache.error if cache and status is Status.ERROR else None,
         latest_version=latest,
         latest_url=(
             parse_source(row.release_source).release_url(latest)

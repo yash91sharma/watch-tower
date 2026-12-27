@@ -28,16 +28,18 @@ interface State {
   lines: LogLine[];
   error: string | null;
   start: LogStart;
+  /** The stream of a time window ended: no more lines come. */
+  ended: boolean;
 }
 
 function emptyState(key: string): State {
-  return { key, lines: [], error: null, start: "more" };
+  return { key, lines: [], error: null, start: "more", ended: false };
 }
 
 export function useLogStream(
   name: string,
   range: LogWindow | null = null,
-): { lines: LogLine[]; error: string | null; start: LogStart; loadOlder: () => void } {
+): { lines: LogLine[]; error: string | null; start: LogStart; ended: boolean; loadOlder: () => void } {
   const query = range
     ? `tail=${String(MAX_LINES)}&follow=false&since=${encodeURIComponent(range.since)}&until=${encodeURIComponent(range.until)}`
     : `tail=${String(TAIL)}`;
@@ -103,8 +105,16 @@ export function useLogStream(
         },
         onError: (status) => {
           conn = null;
-          // A window has all of its lines when its stream ends.
-          if (stopped || status === 401 || (isWindow && opened)) return;
+          if (stopped || status === 401) return;
+          if (isWindow && opened) {
+            // A window has all of its lines when its stream ends. Show the last ones together with the end.
+            if (frame !== null) {
+              cancelAnimationFrame(frame);
+              flush();
+            }
+            update(() => ({ ended: true }));
+            return;
+          }
           if (status !== null && status >= 400 && status < 500) {
             update(() => ({ error: STOPPED }));
             return;
@@ -123,7 +133,7 @@ export function useLogStream(
     };
   }, [name, query, isWindow, streamKey]);
 
-  const { lines, error } = state;
+  const { lines, error, ended } = state;
   const start = state.start === "more" && lines.length > MAX_LINES - OLDER_LINES ? "full" : state.start;
 
   async function loadOlder() {
@@ -148,5 +158,5 @@ export function useLogStream(
     }
   }
 
-  return { lines, error, start, loadOlder: () => void loadOlder() };
+  return { lines, error, start, ended, loadOlder: () => void loadOlder() };
 }

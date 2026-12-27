@@ -31,7 +31,7 @@ export function LogsPage() {
   const since = params.get("since");
   const until = params.get("until");
   const range = since && until ? { since, until } : null;
-  const { lines, error, start, loadOlder } = useLogStream(name, range);
+  const { lines, error, start, ended, loadOlder } = useLogStream(name, range);
   const [hidden, setHidden] = useState<ReadonlySet<LevelGroup>>(new Set());
   const allGroups = useMemo(() => groupLines(lines), [lines]);
   const counts = useMemo(() => countLevels(allGroups), [allGroups]);
@@ -41,6 +41,10 @@ export function LogsPage() {
   const search = useLogSearch(groups);
   const [onlyMatches, setOnlyMatches] = useState(false);
   const download = useDownload(`/api/containers/${encodeURIComponent(name)}/logs.txt`, `${name}.log`);
+
+  let emptyText: string | null = null;
+  if (lines.length > 0) emptyText = "No lines to show. Change the levels or the search.";
+  else if (ended) emptyText = "No lines in this time window. Docker possibly deleted the old lines.";
 
   function toggleLevel(group: LevelGroup) {
     const next = new Set(hidden);
@@ -83,12 +87,13 @@ export function LogsPage() {
       <LogView
         groups={onlyMatches && search.query ? search.matches : groups}
         legend={<LogLegend counts={counts} hidden={hidden} onToggle={toggleLevel} />}
+        live={range === null}
         query={search.query}
         currentId={search.currentId}
         start={range || lines.length === 0 ? null : <LogStart start={start} onLoad={loadOlder} />}
         // After an error, only the button tries again.
         onStart={range || start !== "more" ? undefined : loadOlder}
-        emptyText={lines.length > 0 ? "No lines to show. Change the levels or the search." : null}
+        emptyText={emptyText}
       />
     </div>
   );

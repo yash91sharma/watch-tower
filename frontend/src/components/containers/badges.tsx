@@ -25,10 +25,22 @@ export function SeverityBadge({ severity }: { severity: Severity | null }) {
   return <Badge variant={severity === "critical" ? "destructive" : "info"}>{severity}</Badge>;
 }
 
+interface StatusBadgeProps {
+  status: Status;
+  label: string;
+  severity?: Severity | null;
+  /** Shows on hover, for example why the last check failed. */
+  detail?: string | null;
+}
+
 /** The update status. A critical update has the destructive color, so one badge tells all. */
-export function StatusBadge({ status, label, severity = null }: { status: Status; label: string; severity?: Severity | null }) {
+export function StatusBadge({ status, label, severity = null, detail = null }: StatusBadgeProps) {
   const variant = status === "update" && severity === "critical" ? "destructive" : statusVariant[status];
-  return <Badge variant={variant}>{label}</Badge>;
+  return (
+    <Badge variant={variant} title={detail ?? undefined}>
+      {label}
+    </Badge>
+  );
 }
 
 // The Docker states that have a color. Other states (paused, created, removing) are grey.
