@@ -85,3 +85,24 @@ async def test_tty_container_lines_are_stdout(client: DockerClient) -> None:
     assert all(
         line.text.startswith("tick ") and "\r" not in line.text for line in lines
     )
+
+
+async def test_tail_with_until_gives_the_last_lines_before_that_time(
+    client: DockerClient,
+) -> None:
+    # Docker applies `tail` before `until`: alone, it gives no lines here.
+    until = clock.now() - timedelta(seconds=10)
+
+    lines = [
+        line
+        async for line in client.logs(
+            "wt_test_healthy", tail=3, since=None, follow=False, until=until
+        )
+    ]
+
+    assert len(lines) == 3
+    assert all(line.time is not None and line.time <= until for line in lines)
+    assert all(
+        line.time is not None and line.time > until - timedelta(seconds=10)
+        for line in lines
+    )

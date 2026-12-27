@@ -1,6 +1,7 @@
 """Tests for the Docker log decoder in wt.docker.logs, and FakeDocker logs."""
 
 import struct
+import unicodedata
 from datetime import UTC, datetime
 
 import pytest
@@ -9,7 +10,13 @@ from hypothesis import strategies as st
 
 from tests.factories import make_info
 from tests.fake_docker import FakeDocker
-from wt.docker.logs import MAX_LINE_BYTES, LogDecoder, LogLine, parse_log_line
+from wt.docker.logs import (
+    MAX_LINE_BYTES,
+    LogDecoder,
+    LogLine,
+    clean_text,
+    parse_log_line,
+)
 
 T1 = "2026-01-01T00:00:01.123456789Z"
 TIME1 = datetime(2026, 1, 1, 0, 0, 1, 123456, tzinfo=UTC)
@@ -168,3 +175,54 @@ def test_a_long_text_with_no_newline_is_sent_in_parts() -> None:
     assert decoder.feed(b"xy") == [LogLine(None, "stdout", "x" * MAX_LINE_BYTES)]
     assert decoder.feed(b"z\n") == [LogLine(None, "stdout", "yz")]
     assert decoder.flush() == []
+
+
+@pytest.mark.parametrize(
+    ("raw", "text"),
+    [
+        # Colors (NestJS in Immich), also with 256 colors, RGB and ":" in the code.
+        (
+            "\x1b[32m[Nest] 21  - \x1b[39m2:07:34 PM \x1b[32m    LOG\x1b[39m",
+            "[Nest] 21  - 2:07:34 PM     LOG",
+        ),
+        ("\x1b[1;38;5;196mred\x1b[0m \x1b[38:2::1:2:3mrgb\x1b[m", "red rgb"),
+        # Cursor codes.
+        ("\x1b[2K\x1b[1Gdone\x1b[?25h", "done"),
+        # A window title and a link. They end with BEL or with ESC \.
+        ("\x1b]0;title\x07text", "text"),
+        ("\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ end", "link end"),
+        # Codes with 2 and 3 characters.
+        ("\x1b7\x1b(Btext\x1b8", "text"),
+        # A code with no end: only the start of the code goes.
+        ("\x1b]0;title", "0;title"),
+        ("end \x1b", "end "),
+        # Control characters. The tab and the line break stay. A progress bar shows all its steps.
+        ("a\x00b\x08c\x9bd", "abcd"),
+        ("\tat x\nb", "\tat x\nb"),
+        ("10%\r20%\r30%", "10% 20% 30%"),
+        # Normal text does not change.
+        ("[32m] é 日本 🙂", "[32m] é 日本 🙂"),
+    ],
+)
+def test_clean_text_removes_the_terminal_codes(raw: str, text: str) -> None:
+    assert clean_text(raw) == text
+
+
+def test_a_log_line_has_clean_text() -> None:
+    decoder = LogDecoder(tty=False)
+    data = frame(1, f"{T1} \x1b[31mERROR\x1b[0m db\n".encode())
+
+    # Also when a chunk ends in the middle of a code.
+    lines = decoder.feed(data[:42]) + decoder.feed(data[42:])
+
+    assert lines == [LogLine(TIME1, "stdout", "ERROR db")]
+
+
+@given(st.text(max_size=60))
+def test_clean_text_has_no_control_characters(raw: str) -> None:
+    text = clean_text(raw)
+
+    assert not any(
+        unicodedata.category(char) == "Cc" for char in text if char not in "\t\n"
+    )
+    assert clean_text(text) == text

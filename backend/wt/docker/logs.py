@@ -1,9 +1,10 @@
-"""Docker log lines: the frame decoder and the timestamp parser (pure).
+"""Docker log lines: the frame decoder, the timestamp parser and the clean text (pure).
 
 Docker sends `GET /containers/{id}/logs` with a timestamp on each line. With no TTY the
 stream has frames that tell stdout from stderr.
 """
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -21,13 +22,32 @@ class LogLine:
     text: str
 
 
+# The terminal codes of ECMA-48: colors and cursor (CSI), strings (OSC and others, for
+# example a window title or a link: the end is BEL or ESC \), and the short codes.
+_TERMINAL_CODE = re.compile(
+    r"\x1b\[[0-?]*[ -/]*[@-~]"
+    r"|\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)"
+    r"|\x1b[ -/]*[0-~]"
+)
+# All control characters, but not the tab and the line break (a JSON text can have it).
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def clean_text(text: str) -> str:
+    """The text with no terminal codes and no control characters. The tab and the line
+    break stay. A "\\r" (a progress bar) becomes a space, so that the words before and
+    after it stay apart.
+    """
+    return _CONTROL.sub("", _TERMINAL_CODE.sub("", text).replace("\r", " "))
+
+
 def parse_log_line(raw: str, stream: Stream) -> LogLine:
-    """Split "<RFC 3339 time with ns> <text>" into time and text."""
+    """Split "<RFC 3339 time with ns> <text>" into time and clean text."""
     stamp, _, text = raw.partition(" ")
     time = docker_time(stamp)
     if time is None:
-        return LogLine(None, stream, raw)
-    return LogLine(time, stream, text)
+        return LogLine(None, stream, clean_text(raw))
+    return LogLine(time, stream, clean_text(text))
 
 
 # The size of a frame header in the log stream.

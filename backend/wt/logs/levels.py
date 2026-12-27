@@ -160,13 +160,12 @@ _TIMESTAMP = re.compile(
     r"(?:[T ](?:\d{2}:\d{2}:\d{2}(?:[.,]\d+)?Z?|\d{2}:\d{2}(?:AM|PM)))?\s+)",
     _A,
 )
-_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _TRACEBACK = "Traceback (most recent call last):"
 
 
 def text_level(text: str) -> Level | None:
     """The level of a text line, or None if it has no clear level."""
-    text = _TIMESTAMP.sub("", _ANSI.sub("", text), count=1)
+    text = _TIMESTAMP.sub("", text, count=1)
     if text.startswith(_TRACEBACK):
         return Level.ERROR
     for step in _STEPS:

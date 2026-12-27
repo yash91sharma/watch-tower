@@ -523,7 +523,6 @@ WT_CASES: list[tuple[str, Level | None]] = [
     ("a ERROR b ERROR c", E),
     ("[ERROR] a [ERROR] b", E),
     ("Traceback (most recent call last):", E),
-    ("\x1b[31mERROR\x1b[0m: colored", E),
     ("", None),
 ]
 

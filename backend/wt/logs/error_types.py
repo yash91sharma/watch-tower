@@ -13,6 +13,8 @@ import re
 from collections.abc import Iterable
 from typing import cast
 
+from wt.docker.logs import clean_text
+
 # WT looks at this many characters of a line. A longer line must not make WT slow.
 MAX_LINE_CHARS = 2000
 MAX_TEXT_CHARS = 300
@@ -21,7 +23,6 @@ MAX_TYPES = 100
 
 _VALUE = "<*>"
 _EMAIL = "<email>"
-_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 # A word ends at a space, a quote, a bracket or one of = : , ; / ? & |
 _WORD = re.compile(r"""[^\s"'`=:,;()\[\]{}<>/?&|]+""")
 # Values with only signs between them, for example the parts of a time: one value.
@@ -50,7 +51,7 @@ def _word(match: re.Match[str]) -> str:
 def _replace_values(text: str) -> str:
     # A JSON text can have a broken Unicode character that the database cannot save.
     text = text.encode(errors="replace").decode()
-    return " ".join(_WORD.sub(_word, _ANSI.sub("", text)).split())
+    return " ".join(_WORD.sub(_word, clean_text(text)).split())
 
 
 def _field(fields: dict[str, object], names: Iterable[str]) -> str:

@@ -8,6 +8,7 @@ types and `DockerApi` from `wt.docker.types` without pulling in `aiodocker`.
 
 import json
 import socket
+from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Generator, Mapping
 from contextlib import contextmanager
 from datetime import datetime
@@ -123,6 +124,12 @@ class DockerClient:
             params["since"] = f"{since.timestamp():.6f}"
         if until is not None:
             params["until"] = f"{until.timestamp():.6f}"
+        # Docker applies `tail` before `until`: the two together can give no lines. So with
+        # `until`, WT reads all lines and keeps the last ones.
+        newest: deque[LogLine] | None = None
+        if until is not None and tail is not None:
+            params["tail"] = "all"
+            newest = deque(maxlen=tail)
         decoder = LogDecoder(tty=tty)
         # aiodocker drops the stream type of each line, so WT reads the raw response.
         query = self._docker._query(  # pyright: ignore[reportPrivateUsage]
@@ -133,11 +140,18 @@ class DockerClient:
                 try:
                     async for chunk in response.content.iter_any():
                         for line in decoder.feed(chunk):
-                            yield line
+                            if newest is None:
+                                yield line
+                            else:
+                                newest.append(line)
                 finally:
                     # aiodocker does not close the response. A stopped stream cannot go back to the pool.
                     response.close()
-        for line in decoder.flush():
+        rest = decoder.flush()
+        if newest is not None:
+            newest.extend(rest)
+            rest = newest
+        for line in rest:
             yield line
 
     async def close(self) -> None:

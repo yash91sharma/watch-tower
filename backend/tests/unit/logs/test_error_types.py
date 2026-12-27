@@ -32,7 +32,7 @@ from wt.logs.error_types import (
         ("can't open 'a1.txt'", "can't open '<*>'"),
         # WT does not look for secrets in the logs.
         ("password=hunter is wrong", "password=hunter is wrong"),
-        ("\x1b[31mERROR\x1b[0m   db   down  ", "ERROR db down"),
+        ("ERROR   db   down  ", "ERROR db down"),
         # No word has a digit, or all words have one.
         ("ERROR", "ERROR"),
         ("2026-12-23 07:00:00", "<*>"),
@@ -71,6 +71,9 @@ def test_the_time_at_the_start_is_removed(start: str) -> None:
             "query failed: db down",
         ),
         ({"level": "error", "error": "disk full"}, "disk full"),
+        # A JSON text can have terminal codes in its values.
+        ({"level": "error", "msg": "\x1b[31mdb down\x1b[0m"}, "db down"),
+        ({"level": "error", "msg": "db down\nretry"}, "db down retry"),
         # The same text two times shows once.
         ({"msg": "db down", "err": {"message": "db down"}}, "db down"),
     ],
