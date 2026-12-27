@@ -37,8 +37,6 @@ MAX_TAIL = 10_000
 MAX_LOG_STREAMS = 10
 TOO_MANY_STREAMS = "Too many log streams"
 _DOWNLOAD_CHUNK_BYTES = 16_384
-
-
 OLDER_LINES = 500
 # Docker reads the log from `since`. So WT looks at the time just before first: this is
 # fast for a large log. None: the full log.

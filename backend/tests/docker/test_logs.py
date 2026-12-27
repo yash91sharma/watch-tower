@@ -90,19 +90,20 @@ async def test_tty_container_lines_are_stdout(client: DockerClient) -> None:
 async def test_tail_with_until_gives_the_last_lines_before_that_time(
     client: DockerClient,
 ) -> None:
-    # Docker applies `tail` before `until`: alone, it gives no lines here.
-    until = clock.now() - timedelta(seconds=10)
+    lines = await read(client, "wt_test_healthy", tail=5, since=None, follow=False)
+    last = lines[-2].time
+    assert last is not None
 
-    lines = [
+    # Docker applies `tail` before `until`: alone, it gives only 1 line here.
+    before = [
         line
         async for line in client.logs(
-            "wt_test_healthy", tail=3, since=None, follow=False, until=until
+            "wt_test_healthy",
+            tail=3,
+            since=None,
+            follow=False,
+            until=last - timedelta(milliseconds=100),
         )
     ]
 
-    assert len(lines) == 3
-    assert all(line.time is not None and line.time <= until for line in lines)
-    assert all(
-        line.time is not None and line.time > until - timedelta(seconds=10)
-        for line in lines
-    )
+    assert before == lines[:3]

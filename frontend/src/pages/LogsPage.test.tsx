@@ -42,6 +42,21 @@ async function openWithLines(lines: (string | Partial<LogLine>)[]) {
 const rows = () =>
   Array.from(screen.getByRole("log").querySelectorAll('[data-part="message"]'), (message) => message.textContent);
 
+test("the current match stays the same when older lines have matches too", async () => {
+  server.use(
+    http.get("*/api/containers/web/logs/older", () =>
+      HttpResponse.json({ records: [logRecord({ text: "old tick" })], more: false }),
+    ),
+  );
+  const user = await openWithLines([{ text: "tick 1", time: "2026-11-02T06:00:00Z" }, "tick 2"]);
+  await user.type(screen.getByLabelText("Search"), "tick");
+  expect(screen.getByText("1 of 2")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Load older lines" }));
+
+  expect(await screen.findByText("2 of 3")).toBeInTheDocument();
+});
+
 test("the page loads older lines above the first line", async () => {
   server.use(
     http.get("*/api/containers/web/logs/older", () =>

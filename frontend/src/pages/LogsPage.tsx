@@ -39,15 +39,17 @@ export function LogsPage() {
   const { error: containerError } = useQuery(containerQuery(name));
   const [query, setQuery] = useState("");
   const [onlyMatches, setOnlyMatches] = useState(false);
-  const [position, setPosition] = useState(0);
+  // The line id of the current match. The position changes when older lines come or old lines go.
+  const [matchId, setMatchId] = useState<number | null>(null);
   const download = useDownload(`/api/containers/${encodeURIComponent(name)}/logs.txt`, `${name}.log`);
 
   const matches = useMemo(() => matchingGroups(groups, query), [groups, query]);
-  // The buffer can drop old lines, so keep the position in the range.
-  const current = matches.length > 0 ? Math.min(position, matches.length - 1) : 0;
+  // If the current match is not in the list now (dropped, or its level is hidden), take the next one.
+  const next = matchId === null ? 0 : matches.findIndex(({ line }) => line.id >= matchId);
+  const current = next === -1 ? Math.max(matches.length - 1, 0) : next;
 
   const move = (step: number) => {
-    if (matches.length > 0) setPosition((current + step + matches.length) % matches.length);
+    setMatchId(matches[(current + step + matches.length) % matches.length]?.line.id ?? null);
   };
 
   function toggleLevel(group: LevelGroup) {
@@ -68,7 +70,7 @@ export function LogsPage() {
           query={query}
           onQueryChange={(value) => {
             setQuery(value);
-            setPosition(0);
+            setMatchId(matchingGroups(groups, value)[0]?.line.id ?? null);
           }}
           matchCount={matches.length}
           current={current}
