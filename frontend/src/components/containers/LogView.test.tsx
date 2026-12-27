@@ -1,13 +1,13 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { LogView } from "@/components/containers/LogView";
-import type { LogLine } from "@/lib/logs";
+import { groupLines, type LogGroup, type LogLine } from "@/lib/logs";
 import { logLine } from "@/test/fixtures";
 
-function lines(count: number, stream: LogLine["stream"] = "stdout"): LogLine[] {
-  return Array.from({ length: count }, (_, id) => logLine({ id, stream, text: `line ${String(id)}` }));
+function groups(count: number): LogGroup[] {
+  return groupLines(Array.from({ length: count }, (_, id) => logLine({ id, text: `line ${String(id)}` })));
 }
 
 // TanStack Virtual reads the size of the scroll element (client size) and of each row
@@ -35,32 +35,96 @@ function fakeScroll(element: HTMLElement) {
   });
 }
 
-test("the view shows error lines in red and warnings in amber, not stderr", () => {
-  render(
-    <LogView
-      lines={[
-        ...lines(1),
-        logLine({ id: 1, stream: "stderr", text: "stderr info", level: "info" }),
-        logLine({ id: 2, stream: "stdout", text: "boom", level: "error" }),
-        logLine({ id: 3, stream: "stdout", text: "dead", level: "fatal" }),
-        logLine({ id: 4, stream: "stdout", text: "slow", level: "warn" }),
-      ]}
-    />,
-  );
+/** Scroll to this position, as the user does. */
+function scrollTo(element: HTMLElement, top: number) {
+  element.scrollTop = top;
+  fireEvent.scroll(element);
+}
 
-  expect(screen.getByText("line 0")).not.toHaveClass("text-destructive");
-  expect(screen.getByText("stderr info")).not.toHaveClass("text-destructive");
-  expect(screen.getByText("boom")).toHaveClass("text-destructive");
-  expect(screen.getByText("dead")).toHaveClass("text-destructive");
-  expect(screen.getByText("slow")).toHaveClass("text-warning");
+/** The colored box of the row with this text. */
+function row(text: string): Element {
+  const box = screen.getByText(text).closest("[data-index]")?.firstElementChild;
+  if (!box) throw new Error(`No row ${text}`);
+  return box;
+}
+
+test("error rows are red and warning rows yellow, not stderr", () => {
+  const lines: LogLine[] = [
+    logLine({ id: 0, text: "plain" }),
+    logLine({ id: 1, stream: "stderr", text: "stderr info", level: "info", group: "Info" }),
+    logLine({ id: 2, text: "boom", level: "error", group: "Error" }),
+    logLine({ id: 3, text: "dead", level: "fatal", group: "Error" }),
+    logLine({ id: 4, text: "slow", level: "warn", group: "Warning" }),
+  ];
+  render(<LogView groups={groupLines(lines)} />);
+
+  for (const text of ["plain", "stderr info"]) {
+    expect(row(text)).not.toHaveClass("bg-log-error");
+    expect(row(text)).not.toHaveClass("bg-log-warning");
+  }
+  expect(row("boom")).toHaveClass("bg-log-error", "border-log-error-bar");
+  expect(row("dead")).toHaveClass("bg-log-error");
+  expect(row("slow")).toHaveClass("bg-log-warning", "border-log-warning-bar");
+});
+
+test("a row shows the time, the level and the message", () => {
+  const time = new Date().toISOString();
+  const line = logLine({ time, text: "12:00 ERROR db down", message: "db down", level: "error", group: "Error" });
+  render(<LogView groups={groupLines([line])} />);
+
+  expect(row("db down")).toHaveTextContent(/^\d\d:\d\d:\d\d\s*error\s*db down$/);
+  expect(screen.queryByText(/12:00 ERROR/)).not.toBeInTheDocument();
+});
+
+test("a log with lines that are not from today shows the date", () => {
+  const line = logLine({ time: "2026-01-02T12:00:00Z", text: "old" });
+  render(<LogView groups={groupLines([line])} />);
+
+  expect(row("old")).toHaveTextContent(/Jan 0\d \d\d:\d\d:\d\d/);
+});
+
+const trace = [
+  logLine({ id: 0, text: "Job failed", level: "error", group: "Error" }),
+  logLine({ id: 1, text: "    at run", level: "error", group: "Error", continues: true }),
+  logLine({ id: 2, text: "    at tick", level: "error", group: "Error", continues: true }),
+  logLine({ id: 3, text: "next" }),
+];
+
+test("a stack trace is closed at first. The button opens and closes it", async () => {
+  const user = userEvent.setup();
+  render(<LogView groups={groupLines(trace)} />);
+  expect(screen.queryByText(/at run/)).not.toBeInTheDocument();
+
+  const button = screen.getByRole("button", { name: "2 more lines" });
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  await user.click(button);
+
+  expect(screen.getByText(/at run/).textContent).toBe("    at run\n    at tick");
+  expect(button).toHaveAttribute("aria-expanded", "true");
+  // The log does not scroll away from the open row.
+  expect(screen.getByRole("button", { name: "Follow" })).toBeInTheDocument();
+  await user.click(button);
+  expect(screen.queryByText(/at run/)).not.toBeInTheDocument();
+});
+
+test("a match in a closed stack trace opens it. The user can close it", async () => {
+  const user = userEvent.setup();
+  const { rerender } = render(<LogView groups={groupLines(trace)} query="failed" currentId={0} />);
+  expect(screen.queryByText(/at run/)).not.toBeInTheDocument();
+
+  rerender(<LogView groups={groupLines(trace)} query="at tick" currentId={0} />);
+
+  expect(screen.getByText("at tick", { selector: "mark" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "2 more lines" }));
+  expect(screen.queryByText("at tick", { selector: "mark" })).not.toBeInTheDocument();
 });
 
 test("follow mode scrolls to the end when new lines come", () => {
-  const { rerender } = render(<LogView lines={lines(2)} />);
+  const { rerender } = render(<LogView groups={groups(2)} />);
   const log = screen.getByRole("log");
   fakeScroll(log);
 
-  rerender(<LogView lines={lines(3)} />);
+  rerender(<LogView groups={groups(3)} />);
 
   expect(log.scrollTop).toBe(900);
   expect(screen.queryByRole("button", { name: "Follow" })).not.toBeInTheDocument();
@@ -68,13 +132,13 @@ test("follow mode scrolls to the end when new lines come", () => {
 
 test("scroll up pauses follow. The button starts it again", async () => {
   const user = userEvent.setup();
-  const { rerender } = render(<LogView lines={lines(2)} />);
+  const { rerender } = render(<LogView groups={groups(2)} />);
   const log = screen.getByRole("log");
   fakeScroll(log);
 
-  log.scrollTop = 200;
-  fireEvent.scroll(log);
-  rerender(<LogView lines={lines(3)} />);
+  scrollTo(log, 900);
+  scrollTo(log, 200);
+  rerender(<LogView groups={groups(3)} />);
 
   expect(log.scrollTop).toBe(200);
   await user.click(screen.getByRole("button", { name: "Follow" }));
@@ -82,15 +146,41 @@ test("scroll up pauses follow. The button starts it again", async () => {
   expect(screen.queryByRole("button", { name: "Follow" })).not.toBeInTheDocument();
 });
 
+test("a scroll down to the end starts follow again", () => {
+  render(<LogView groups={groups(2)} />);
+  const log = screen.getByRole("log");
+  fakeScroll(log);
+  scrollTo(log, 900);
+  scrollTo(log, 200);
+  scrollTo(log, 500);
+  expect(screen.getByRole("button", { name: "Follow" })).toBeInTheDocument();
+
+  scrollTo(log, 900);
+
+  expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+});
+
+test("rows that become higher do not pause follow", () => {
+  // Rows with wrapped text are higher than the estimate. So after the scroll to the end,
+  // the end moves down, and the view is not at the end.
+  render(<LogView groups={groups(2)} />);
+  const log = screen.getByRole("log");
+  fakeScroll(log);
+
+  scrollTo(log, 600);
+
+  expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+});
+
 test("the Pause button stops follow. The Follow button starts it again", async () => {
   const user = userEvent.setup();
-  const { rerender } = render(<LogView lines={lines(2)} />);
+  const { rerender } = render(<LogView groups={groups(2)} />);
   const log = screen.getByRole("log");
   fakeScroll(log);
   log.scrollTop = 200;
 
   await user.click(screen.getByRole("button", { name: "Pause" }));
-  rerender(<LogView lines={lines(3)} />);
+  rerender(<LogView groups={groups(3)} />);
 
   expect(log.scrollTop).toBe(200);
   expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
@@ -99,65 +189,57 @@ test("the Pause button stops follow. The Follow button starts it again", async (
 });
 
 test("a current match that is not in the lines keeps follow on", () => {
-  const { rerender } = render(<LogView lines={lines(2)} currentId={null} />);
+  const { rerender } = render(<LogView groups={groups(2)} currentId={null} />);
   const log = screen.getByRole("log");
   fakeScroll(log);
 
-  rerender(<LogView lines={lines(3)} currentId={99} />);
+  rerender(<LogView groups={groups(3)} currentId={99} />);
 
   expect(log.scrollTop).toBe(900);
   expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
 });
 
 test("a current match pauses follow", () => {
-  const { rerender } = render(<LogView lines={lines(50)} currentId={null} />);
+  const { rerender } = render(<LogView groups={groups(50)} currentId={null} />);
   fakeScroll(screen.getByRole("log"));
 
-  rerender(<LogView lines={lines(50)} currentId={10} />);
+  rerender(<LogView groups={groups(50)} currentId={10} />);
 
   expect(screen.getByRole("button", { name: "Follow" })).toBeInTheDocument();
 });
 
-test("every second line has a stripe color", () => {
-  render(<LogView lines={lines(3)} />);
+test("every second record has a stripe color", () => {
+  render(<LogView groups={groups(3)} />);
 
-  expect(screen.getByText("line 0")).not.toHaveClass("bg-muted/60");
-  expect(screen.getByText("line 1")).toHaveClass("bg-muted/60");
-  expect(screen.getByText("line 2")).not.toHaveClass("bg-muted/60");
+  expect(row("line 0")).not.toHaveClass("bg-log-stripe");
+  expect(row("line 1")).toHaveClass("bg-log-stripe");
+  expect(row("line 2")).not.toHaveClass("bg-log-stripe");
 });
 
-test("the query is marked in the lines, and the current match line has a color", () => {
-  render(<LogView lines={lines(3)} query="line 1" currentId={1} />);
+test("the query is marked in the rows, and the current match has an outline", () => {
+  render(<LogView groups={groups(3)} query="line 1" currentId={1} />);
 
-  const mark = screen.getByText("line 1", { selector: "mark" });
-  expect(mark.parentElement).toHaveClass("bg-accent");
-  expect(screen.getByText("line 0")).not.toHaveClass("bg-accent");
+  expect(screen.getByText("line 1", { selector: "mark" })).toBeInTheDocument();
+  expect(row("line 1")).toHaveClass("outline-primary");
+  expect(row("line 0")).not.toHaveClass("outline-primary");
 });
 
-test("pretty shows JSON object lines formatted", () => {
-  const json: LogLine = logLine({ id: 0, stream: "stdout", text: '{"level":"info"}', level: "info" });
+test("the bar on the log shows the legend, and Live while it follows", () => {
+  render(<LogView groups={groups(2)} legend={<p>The legend</p>} />);
 
-  const { rerender } = render(<LogView lines={[json]} />);
-  expect(screen.getByRole("log")).toHaveTextContent('{"level":"info"}');
-
-  rerender(<LogView lines={[json]} pretty />);
-  expect(screen.getByRole("log").textContent).toContain('{\n  "level": "info"\n}');
-});
-
-test("the bar on the log shows Live while it follows", () => {
-  render(<LogView lines={lines(2)} />);
-
+  expect(screen.getByText("The legend")).toBeInTheDocument();
   expect(screen.getByText("Live")).toBeInTheDocument();
+  expect(within(screen.getByRole("log")).queryByText("Live")).not.toBeInTheDocument();
 });
 
 test("when paused, the bar shows the number of new lines", async () => {
   const user = userEvent.setup();
-  const { rerender } = render(<LogView lines={lines(2)} />);
+  const { rerender } = render(<LogView groups={groups(2)} />);
   fakeScroll(screen.getByRole("log"));
 
   await user.click(screen.getByRole("button", { name: "Pause" }));
   expect(screen.getByText("Paused")).toBeInTheDocument();
-  rerender(<LogView lines={lines(5)} />);
+  rerender(<LogView groups={groups(5)} />);
 
   expect(screen.getByText("Paused · 3 new lines")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Follow" }));

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { formatAgo, formatTime } from "@/lib/time";
+import { formatAgo, formatLogTime, formatTime, isToday } from "@/lib/time";
 
 test("formatTime shows the time in the browser time zone", () => {
   const iso = "2026-01-01T12:30:00Z";
@@ -30,4 +30,20 @@ test("formatAgo of 7 days or more shows the date", () => {
   const iso = before(7 * 86400);
 
   expect(formatAgo(iso, NOW)).toBe(formatTime(iso));
+});
+
+test("the time of a log line from today has no date", () => {
+  const now = new Date();
+
+  expect(isToday(now.toISOString())).toBe(true);
+  expect(formatLogTime(now.toISOString())).toBe(now.toTimeString().slice(0, 8));
+});
+
+test("the time of an older log line has the date", () => {
+  // Local time, so that the date is the same in each time zone.
+  const old = new Date(2026, 0, 2, 3, 4, 5).toISOString();
+
+  expect(isToday(old)).toBe(false);
+  expect(formatLogTime(old)).toBe("Jan 02 03:04:05");
+  expect(formatLogTime(null)).toBe("-");
 });

@@ -20,3 +20,18 @@ export function formatAgo(iso: string, now: number): string {
   if (age < 7 * DAY) return relative.format(-Math.floor(age / DAY), "day");
   return formatTime(iso);
 }
+
+const logTime = new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+const logDate = new Intl.DateTimeFormat("en", { month: "short", day: "2-digit" });
+
+/** True if the time is on this day in the browser time zone. */
+export function isToday(iso: string): boolean {
+  return new Date(iso).toDateString() === new Date().toDateString();
+}
+
+/** The time of a log line: "14:07:34". With the date if it is not from today: "Dec 23 14:07:34". */
+export function formatLogTime(iso: string | null): string {
+  if (!iso) return "-";
+  const time = logTime.format(new Date(iso));
+  return isToday(iso) ? time : `${logDate.format(new Date(iso))} ${time}`;
+}

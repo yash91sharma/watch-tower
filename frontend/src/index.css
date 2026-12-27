@@ -52,6 +52,11 @@
     --color-warning-muted: var(--warning-muted);
     --color-info: var(--info);
     --color-info-muted: var(--info-muted);
+    --color-log-stripe: var(--log-stripe);
+    --color-log-error: var(--log-error);
+    --color-log-error-bar: var(--log-error-bar);
+    --color-log-warning: var(--log-warning);
+    --color-log-warning-bar: var(--log-warning-bar);
     --color-header: var(--header);
     --color-group-ok: var(--group-ok);
     --color-group-update: var(--group-update);
@@ -106,6 +111,12 @@
     --warning-muted: #fbebd8;
     --info: #3e528a;
     --info-muted: #e3e9f7;
+    /* The rows of the log view, on --card: each second row, errors (red) and warnings (yellow). */
+    --log-stripe: #e9eef7;
+    --log-error: #fce3e5;
+    --log-error-bar: #c2303e;
+    --log-warning: #fff1b8;
+    --log-warning-bar: #9a7400;
     --border: #e0e5ee;
     --input: #848da0;
     --ring: #8fa6cf;
@@ -148,6 +159,11 @@
     --warning-muted: #3b3122;
     --info: #b4c5ec;
     --info-muted: #26304a;
+    --log-stripe: #2a3145;
+    --log-error: #4a222b;
+    --log-error-bar: #f0808d;
+    --log-warning: #3b330f;
+    --log-warning-bar: #e6c34a;
     --border: #3a4256;
     --input: #717a90;
     --ring: #6f86b0;

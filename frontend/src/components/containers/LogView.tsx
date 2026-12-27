@@ -1,107 +1,128 @@
-// A virtual list of log lines. Follow mode keeps the end in view. Scroll up or Pause stops it.
-// The bar above the log shows "Live", or "Paused" and the number of new lines since the pause.
-// Search: the matches of the query are marked, and the current match line is shown.
-// Pretty: JSON object lines show formatted (rows have their own height).
-// Colors: error and fatal lines are red, warnings amber (the API gives the level).
+// A virtual list of log records. Follow mode keeps the end in view. Scroll up or Pause stops it.
+// The bar above the log has the legend, and shows "Live", or "Paused" and the number of new
+// records since the pause.
+// Search: the matches of the query are marked, and the current match is shown.
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
+import { LogRow } from "@/components/containers/LogRow";
 import { Button } from "@/components/ui/button";
-import { highlight, type LogLine, prettyJson } from "@/lib/logs";
-import { cn, plural } from "@/lib/utils";
+import { hasMatch, type LogGroup } from "@/lib/logs";
+import { isToday } from "@/lib/time";
+import { plural } from "@/lib/utils";
 
-const ROW_HEIGHT = 20;
+const ROW_HEIGHT = 24;
 
-/** Count lines with id > pausedAfter in O(log N) because line ids always go up. */
-function countAfter(lines: LogLine[], pausedAfter: number): number {
+/** Count the records with id > pausedAfter in O(log N) because line ids always go up. */
+function countAfter(groups: LogGroup[], pausedAfter: number): number {
   let low = 0;
-  let high = lines.length;
+  let high = groups.length;
   while (low < high) {
     const mid = (low + high) >>> 1;
-    const line = lines[mid];
-    if (line !== undefined && line.id <= pausedAfter) low = mid + 1;
+    const group = groups[mid];
+    if (group !== undefined && group.line.id <= pausedAfter) low = mid + 1;
     else high = mid;
   }
-  return lines.length - low;
+  return groups.length - low;
 }
 
 export function LogView({
-  lines,
+  groups,
+  legend,
   query = "",
   currentId = null,
-  pretty = false,
+  emptyText = null,
 }: {
-  lines: LogLine[];
+  groups: LogGroup[];
+  legend?: ReactNode;
   query?: string;
+  /** The id of the line of the current match. */
   currentId?: number | null;
-  pretty?: boolean;
+  /** The text when there are no records. */
+  emptyText?: string | null;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  // null: follow. Else the id of the last line when the view paused, to count the new lines.
+  const lastTop = useRef(0);
+  // null: follow. Else the id of the last record when the view paused, to count the new ones.
   const [pausedAfter, setPausedAfter] = useState<number | null>(null);
+  // The stack traces that the user opened (true) or closed (false).
+  const [traces, setTraces] = useState<ReadonlyMap<number, boolean>>(new Map());
   const follow = pausedAfter === null;
   function setFollow(on: boolean) {
     if (on) setPausedAfter(null);
-    else if (follow) setPausedAfter(lines.at(-1)?.id ?? -1);
+    else if (follow) setPausedAfter(groups.at(-1)?.line.id ?? -1);
   }
-  const newLines = pausedAfter === null ? 0 : countAfter(lines, pausedAfter);
+  const newRecords = pausedAfter === null ? 0 : countAfter(groups, pausedAfter);
+  // The oldest record is the first one.
+  const firstTime = groups[0]?.line.time ?? null;
+  const showDate = firstTime !== null && !isToday(firstTime);
   // The build has no React Compiler, so its memoization warning does not apply.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
-    count: lines.length,
+    count: groups.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
-    getItemKey: (index) => lines[index]?.id ?? index,
+    getItemKey: (index) => groups[index]?.line.id ?? index,
     overscan: 20,
   });
 
+  // The height changes with new records, and when a row with wrapped text gets its real height.
+  const height = virtualizer.getTotalSize();
   useLayoutEffect(() => {
     const element = scrollRef.current;
     // The browser limits scrollTop to the end.
     if (follow && element) element.scrollTop = element.scrollHeight;
-  }, [follow, lines]);
+  }, [follow, groups, height]);
 
   // Go to the current match (a new search, next or previous). This pauses follow.
-  const showLine = useEffectEvent((id: number) => {
-    const index = lines.findIndex((line) => line.id === id);
+  const showRecord = useEffectEvent((id: number) => {
+    const index = groups.findIndex((group) => group.line.id === id);
     if (index === -1) return;
     setFollow(false);
     virtualizer.scrollToIndex(index, { align: "center" });
   });
   useEffect(() => {
-    if (currentId !== null) showLine(currentId);
+    if (currentId !== null) showRecord(currentId);
   }, [currentId]);
 
   function onScroll() {
     const element = scrollRef.current;
     if (!element) return;
-    // At the end: follow. Above the end (the user scrolled up): pause.
-    setFollow(element.scrollTop + element.clientHeight >= element.scrollHeight - ROW_HEIGHT / 2);
+    const top = element.scrollTop;
+    const up = top < lastTop.current;
+    lastTop.current = top;
+    // At the end: follow. The user scrolled up: pause. Not at the end, but not up: the rows
+    // became higher, so nothing changes.
+    if (top + element.clientHeight >= element.scrollHeight - ROW_HEIGHT / 2) setFollow(true);
+    else if (up) setFollow(false);
   }
 
   return (
     <div className="overflow-hidden rounded-lg border">
       {/* A bar above the log, not on it: a button on the log covers the newest line. */}
-      <div className="flex items-center justify-between gap-2 border-b bg-card px-2 py-1 text-xs">
-        {follow ? (
-          <span className="inline-flex items-center gap-1.5 font-medium text-success">
-            <span aria-hidden className="size-2 animate-pulse rounded-full bg-success motion-reduce:animate-none" />
-            Live
-          </span>
-        ) : (
-          <span className="text-muted-foreground">
-            {newLines > 0 ? `Paused · ${plural(newLines, "new line", "new lines")}` : "Paused"}
-          </span>
-        )}
-        <Button
-          size="xs"
-          variant={follow ? "outline" : "default"}
-          onClick={() => {
-            setFollow(!follow);
-          }}
-        >
-          {follow ? "Pause" : "Follow"}
-        </Button>
+      <div className="flex flex-wrap items-center gap-1 border-b bg-card px-2 py-1 text-xs">
+        {legend}
+        <div className="ml-auto flex items-center gap-2">
+          {follow ? (
+            <span className="inline-flex items-center gap-1.5 font-medium text-success">
+              <span aria-hidden className="size-2 animate-pulse rounded-full bg-success motion-reduce:animate-none" />
+              Live
+            </span>
+          ) : (
+            <span className="text-muted-foreground">
+              {newRecords > 0 ? `Paused · ${plural(newRecords, "new line", "new lines")}` : "Paused"}
+            </span>
+          )}
+          <Button
+            size="xs"
+            variant={follow ? "outline" : "default"}
+            onClick={() => {
+              setFollow(!follow);
+            }}
+          >
+            {follow ? "Pause" : "Follow"}
+          </Button>
+        </div>
       </div>
       <div
         ref={scrollRef}
@@ -111,35 +132,38 @@ export function LogView({
         aria-live="off"
         tabIndex={0}
         onScroll={onScroll}
-        className="h-[65svh] overflow-auto bg-muted/30 font-mono text-xs"
+        className="h-[65svh] overflow-auto bg-card font-mono text-xs"
       >
-        <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+        {groups.length === 0 && emptyText && <p className="p-3 font-sans text-sm text-muted-foreground">{emptyText}</p>}
+        <div className="relative w-full" style={{ height }}>
           {virtualizer.getVirtualItems().map((item) => {
-            const line = lines[item.index];
-            if (!line) return null;
+            const group = groups[item.index];
+            if (!group) return null;
+            const { id } = group.line;
+            const current = id === currentId;
+            // The current match can be in a closed stack trace: open it.
+            const open = traces.get(id) ?? (current && group.more.some((part) => hasMatch(part.text, query)));
             return (
               <div
                 key={item.key}
                 data-index={item.index}
                 ref={virtualizer.measureElement}
-                className={cn(
-                  "absolute top-0 left-0 w-full px-2 leading-5 break-all whitespace-pre-wrap",
-                  item.index % 2 === 1 && "bg-muted/60",
-                  (line.level === "error" || line.level === "fatal") && "text-destructive",
-                  line.level === "warn" && "text-warning",
-                  line.id === currentId && "bg-accent",
-                )}
+                className="absolute top-0 left-0 w-full"
                 style={{ transform: `translateY(${String(item.start)}px)` }}
               >
-                {highlight(pretty ? prettyJson(line.text) : line.text, query).map((part, index) =>
-                  part.match ? (
-                    <mark key={index} className="rounded-sm bg-yellow-200 text-black">
-                      {part.text}
-                    </mark>
-                  ) : (
-                    part.text
-                  ),
-                )}
+                <LogRow
+                  group={group}
+                  query={query}
+                  current={current}
+                  striped={item.index % 2 === 1}
+                  showDate={showDate}
+                  open={open}
+                  onToggle={() => {
+                    // Pause: in follow mode, the next line moves the opened row away.
+                    setFollow(false);
+                    setTraces(new Map(traces).set(id, !open));
+                  }}
+                />
               </div>
             );
           })}

@@ -1,5 +1,5 @@
-// The live log of a container, with search and JSON pretty-print (in the browser) and a tail size.
-// All controls are in one toolbar above the log. With ?since=...&until=... in the URL, the page
+// The live log of a container, with search and a level filter (in the browser) and a tail size.
+// The controls are in one toolbar above the log. The legend of the log is the level filter. With ?since=...&until=... in the URL, the page
 // shows only the lines of that time window, with no follow (for example from an error type).
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
@@ -10,11 +10,12 @@ import { containerQuery } from "@/api/queries";
 import { useLogStream } from "@/api/useLogStream";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
 import { FormError } from "@/components/ui/FormError";
+import { LogLegend } from "@/components/containers/LogLegend";
 import { LogView } from "@/components/containers/LogView";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useDownload } from "@/lib/download";
-import { errorLines, matchingLines } from "@/lib/logs";
+import { countLevels, groupLines, type LevelGroup, matchingGroups } from "@/lib/logs";
 import { usePageTitle } from "@/lib/pageTitle";
 import { containerLogsPath, containerPath } from "@/lib/paths";
 import { formatTime } from "@/lib/time";
@@ -29,24 +30,31 @@ export function LogsPage() {
   const since = params.get("since");
   const until = params.get("until");
   const range = since && until ? { since, until } : null;
-  const { lines: allLines, error } = useLogStream(name, tail, range);
-  const [onlyErrors, setOnlyErrors] = useState(false);
-  const lines = useMemo(() => (onlyErrors ? errorLines(allLines) : allLines), [allLines, onlyErrors]);
+  const { lines, error } = useLogStream(name, tail, range);
+  const [hidden, setHidden] = useState<ReadonlySet<LevelGroup>>(new Set());
+  const allGroups = useMemo(() => groupLines(lines), [lines]);
+  const counts = useMemo(() => countLevels(allGroups), [allGroups]);
+  const groups = useMemo(() => allGroups.filter(({ line }) => !hidden.has(line.group)), [allGroups, hidden]);
   // The container: its API error (for example "No container") says why the log stops.
   const { error: containerError } = useQuery(containerQuery(name));
   const [query, setQuery] = useState("");
   const [onlyMatches, setOnlyMatches] = useState(false);
   const [position, setPosition] = useState(0);
-  const [pretty, setPretty] = useState(false);
   const download = useDownload(`/api/containers/${encodeURIComponent(name)}/logs.txt`, `${name}.log`);
 
-  const matches = useMemo(() => matchingLines(lines, query), [lines, query]);
+  const matches = useMemo(() => matchingGroups(groups, query), [groups, query]);
   // The buffer can drop old lines, so keep the position in the range.
   const current = matches.length > 0 ? Math.min(position, matches.length - 1) : 0;
 
   const move = (step: number) => {
     if (matches.length > 0) setPosition((current + step + matches.length) % matches.length);
   };
+
+  function toggleLevel(group: LevelGroup) {
+    const next = new Set(hidden);
+    if (!next.delete(group)) next.add(group);
+    setHidden(next);
+  }
 
   return (
     <div className="space-y-3">
@@ -67,9 +75,7 @@ export function LogsPage() {
           onMove={move}
         />
         <span aria-hidden className="mx-1 h-5 w-px bg-border max-sm:hidden" />
-        <Toggle label="Errors only" pressed={onlyErrors} onChange={setOnlyErrors} />
         <Toggle label="Only matches" pressed={onlyMatches} onChange={setOnlyMatches} />
-        <Toggle label="Format JSON" pressed={pretty} onChange={setPretty} />
         <div className="ml-auto flex items-center gap-2">
           <label className="flex items-center gap-2">
             Tail
@@ -103,10 +109,11 @@ export function LogsPage() {
       )}
       <FormError error={containerError ?? download.error ?? error} />
       <LogView
-        lines={onlyMatches && query ? matches : lines}
+        groups={onlyMatches && query ? matches : groups}
+        legend={<LogLegend counts={counts} hidden={hidden} onToggle={toggleLevel} />}
         query={query}
-        currentId={matches[current]?.id ?? null}
-        pretty={pretty}
+        currentId={matches[current]?.line.id ?? null}
+        emptyText={lines.length > 0 ? "No lines to show. Change the levels or the search." : null}
       />
     </div>
   );

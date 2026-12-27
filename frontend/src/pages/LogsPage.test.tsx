@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import type { LogLine } from "@/lib/logs";
+import { logLine } from "@/test/fixtures";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
 import { FakeSse } from "@/test/sse";
@@ -20,8 +22,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Open the logs page and send the lines. */
-async function openWithLines(texts: string[]) {
+/** Open the logs page and send the lines: texts, or lines with a level. */
+async function openWithLines(lines: (string | Partial<LogLine>)[]) {
   const user = userEvent.setup();
   renderRoute("/containers/web/logs");
   await screen.findByRole("heading", { level: 1, name: "Logs: web" });
@@ -29,13 +31,16 @@ async function openWithLines(texts: string[]) {
     expect(logStream()).toBeDefined();
   });
   act(() => {
-    for (const text of texts) logStream()?.emit("message", { time: null, stream: "stdout", text });
+    for (const line of lines) logStream()?.emit("message", logLine(typeof line === "string" ? { text: line } : line));
   });
-  await screen.findByText(texts.at(-1) ?? "");
+  await waitFor(() => {
+    expect(rows().length).toBeGreaterThan(0);
+  });
   return user;
 }
 
-const rows = () => Array.from(screen.getByRole("log").querySelectorAll("[data-index]"), (row) => row.textContent);
+const rows = () =>
+  Array.from(screen.getByRole("log").querySelectorAll('[data-part="message"]'), (message) => message.textContent);
 
 test("the page reads the log with the tail size from the select", async () => {
   const user = userEvent.setup();
@@ -129,15 +134,6 @@ test("only matches shows only the lines with a match", async () => {
   });
 });
 
-test("the JSON toggle formats JSON object lines only", async () => {
-  const user = await openWithLines(['{"level":"info"}', "plain"]);
-  expect(rows()).toEqual(['{"level":"info"}', "plain"]);
-
-  await user.click(screen.getByRole("button", { name: "Format JSON" }));
-
-  expect(rows()).toEqual(['{\n  "level": "info"\n}', "plain"]);
-});
-
 test("the download button fetches logs.txt and shows an error on failure", async () => {
   let requestedUrl = "";
   server.use(
@@ -204,7 +200,7 @@ test("all log controls are in one toolbar", async () => {
   renderRoute("/containers/web/logs");
 
   const toolbar = await screen.findByRole("toolbar", { name: "Log controls" });
-  for (const name of ["Previous match", "Next match", "Only matches", "Format JSON"]) {
+  for (const name of ["Previous match", "Next match", "Only matches"]) {
     expect(within(toolbar).getByRole("button", { name })).toBeInTheDocument();
   }
   expect(within(toolbar).getByLabelText("Search")).toBeInTheDocument();
@@ -219,25 +215,45 @@ test("on a touch screen, the tail select is large enough to tap", async () => {
   expect(screen.getByLabelText("Tail")).toHaveClass("pointer-coarse:h-11");
 });
 
-test("Errors only shows only the error and fatal lines", async () => {
-  const user = userEvent.setup();
-  renderRoute("/containers/web/logs");
-  await screen.findByRole("heading", { level: 1, name: "Logs: web" });
-  await waitFor(() => {
-    expect(logStream()).toBeDefined();
-  });
-  act(() => {
-    logStream()?.emit("message", { time: null, stream: "stdout", text: "ok", level: "info" });
-    logStream()?.emit("message", { time: null, stream: "stdout", text: "boom", level: "error" });
-    logStream()?.emit("message", { time: null, stream: "stderr", text: "plain", level: null });
-    logStream()?.emit("message", { time: null, stream: "stdout", text: "dead", level: "fatal" });
-  });
-  await screen.findByText("dead");
+const LEVEL_LINES: Partial<LogLine>[] = [
+  { text: "ok", level: "info", group: "Info" },
+  { text: "boom", level: "error", group: "Error" },
+  { text: "at run", level: "error", group: "Error", continues: true },
+  { text: "plain", stream: "stderr" },
+  { text: "dead", level: "fatal", group: "Error" },
+];
 
-  await user.click(screen.getByRole("button", { name: "Errors only" }));
+test("the legend counts the records of each level, and hides and shows a level", async () => {
+  const user = await openWithLines(LEVEL_LINES);
+  const legend = within(screen.getByRole("group", { name: "Levels" }));
+  expect(legend.getByRole("button", { name: "Error 2" })).toHaveAttribute("aria-pressed", "true");
+
+  await user.click(legend.getByRole("button", { name: "Info 1" }));
+  await user.click(legend.getByRole("button", { name: "Other 1" }));
 
   expect(rows()).toEqual(["boom", "dead"]);
-  expect(screen.getByRole("button", { name: "Errors only" })).toHaveAttribute("aria-pressed", "true");
+  // The count of a hidden level stays.
+  await user.click(legend.getByRole("button", { name: "Info 1" }));
+  expect(rows()).toEqual(["ok", "boom", "dead"]);
+});
+
+test("search finds only records of the shown levels, also in a stack trace", async () => {
+  const user = await openWithLines(LEVEL_LINES);
+
+  await user.type(screen.getByLabelText("Search"), "at run");
+  expect(screen.getByText("1 of 1")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Error 2" }));
+
+  expect(screen.getByText("No match")).toBeInTheDocument();
+});
+
+test("when the filter hides all records, the log says so", async () => {
+  const user = await openWithLines(["a"]);
+  expect(screen.queryByText(/^No lines to show/)).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Other 1" }));
+
+  expect(screen.getByText("No lines to show. Change the levels or the search.")).toBeInTheDocument();
 });
 
 test("a time window in the URL reads only those lines, with no follow", async () => {

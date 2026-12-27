@@ -32,12 +32,14 @@ function contrast(a: string, b: string): number {
 }
 
 const SURFACES = ["background", "card", "header", "muted", "accent", "group-ok", "group-update", "group-critical", "popover"];
+// The rows of the log view, which are on a card: a stripe, an error and a warning.
+const LOG_ROWS = ["log-stripe", "log-error", "log-warning"];
 
 describe.each([
   ["light", light],
   ["dark", dark],
 ])("%s theme", (_name, theme) => {
-  test.each(SURFACES)("text and muted text are 7:1 or more on %s", (surface) => {
+  test.each([...SURFACES, ...LOG_ROWS])("text and muted text are 7:1 or more on %s", (surface) => {
     const bg = theme[surface] ?? "";
     expect(contrast(theme.foreground ?? "", bg)).toBeGreaterThanOrEqual(7);
     expect(contrast(theme["muted-foreground"] ?? "", bg)).toBeGreaterThanOrEqual(7);
@@ -45,6 +47,18 @@ describe.each([
 
   test.each(["background", "card", "popover"])("the input border is 3:1 or more on %s", (surface) => {
     expect(contrast(theme.input ?? "", theme[surface] ?? "")).toBeGreaterThanOrEqual(3);
+  });
+
+  test("a stripe of the log is easy to see", () => {
+    expect(contrast(theme["log-stripe"] ?? "", theme.card ?? "")).toBeGreaterThanOrEqual(1.15);
+  });
+
+  test.each([
+    ["log-error", "destructive"],
+    ["log-warning", "warning"],
+  ])("on %s, the bar is 3:1 or more and the level word is 4.5:1 or more", (row, word) => {
+    expect(contrast(theme[`${row}-bar`] ?? "", theme[row] ?? "")).toBeGreaterThanOrEqual(3);
+    expect(contrast(theme[word] ?? "", theme[row] ?? "")).toBeGreaterThanOrEqual(4.5);
   });
 });
 

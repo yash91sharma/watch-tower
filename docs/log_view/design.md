@@ -98,7 +98,8 @@ Error 2 | Warning 1 | Info 480 | Debug 0 | Other 3                 Live  [Pause]
 
 - **Colors:** new tokens in `index.css` for the stripe, the error tint and the warning tint, light and dark. The text keeps the normal color. A bar on the left and the level word show the level too, so the color is not the only sign.
 - **Contrast** (`theme.test.ts`): text on each tint 7:1 or more, bar on its tint 3:1 or more, stripe to normal row 1.15:1 or more (now 1.015:1 in light mode).
-- **Stripes:** by record, not by line. The color of a row does not change when old lines go.
+- **Stripes:** by record, not by line. A full buffer drops 1,000 old lines at once, so that the stripes do not change with each new line.
+- **Follow:** only a scroll up by the user pauses it. Before, a row with wrapped text could pause it too.
 - **Line breaks:** between words. Only a word that is longer than the row breaks. The columns keep continued lines below the message.
 - **Legend:** one button for each group, with the number of loaded records. Click to hide or show. It replaces **Errors only**.
 - **Details:** click a row to see the full time, the stream, the fields, the original line and **Copy**. It replaces **Format JSON**. Nested JSON values show formatted.

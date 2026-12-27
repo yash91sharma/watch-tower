@@ -1,32 +1,64 @@
-// Log lines in the browser: parse the SSE data and keep a buffer with a size limit.
+// Log lines in the browser: parse the SSE data, keep a buffer with a size limit, and group,
+// count and search the lines. The API gives the level and says which lines belong together.
 
 import type { LogRecord } from "@/api/types";
 
-/** A log line with an id for the list key. */
+/** A log line with an id for the list key. The ids go up. */
 export type LogLine = LogRecord & { id: number };
+
+/** A record with the lines that continue it, for example a stack trace. */
+export interface LogGroup {
+  line: LogLine;
+  more: LogLine[];
+}
+
+export type LevelGroup = LogRecord["group"];
+
+/** The levels in the order of the legend. The name is the label. */
+export const LEVEL_GROUPS: LevelGroup[] = ["Error", "Warning", "Info", "Debug", "Other"];
 
 /** The buffer keeps the newest lines only. */
 export const MAX_LINES = 10_000;
+// A full buffer drops this many lines at once. So the rows do not change their stripe and
+// their position with each new line.
+const DROP_LINES = 1_000;
 
 export function parseLine(data: string, id: number): LogLine {
   return { ...(JSON.parse(data) as LogRecord), id };
 }
 
-/** The lines with the level error or fatal (the API gives the level). */
-export function errorLines(lines: LogLine[]): LogLine[] {
-  return lines.filter((line) => line.level === "error" || line.level === "fatal");
-}
-
 export function appendLines(lines: LogLine[], newLines: LogLine[]): LogLine[] {
   const all = lines.concat(newLines);
-  return all.length > MAX_LINES ? all.slice(-MAX_LINES) : all;
+  return all.length > MAX_LINES ? all.slice(DROP_LINES - MAX_LINES) : all;
 }
 
-/** The lines with the query. Not case-sensitive. An empty query matches no line. */
-export function matchingLines(lines: LogLine[], query: string): LogLine[] {
-  const needle = query.toLowerCase();
-  if (!needle) return [];
-  return lines.filter((line) => line.text.toLowerCase().includes(needle));
+/** The lines as records. A line that continues a line that is not loaded is its own record. */
+export function groupLines(lines: LogLine[]): LogGroup[] {
+  const groups: LogGroup[] = [];
+  for (const line of lines) {
+    const last = groups.at(-1);
+    if (line.continues && last) last.more.push(line);
+    else groups.push({ line, more: [] });
+  }
+  return groups;
+}
+
+/** The number of records of each level. */
+export function countLevels(groups: LogGroup[]): Record<LevelGroup, number> {
+  const counts = { Error: 0, Warning: 0, Info: 0, Debug: 0, Other: 0 };
+  for (const { line } of groups) counts[line.group] += 1;
+  return counts;
+}
+
+/** True if the text has the query. Not case-sensitive. An empty query matches no text. */
+export function hasMatch(text: string, query: string): boolean {
+  return query !== "" && text.toLowerCase().includes(query.toLowerCase());
+}
+
+/** The records with the query in one of their full lines. */
+export function matchingGroups(groups: LogGroup[], query: string): LogGroup[] {
+  if (!query) return [];
+  return groups.filter(({ line, more }) => hasMatch(line.text, query) || more.some((part) => hasMatch(part.text, query)));
 }
 
 /** The text in parts, with each match of the query marked. Not case-sensitive. */
@@ -43,15 +75,4 @@ export function highlight(text: string, query: string): { text: string; match: b
   }
   if (start < text.length || parts.length === 0) parts.push({ text: text.slice(start), match: false });
   return parts;
-}
-
-/** A JSON object line, formatted. Other lines (bad JSON, plain text, arrays) do not change. */
-export function prettyJson(text: string): string {
-  const trimmed = text.trim();
-  if (!trimmed.startsWith("{")) return text;
-  try {
-    return JSON.stringify(JSON.parse(trimmed), null, 2);
-  } catch {
-    return text;
-  }
 }

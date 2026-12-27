@@ -2,18 +2,18 @@ import { expect, test } from "vitest";
 
 import {
   appendLines,
+  countLevels,
+  groupLines,
+  hasMatch,
   highlight,
-  type LogLine,
-  matchingLines,
+  LEVEL_GROUPS,
+  matchingGroups,
   MAX_LINES,
   parseLine,
-  prettyJson,
 } from "@/lib/logs";
 import { logLine } from "@/test/fixtures";
 
-function line(id: number): LogLine {
-  return logLine({ id, text: `line ${String(id)}` });
-}
+const line = (id: number) => logLine({ id, text: `line ${String(id)}` });
 
 test("parseLine reads the SSE data and adds the id", () => {
   const data = JSON.stringify({ time: "2026-11-02T06:00:00Z", stream: "stderr", text: "boom" });
@@ -25,29 +25,54 @@ test("appendLines adds the new lines at the end", () => {
   expect(appendLines([line(1)], [line(2), line(3)]).map((item) => item.id)).toEqual([1, 2, 3]);
 });
 
-test("appendLines keeps the newest MAX_LINES lines", () => {
-  const old = Array.from({ length: MAX_LINES }, (_, index) => line(index));
+test("a full buffer drops the oldest 1,000 lines at once", () => {
+  const old = Array.from({ length: MAX_LINES - 1 }, (_, index) => line(index));
 
-  const lines = appendLines(old, [line(MAX_LINES), line(MAX_LINES + 1)]);
+  const full = appendLines(old, [line(MAX_LINES - 1)]);
+  const lines = appendLines(full, [line(MAX_LINES)]);
 
   expect(MAX_LINES).toBe(10_000);
-  expect(lines).toHaveLength(MAX_LINES);
-  expect(lines[0]?.id).toBe(2);
-  expect(lines.at(-1)?.id).toBe(MAX_LINES + 1);
+  expect(full).toHaveLength(MAX_LINES);
+  expect(lines).toHaveLength(9_000);
+  expect(lines.at(-1)?.id).toBe(MAX_LINES);
 });
 
-const texts = ["GET /health 200", "ERROR db timeout", "get /api 500", "done"].map(
-  (text, id) => logLine({ id, text }),
-);
+const trace = [
+  logLine({ id: 0, text: "  at cut", continues: true, group: "Error" }),
+  logLine({ id: 1, text: "ERROR: Job Failed", message: "Job Failed", group: "Error" }),
+  logLine({ id: 2, text: "  at run", continues: true, group: "Error" }),
+  logLine({ id: 3, text: "  at tick", continues: true, group: "Error" }),
+  logLine({ id: 4, text: "INFO: next run", message: "next run", group: "Info" }),
+];
 
-test("matchingLines gives the lines with the query, not case-sensitive", () => {
-  expect(matchingLines(texts, "get").map((item) => item.id)).toEqual([0, 2]);
-  expect(matchingLines(texts, "ERROR").map((item) => item.id)).toEqual([1]);
+test("groupLines puts the lines of a stack trace in their record", () => {
+  const groups = groupLines(trace);
+
+  expect(groups.map(({ line, more }) => [line.id, more.map((part) => part.id)])).toEqual([
+    [0, []],
+    [1, [2, 3]],
+    [4, []],
+  ]);
 });
 
-test("matchingLines gives no lines for no match or an empty query", () => {
-  expect(matchingLines(texts, "nothing")).toEqual([]);
-  expect(matchingLines(texts, "")).toEqual([]);
+test("countLevels counts the records, not the lines", () => {
+  expect(countLevels(groupLines(trace))).toEqual({ Error: 2, Warning: 0, Info: 1, Debug: 0, Other: 0 });
+  expect(Object.keys(countLevels([]))).toEqual(LEVEL_GROUPS);
+});
+
+test("matchingGroups finds text in the full line and in the stack trace, not case-sensitive", () => {
+  const ids = (query: string) => matchingGroups(groupLines(trace), query).map((group) => group.line.id);
+
+  expect(ids("job failed")).toEqual([1]);
+  expect(ids("ERROR:")).toEqual([1]);
+  expect(ids("RUN")).toEqual([1, 4]);
+  expect(ids("nothing")).toEqual([]);
+  expect(ids("")).toEqual([]);
+});
+
+test("hasMatch of an empty query is false", () => {
+  expect(hasMatch("Text", "tex")).toBe(true);
+  expect(hasMatch("Text", "")).toBe(false);
 });
 
 test("highlight marks each match, not case-sensitive", () => {
@@ -61,15 +86,4 @@ test("highlight marks each match, not case-sensitive", () => {
 test("highlight with no match or no query gives the text", () => {
   expect(highlight("plain", "x")).toEqual([{ text: "plain", match: false }]);
   expect(highlight("plain", "")).toEqual([{ text: "plain", match: false }]);
-});
-
-test("prettyJson formats a JSON object line", () => {
-  expect(prettyJson(' {"level":"info","n":1} ')).toBe('{\n  "level": "info",\n  "n": 1\n}');
-});
-
-test("prettyJson does not change bad JSON, plain text or other JSON values", () => {
-  expect(prettyJson('{"level": "info"')).toBe('{"level": "info"');
-  expect(prettyJson("plain text")).toBe("plain text");
-  expect(prettyJson("[1, 2]")).toBe("[1, 2]");
-  expect(prettyJson("42")).toBe("42");
 });
