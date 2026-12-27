@@ -1,13 +1,12 @@
 // Visual (task 16.19): screenshots of the main pages in light and dark mode, at desktop and
 // phone width (the iphone project; pixel has the same width class, so it skips them).
 // The baselines come from the Playwright image: bash e2e/run.sh --update-snapshots
-// The apps screenshot covers only the E2E group. Times are masked. The sidebar list is
-// masked: it shows all containers on the host Docker, and they change from host to host.
-// The footer (the version) is masked. The metric values and charts change at each poll, and
-// the Overview counts and app list show all host containers: they are masked too.
+// WT shows all containers on the host Docker, and they change from host to host. A mask hides
+// their text, but not their size, which moves the page. So fixHostData gives the pages only the
+// E2E group. Times, the footer (the version), and the metric values and charts are masked.
 import { fileURLToPath } from "node:url";
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Route, test } from "@playwright/test";
 
 import { useSession, withSessionRequest } from "../../helpers/admin";
 import { changeSettings, expandSettings } from "../../helpers/settings";
@@ -18,8 +17,52 @@ test.beforeEach(({}, testInfo) => {
   test.skip(testInfo.project.name.endsWith("-pixel"), "The iphone project covers the phone width");
 });
 
-// The sidebar list (desktop only: on a phone the sidebar is closed).
-const sidebar = (page: Page) => page.getByRole("navigation", { name: "Container list" });
+// In WebKit, a request of the service worker does not go to page.route.
+test.use({ serviceWorkers: "block" });
+
+const E2E_GROUP = "wt_test_e2e";
+
+/** Change the JSON of a GET answer of WT. */
+async function changeAnswer<T>(route: Route, change: (data: T) => T): Promise<void> {
+  if (route.request().method() !== "GET") {
+    await route.fallback();
+    return;
+  }
+  const response = await route.fetch();
+  // An error answer (for example 401) stays as it is.
+  if (!response.ok()) {
+    await route.fulfill({ response });
+    return;
+  }
+  await route.fulfill({ response, json: change((await response.json()) as T) });
+}
+
+/** Replace the values that come from the other containers on the host Docker. */
+async function fixHostData(page: Page): Promise<void> {
+  await page.route("**/api/containers", (route) =>
+    changeAnswer<{ label: string }[]>(route, (groups) => groups.filter((group) => group.label === E2E_GROUP)),
+  );
+  await page.route(/\/api\/metrics\/overview(\?|$)/, (route) =>
+    changeAnswer<object>(route, (overview) => ({
+      ...overview,
+      counts: { apps_label: "1 app", containers_label: "8 running of 8 containers" },
+    })),
+  );
+  // It shows if a Traefik with an access log runs on the host.
+  await page.route("**/api/settings", (route) =>
+    changeAnswer<object>(route, (settings) => ({ ...settings, access_log: "No access log found. See the README." })),
+  );
+}
+
+test.beforeEach(async ({ page }) => {
+  await fixHostData(page);
+});
+
+// The pages get data all the time: a request can be open at the end of a test.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 // The footer shows the app version: it changes at each version bump.
 const footer = (page: Page) => page.getByRole("contentinfo");
 
@@ -79,19 +122,17 @@ test.describe("logged in", () => {
       const mask = [
         page.getByRole("region", { name: "Docker VM" }),
         page.getByRole("region", { name: "Apps" }),
-        page.getByRole("main").getByRole("link", { name: /app|containers/ }),
-        sidebar(page),
         footer(page),
       ];
 
-      // Only the screen, not the full page: the app list below shows all host containers,
-      // so the page height changes from host to host (the list is masked, its height is not).
+      // Only the screen, not the full page: the Docker VM and Apps sections show the top apps
+      // of the host, so the page height changes (they are masked, their height is not).
       await expect(page).toHaveScreenshot(`overview-${colorScheme}.png`, { mask });
     });
 
     test(`apps, ${colorScheme}`, async ({ page }) => {
       await open(page, "/apps", "Apps", colorScheme);
-      const group = page.getByRole("region", { name: "wt_test_e2e" });
+      const group = page.getByRole("region", { name: E2E_GROUP });
       // The CPU and Memory columns (4 and 5), and the box of the sums in the group header
       // (it has a fixed width; the texts in it do not).
       const sums = group.getByText(/^CPU /).locator("xpath=..");
@@ -112,7 +153,7 @@ test.describe("logged in", () => {
 
       await expect(page).toHaveScreenshot(`container-${colorScheme}.png`, {
         fullPage: true,
-        mask: [events, resources, errors, sidebar(page), footer(page)],
+        mask: [events, resources, errors, footer(page)],
       });
     });
 
@@ -121,29 +162,24 @@ test.describe("logged in", () => {
       await expandSettings(page);
 
       const stylePath = fileURLToPath(new URL("visual-settings.css", import.meta.url));
-      await expect(page).toHaveScreenshot(`settings-${colorScheme}.png`, { fullPage: true, mask: [sidebar(page), footer(page)], stylePath });
+      await expect(page).toHaveScreenshot(`settings-${colorScheme}.png`, { fullPage: true, mask: [footer(page)], stylePath });
     });
 
-    test.describe("with fixed records", () => {
-      // In WebKit, a request of the service worker does not go to page.route.
-      test.use({ serviceWorkers: "block" });
+    test(`logs page, ${colorScheme}`, async ({ page }) => {
+      // The real lines change on each run: show fixed records.
+      await page.route(/\/api\/containers\/wt_test_e2e_json\/logs\?/, (route) =>
+        route.fulfill({ contentType: "text/event-stream", body: LOG_RECORDS }),
+      );
+      await open(page, "/containers/wt_test_e2e_json/logs", "Logs: wt_test_e2e_json", colorScheme);
+      await expect(page.getByRole("log").locator("[data-index]")).toHaveCount(6);
 
-      test(`logs page, ${colorScheme}`, async ({ page }) => {
-        // The real lines change on each run: show fixed records.
-        await page.route(/\/api\/containers\/wt_test_e2e_json\/logs\?/, (route) =>
-          route.fulfill({ contentType: "text/event-stream", body: LOG_RECORDS }),
-        );
-        await open(page, "/containers/wt_test_e2e_json/logs", "Logs: wt_test_e2e_json", colorScheme);
-        await expect(page.getByRole("log").locator("[data-index]")).toHaveCount(6);
-
-        await expect(page).toHaveScreenshot(`logs-${colorScheme}.png`, { fullPage: true, mask: [sidebar(page), footer(page)] });
-      });
+      await expect(page).toHaveScreenshot(`logs-${colorScheme}.png`, { fullPage: true, mask: [footer(page)] });
     });
 
     test(`not found page, ${colorScheme}`, async ({ page }) => {
       await open(page, "/no/such/page", "Page not found", colorScheme);
 
-      await expect(page).toHaveScreenshot(`not-found-${colorScheme}.png`, { fullPage: true, mask: [sidebar(page), footer(page)] });
+      await expect(page).toHaveScreenshot(`not-found-${colorScheme}.png`, { fullPage: true, mask: [footer(page)] });
     });
   }
 });
