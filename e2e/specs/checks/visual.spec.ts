@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 
 import { expect, type Page, type Route, test } from "@playwright/test";
 
-import { useSession, withSessionRequest } from "../../helpers/admin";
-import { changeSettings, expandSettings } from "../../helpers/settings";
+import { useSession } from "../../helpers/admin";
+import { expandSettings } from "../../helpers/settings";
 
 const MODES = ["light", "dark"] as const;
 
@@ -100,21 +100,6 @@ for (const colorScheme of MODES) {
 
 test.describe("logged in", () => {
   useSession();
-
-  // Keep screenshots deterministic regardless of host disk/CPU alerts, traffic and log alerts, or prior
-  // notifications.
-  test.beforeAll(async ({ browser }) => {
-    await withSessionRequest(browser, async (request) => {
-      await changeSettings(request, { alert_preset: "off", traffic_alert_preset: "off" });
-      await request.delete("/api/notifications");
-    });
-  });
-
-  test.afterAll(async ({ browser }) => {
-    await withSessionRequest(browser, async (request) => {
-      await changeSettings(request, { alert_preset: "medium", traffic_alert_preset: "medium" });
-    });
-  });
 
   for (const colorScheme of MODES) {
     test(`overview, ${colorScheme}`, async ({ page }) => {

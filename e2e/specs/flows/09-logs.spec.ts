@@ -80,9 +80,9 @@ test("older lines load above the first line until the start of the log", async (
     element.scrollTop = 0;
   });
   // The list draws the first rows after the scroll.
-  const first = log.locator('[data-index="0"]');
-  await expect(first).toBeInViewport();
-  await first.locator('[data-part="message"]').click();
+  await expect(log.locator('[data-index="0"]')).toBeInViewport();
+  // Not always the row 0: Docker reads stdout and stderr separately, so "error line 1" can be first.
+  await messages(page).filter({ hasText: /^tick$/ }).first().click();
   await expect(page.locator('[data-part="details"]')).toContainText('{"level":"info","n":1,"msg":"tick"}');
 });
 

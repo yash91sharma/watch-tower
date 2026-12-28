@@ -10,7 +10,7 @@ import { answerDialog } from "../../helpers/dialog";
 import { expandSettings } from "../../helpers/settings";
 import { BASE_URL, clearMcpTokens, docker, restartWt, WT } from "../../helpers/stack";
 
-useSession();
+useSession({ recentLogin: true });
 clearMcpTokensAfterAll();
 
 const DIRECT_WT_URL = "http://wt:8000";

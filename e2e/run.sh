@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the E2E tests (task 16.5). Run it in wt_dev: bash e2e/run.sh [playwright args]
-# It starts the stack from zero (new WT data), builds the runner and runs it as
+# It builds the runner, starts the stack from zero (new WT data) and runs the runner as
 # wt_test_playwright on the e2e network with the host Docker socket. Then it copies the
 # report and the results to e2e/ (Git ignores them).
 # Footprint test (task 16.22, run by hand): FOOTPRINT=1 bash e2e/run.sh --project footprint
@@ -11,10 +11,15 @@ FOOTPRINT="${FOOTPRINT:-}"
 profile=()
 if [ -n "$FOOTPRINT" ]; then profile=(--profile footprint); fi
 
+# Build the runner while the stack starts.
+docker build -q -f playwright.Dockerfile -t wt_test/playwright . > /dev/null &
+build=$!
+# Flow 17 makes this container. An interrupted run leaves it, and then flow 3 fails.
+docker rm -f wt_test_mcp_logs > /dev/null 2>&1 || true
 # down with the profile: it also removes the footprint containers of an old run.
 docker compose -f compose.test.yaml --profile footprint down --volumes --remove-orphans
 docker compose -f compose.test.yaml "${profile[@]}" up -d --build --wait
-docker build -q -f playwright.Dockerfile -t wt_test/playwright . > /dev/null
+wait "$build"
 docker rm -f wt_test_playwright > /dev/null 2>&1 || true
 
 status=0

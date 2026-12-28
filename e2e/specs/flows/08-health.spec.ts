@@ -13,7 +13,8 @@ clearPushAfterAll();
 const CHANNEL = "flow8";
 
 async function titles(): Promise<string[]> {
-  return (await pushMessages(CHANNEL)).map((message) => message.title);
+  // The LLM timeout flow runs at the same time. It can send the push of its update here.
+  return (await pushMessages(CHANNEL)).map((message) => message.title).filter((title) => !title.startsWith("Update: "));
 }
 
 test.beforeAll(() => {

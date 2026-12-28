@@ -1,8 +1,9 @@
 // Flow 7: LLM off, Settings connection test, transient retry, LLM severity override,
-// persistent failure notification + next-check recovery, and timeout fallback.
-import { expect, type Page, test } from "@playwright/test";
+// persistent failure notification + next-check recovery. 07-llm-timeout has the timeout.
+import { expect, test } from "@playwright/test";
 
 import { clearPushAfterAll, useSession } from "../../helpers/admin";
+import { checkNowAndWait } from "../../helpers/checks";
 import { changeSettings, expandSettings } from "../../helpers/settings";
 import {
   addRelease,
@@ -21,24 +22,6 @@ const CHANNEL = "flow7";
 async function llmRequests(): Promise<number> {
   const response = await fetch(`${LLM_URL}/_control/requests`);
   return ((await response.json()) as { count: number }).count;
-}
-
-/** Click Check now and wait until the run ends (a new last run time, not running). */
-async function checkNowAndWait(page: Page, timeout: number) {
-  const status = async () =>
-    (await (await page.request.get("/api/checks/status")).json()) as { running: boolean; last_run: string | null };
-  const before = (await status()).last_run;
-  await page.goto("/apps");
-  await page.getByRole("button", { name: "Check now", exact: true }).click();
-  await expect
-    .poll(
-      async () => {
-        const now = await status();
-        return !now.running && now.last_run !== before;
-      },
-      { timeout },
-    )
-    .toBe(true);
 }
 
 test("with the LLM off, WT shows the notes and the keyword severity", async ({ page }) => {
@@ -142,26 +125,4 @@ test("persistent LLM failure notifies summary not available and recovers on the 
   await expect(recovered.getByText("Fake LLM summary.")).toBeVisible();
   await expect(recovered.getByText("Routine changes only.")).toBeVisible();
   await expect(recovered.getByText("Update available - summary not available.")).toHaveCount(0);
-});
-
-test("with an LLM that times out, WT shows summary not available and keyword severity", async ({ page }) => {
-  // WT waits 60 s, retries after 5 s, and waits 60 s (~125 s total).
-  test.setTimeout(240_000);
-  await changeSettings(page.request, { llm_url: LLM_URL, llm_model: "fake" });
-  await setLlmMode("slow");
-  try {
-    await addRelease("wt-e2e/old-a", "1.3.0", "## 1.3.0\n- Another security fix");
-
-    await checkNowAndWait(page, 180_000);
-
-    await page.goto("/containers/wt_test_e2e_old_a");
-    const update = page.getByRole("region", { name: "Update" });
-    await expect(update.getByText("1.3.0", { exact: true })).toBeVisible();
-    await expect(update.getByText("critical", { exact: true })).toBeVisible();
-    await expect(update.getByText("Update available - summary not available.")).toBeVisible();
-    await expect(update.getByTestId("release-notes")).toContainText("security fix");
-    await expect(update.getByText("Fake LLM summary.")).toHaveCount(0);
-  } finally {
-    await setLlmMode("good");
-  }
 });

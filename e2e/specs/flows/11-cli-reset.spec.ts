@@ -6,7 +6,7 @@ import { setUp, useSession, withVirtualAuthenticator } from "../../helpers/admin
 import { expandSettings } from "../../helpers/settings";
 import { BASE_URL, docker, restartWt, WT } from "../../helpers/stack";
 
-useSession();
+useSession({ recentLogin: true });
 
 test("reset-admin deletes passkeys and MCP tokens and a restart opens the setup page", async ({
   context,

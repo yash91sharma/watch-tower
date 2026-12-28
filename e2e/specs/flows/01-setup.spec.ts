@@ -1,7 +1,13 @@
 // Flow 1 (task 16.6): first setup with the token from the WT log, a password and TOTP.
 import { expect, test } from "@playwright/test";
 
-import { setUp } from "../../helpers/admin";
+import { setUp, withSessionRequest } from "../../helpers/admin";
+import { ALERTS_OFF, changeSettings } from "../../helpers/settings";
+
+// For the next flows, until flow 13.
+test.afterAll(async ({ browser }) => {
+  await withSessionRequest(browser, (request) => changeSettings(request, ALERTS_OFF));
+});
 
 test("setup with the token, a password and a TOTP code opens the app", async ({ page }) => {
   await page.goto("/");

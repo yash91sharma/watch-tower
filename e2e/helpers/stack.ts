@@ -46,16 +46,23 @@ async function waitHealthy(): Promise<void> {
   throw new Error("WT is not healthy after the restart");
 }
 
+/** Run Python statements in the WT container, with `c` = a connection to the WT DB. */
+function changeDb(...statements: string[]): void {
+  const code = ["import datetime as d, sqlite3", "c = sqlite3.connect('/data/wt.db')", ...statements, "c.commit()"];
+  docker("exec", WT, "python", "-c", code.join("; "));
+}
+
 /** Make all sessions old: last use `days` ago, and expired. */
 export function ageSessions(days: number): void {
-  const code = [
-    "import datetime as d, sqlite3",
+  changeDb(
     `t = (d.datetime.now(d.UTC) - d.timedelta(days=${String(days)})).strftime('%Y-%m-%d %H:%M:%S.%f')`,
-    "c = sqlite3.connect('/data/wt.db')",
     "c.execute('UPDATE session SET last_seen = ?, expires = ?', (t, t))",
-    "c.commit()",
-  ].join("; ");
-  docker("exec", WT, "python", "-c", code);
+  );
+}
+
+/** Make WT forget the last used TOTP step, so that a login can use the same code again. */
+export function forgetTotpStep(): void {
+  changeDb("c.execute('UPDATE admin SET last_totp_step = 0')");
 }
 
 /** Fake GitHub: add a release as the newest one. */

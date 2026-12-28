@@ -3,7 +3,8 @@
 POST /v1/chat/completions answers by mode:
  - good: JSON {summary, reason, severity} (or {status: "ok"} for connection_test).
    Severity is critical if the user message has "CVE-".
- - slow: waits FAKE_LLM_SLOW_SECONDS (default 90, more than the WT timeout), then good.
+ - slow: an update summary waits FAKE_LLM_SLOW_SECONDS (default 90, more than the WT
+   timeout), then good. Other requests get their answer at once.
  - error: HTTP 500.
 The mode starts from FAKE_LLM_MODE (default good). E2E flows change it with the control
 routes under /_control. Run: uvicorn fakes.llm.app:app
@@ -49,7 +50,7 @@ def create_app(mode: Mode, slow_seconds: float) -> FastAPI:
             return JSONResponse({"error": "Fake LLM transient error"}, status_code=500)
         if mode == "error":
             return JSONResponse({"error": "Fake LLM error"}, status_code=500)
-        if mode == "slow":
+        if mode == "slow" and _schema_name(body) == "update_summary":
             # A real wait: the fake has no WT clock.
             await asyncio.sleep(slow_seconds)  # noqa: TID251
         if _schema_name(body) == "connection_test":

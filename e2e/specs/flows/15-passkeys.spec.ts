@@ -8,7 +8,7 @@ import { answerDialog } from "../../helpers/dialog";
 import { expandSettings } from "../../helpers/settings";
 import { clearPasskeys, docker, WT } from "../../helpers/stack";
 
-useSession();
+useSession({ recentLogin: true });
 clearPasskeysAfterAll();
 
 test("register passkey, log in with one click, keep passkey across revoke-sessions, and remove it", async ({

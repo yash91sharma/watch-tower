@@ -113,6 +113,18 @@ async def test_slow_mode_waits_before_the_reply() -> None:
     assert response.status_code == 200
 
 
+async def test_slow_mode_answers_other_requests_at_once() -> None:
+    # The health flow runs at the same time as the LLM timeout flow. Its alert pushes ask
+    # the LLM too.
+    async with client(slow_seconds=5) as http:
+        await http.put("/_control/mode", json={"mode": "slow"})
+        start = time.monotonic()
+        response = await http.post(CHAT, json=chat("alert", schema_name="alert_push"))
+
+    assert time.monotonic() - start < 1
+    assert response.status_code == 200
+
+
 async def test_the_fake_counts_the_requests_and_reset_clears_them() -> None:
     async with client() as http:
         await http.post(CHAT, json=chat("a"))

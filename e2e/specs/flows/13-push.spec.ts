@@ -2,9 +2,9 @@
 // auto-removal), the push queue and both script push paths (`POST /api/push/send` and `wt notify` CLI).
 import { expect, test } from "@playwright/test";
 
-import { clearPushAfterAll, useSession } from "../../helpers/admin";
+import { clearPushAfterAll, useSession, withSessionRequest } from "../../helpers/admin";
 import { answerDialog } from "../../helpers/dialog";
-import { expandSettings } from "../../helpers/settings";
+import { ALERTS_ON, changeSettings, expandSettings } from "../../helpers/settings";
 import {
   BASE_URL,
   clearPushSubscriptions,
@@ -19,6 +19,10 @@ import {
 
 useSession();
 clearPushAfterAll();
+// The next flows do not count push messages or LLM requests: turn on the alerts (flow 1 turned them off).
+test.afterAll(async ({ browser }) => {
+  await withSessionRequest(browser, (request) => changeSettings(request, ALERTS_ON));
+});
 
 const CHANNEL = "flow13";
 
@@ -96,7 +100,25 @@ test("enable and remove device in UI, send test, run script push paths and prune
     urgency: "high",
   });
 
-  // Script path 1: HTTP POST /api/push/send with Bearer WT_PUSH_TOKEN (no session cookie).
+  // Script path 1: CLI `docker exec wt wt notify`. It is a different process, so WT sends no event to
+  // the page. The event of script path 2 then loads both notifications.
+  const cliOut = docker(
+    "exec",
+    WT,
+    "wt",
+    "notify",
+    "--title",
+    "Nightly scrub",
+    "--body",
+    "ZFS pool healthy",
+    "--priority",
+    "high",
+    "--path",
+    "/",
+  );
+  expect(cliOut).toContain("Notification sent.");
+
+  // Script path 2: HTTP POST /api/push/send with Bearer WT_PUSH_TOKEN (no session cookie).
   const scriptClient = await playwright.request.newContext({
     baseURL: BASE_URL,
     ignoreHTTPSErrors: true,
@@ -117,32 +139,17 @@ test("enable and remove device in UI, send test, run script push paths and prune
     await scriptClient.dispose();
   }
 
-  // Script path 2: CLI `docker exec wt wt notify`.
-  const cliOut = docker(
-    "exec",
-    WT,
-    "wt",
-    "notify",
-    "--title",
-    "Nightly scrub",
-    "--body",
-    "ZFS pool healthy",
-    "--priority",
-    "high",
-    "--path",
-    "/",
-  );
-  expect(cliOut).toContain("Notification sent.");
-
   const received = await pushMessages(CHANNEL);
   expect(received.map((item) => [item.title, item.urgency, item.path])).toEqual([
     ["WT test notification", "high", "/settings"],
-    ["Backup failed", "high", "/apps"],
     ["Nightly scrub", "high", "/"],
+    ["Backup failed", "high", "/apps"],
   ]);
 
   // Header Notification Bell shows both real notifications (not the test push), marks read and clears them.
   const bell = page.getByRole("banner").getByRole("button", { name: /^Notifications/ });
+  // The bell marks as new the unread notifications that the page has when it opens.
+  await expect(bell).toHaveAccessibleName("Notifications, 2 unread");
   await bell.click();
   const inbox = page.getByRole("dialog", { name: "Notification history" });
   await expect(inbox.getByText("Backup failed")).toBeVisible();
