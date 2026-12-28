@@ -86,6 +86,8 @@ export function LogsPage() {
       )}
       <FormError error={containerError ?? download.error ?? error} />
       <LogView
+        // The key: another time window or the live log starts with no pause and no open rows.
+        key={`${name} ${params.toString()}`}
         groups={onlyMatches && search.query ? search.matches : groups}
         legend={<LogLegend counts={counts} hidden={hidden} onToggle={toggleLevel} />}
         live={range === null}

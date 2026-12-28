@@ -319,6 +319,33 @@ test("a time window in the URL reads only those lines, with no follow", async ()
   expect(screen.getByRole("group", { name: "Levels" })).toBeInTheDocument();
 });
 
+test("the live log follows the newest line, also after a pause in the time window", async () => {
+  const user = userEvent.setup();
+  renderRoute("/containers/web/logs?since=2026-12-23T10:00:00Z&until=2026-12-23T10:10:00Z");
+  await waitFor(() => {
+    expect(logStream()).toBeDefined();
+  });
+  const window = logStream();
+  act(() => {
+    window?.emit("message", logLine({ text: "old" }));
+  });
+  // The open details pause the log.
+  await user.click(await screen.findByRole("button", { name: "Details" }));
+  expect(screen.getByRole("button", { name: "Details" })).toHaveAttribute("aria-expanded", "true");
+
+  await user.click(screen.getByRole("link", { name: "Show the live log" }));
+  await waitFor(() => {
+    expect(logStream()).not.toBe(window);
+  });
+  act(() => {
+    logStream()?.emit("message", logLine({ text: "new" }));
+  });
+
+  expect(await screen.findByText("new")).toBeInTheDocument();
+  expect(screen.getByText("Live")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Details" })).toHaveAttribute("aria-expanded", "false");
+});
+
 const NO_LINES = /^No lines in this time window\./;
 
 test("a time window with no lines says so after the end of its stream", async () => {

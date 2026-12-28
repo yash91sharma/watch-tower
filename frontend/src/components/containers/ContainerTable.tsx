@@ -1,11 +1,12 @@
 // The containers of a group on the Apps page: one row per container, with its CPU, memory and
 // traffic, and a Logs link (an icon next to the name).
-import { ExternalLink, ScrollText } from "lucide-react";
+import { ScrollText } from "lucide-react";
 import { Link } from "react-router";
 
 import type { ContainerOut } from "@/api/types";
 import { HealthBadge, StateLabel, StatusBadge } from "@/components/containers/badges";
 import { HealthHelp } from "@/components/containers/HealthHelp";
+import { ReleaseLink } from "@/components/containers/ReleaseLink";
 import { Sparkline } from "@/components/metrics/Sparkline";
 import { type Usage, UsageCell } from "@/components/metrics/Usage";
 import { buttonClass } from "@/components/ui/button";
@@ -123,17 +124,7 @@ function TrafficCell({ item }: { item: ContainerOut }) {
  */
 function Version({ item }: { item: ContainerOut }) {
   if (!item.latest_url) return item.tag ?? "-";
-  const latest = (
-    <a
-      className="inline-flex items-center gap-1 underline underline-offset-4"
-      href={item.latest_url}
-      target="_blank"
-      rel="noreferrer"
-    >
-      {item.latest_version}
-      <ExternalLink aria-hidden className="size-3.5 shrink-0" />
-    </a>
-  );
+  const latest = <ReleaseLink version={item.latest_version} url={item.latest_url} />;
   if (item.status !== "update") return latest;
   return (
     <span className="inline-flex items-center gap-1">

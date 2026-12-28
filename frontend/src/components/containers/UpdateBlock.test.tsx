@@ -15,10 +15,11 @@ async function block() {
   return within(await screen.findByRole("region", { name: "Update" }));
 }
 
-test("the block shows the versions, the severity, the summary and the notes", async () => {
+test("the block shows the latest version, the severity, the summary and the notes", async () => {
   answer(
     containerDetail({
       status: "update",
+      latest_url: "https://github.com/nginx/nginx/releases/tag/1.4.0",
       update: {
         from_version: "1.2.0",
         to_version: "1.4.0",
@@ -33,13 +34,40 @@ test("the block shows the versions, the severity, the summary and the notes", as
   renderRoute("/containers/web");
 
   const update = await block();
-  expect(update.getByText("1.2.0")).toBeInTheDocument();
-  expect(update.getByText("1.4.0")).toBeInTheDocument();
+  // The page shows the running version above the block.
+  expect(update.queryByText("Running")).not.toBeInTheDocument();
+  expect(update.getByRole("link", { name: "1.4.0" })).toHaveAttribute(
+    "href",
+    "https://github.com/nginx/nginx/releases/tag/1.4.0",
+  );
   expect(update.getByText("critical")).toBeInTheDocument();
   expect(update.getByText("Fixes a remote code execution vulnerability.")).toBeInTheDocument();
   expect(update.getByText("Fixes CVE-2026-1.")).toBeInTheDocument();
   expect(update.queryByText("Update available - summary not available.")).not.toBeInTheDocument();
   expect(update.getByTestId("release-notes").textContent).toBe("## 1.4.0\n- Fix CVE-2026-1\n\n## 1.3.0\n- New UI");
+});
+
+test("with no release page, the latest version is plain text", async () => {
+  answer(
+    containerDetail({
+      status: "update",
+      latest_url: null,
+      update: {
+        from_version: "1.0.0",
+        to_version: "1.1.0",
+        severity: "normal",
+        summary: "",
+        summary_status: "none",
+        severity_reason: "",
+        release_notes: "",
+      },
+    }),
+  );
+  renderRoute("/containers/web");
+
+  const update = await block();
+  expect(update.getByText("1.1.0")).toBeInTheDocument();
+  expect(update.queryByRole("link")).not.toBeInTheDocument();
 });
 
 test("failed LLM summary shows summary-not-available notice", async () => {

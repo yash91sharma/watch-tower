@@ -70,7 +70,12 @@ function Details({ container }: { container: ContainerDetail }) {
           { term: "Running", value: container.tag ?? "-" },
         ]}
       />
-      <UpdateBlock update={container.update} status={container.status} statusDetail={container.status_detail} />
+      <UpdateBlock
+        update={container.update}
+        latestUrl={container.latest_url}
+        status={container.status}
+        statusDetail={container.status_detail}
+      />
       <EventList events={container.events} />
       <Metrics name={name} />
       <HealthChecks name={name} config={container.health_config} uptime={container.uptime} onChangedChange={setHealthChanged} />

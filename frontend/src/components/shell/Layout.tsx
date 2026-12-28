@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LogOut, PanelLeft } from "lucide-react";
 import { useId } from "react";
-import { Link, Outlet, useLocation, useNavigate } from "react-router";
+import { Link, Outlet, ScrollRestoration, useLocation, useNavigate } from "react-router";
 
 import { api, unwrap } from "@/api/client";
 import { authStateQuery, DEFAULT_IDLE_SECONDS } from "@/api/queries";
@@ -44,6 +44,8 @@ export function Layout() {
 
   return (
     <div className="flex min-h-svh flex-col max-md:pb-tabbar">
+      {/* A new page opens at its top. Back returns to the old scroll position. */}
+      <ScrollRestoration />
       {covered && <PrivacyCover />}
       <header className="border-b bg-header pt-[env(safe-area-inset-top)]">
         <div className="flex items-center justify-between gap-2 px-2 py-3 sm:px-4">

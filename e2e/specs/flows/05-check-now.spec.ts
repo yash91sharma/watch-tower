@@ -39,8 +39,10 @@ test("Check now shows the update and sends one Web Push message", async ({ page 
 
   await page.goto("/containers/wt_test_e2e_old_a");
   const update = page.getByRole("region", { name: "Update" });
-  await expect(update.getByText("1.0.0", { exact: true })).toBeVisible();
-  await expect(update.getByText("1.1.0", { exact: true })).toBeVisible();
+  await expect(update.getByRole("link", { name: "1.1.0", exact: true })).toHaveAttribute(
+    "href",
+    "https://github.com/wt-e2e/old-a/releases/tag/1.1.0",
+  );
   await expect(update.getByText("normal", { exact: true })).toBeVisible();
   await expect(update.getByText("Fake LLM summary.")).toBeVisible();
   await expect(update.getByTestId("release-notes")).toContainText("- New dark mode");

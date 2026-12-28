@@ -1,19 +1,22 @@
-// The current update of a container. Summary and release notes show as plain text only
-// (React escapes them; never use them as HTML).
+// The current update of a container. The page shows the running version above it.
+// Summary and release notes show as plain text only (React escapes them; never use them as HTML).
 import type { Status, Update } from "@/api/types";
 import { SeverityBadge } from "@/components/containers/badges";
+import { ReleaseLink } from "@/components/containers/ReleaseLink";
 import { DetailList } from "@/components/ui/DetailList";
 import { MutedText } from "@/components/ui/MutedText";
 import { Section } from "@/components/ui/Section";
 
 interface UpdateBlockProps {
   update: Update | null;
+  /** The web page of the latest version. */
+  latestUrl: string | null;
   status: Status;
   /** Why the last check failed. */
   statusDetail: string | null;
 }
 
-export function UpdateBlock({ update, status, statusDetail }: UpdateBlockProps) {
+export function UpdateBlock({ update, latestUrl, status, statusDetail }: UpdateBlockProps) {
   return (
     <Section title="Update">
       {update === null ? (
@@ -22,8 +25,10 @@ export function UpdateBlock({ update, status, statusDetail }: UpdateBlockProps) 
         <>
           <DetailList
             items={[
-              { term: "Running", value: update.from_version },
-              { term: "Latest", value: update.to_version },
+              {
+                term: "Latest",
+                value: latestUrl ? <ReleaseLink version={update.to_version} url={latestUrl} /> : update.to_version,
+              },
               { term: "Severity", value: <SeverityBadge severity={update.severity} /> },
               ...(update.severity_reason ? [{ term: "Reason", value: update.severity_reason }] : []),
             ]}
