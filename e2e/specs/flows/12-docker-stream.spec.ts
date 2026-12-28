@@ -15,14 +15,14 @@ const BANNER = "Docker is not connected. The data can be old.";
 test.afterAll(async ({ browser }) => {
   docker("start", PROXY);
   await withSessionRequest(browser, async (request) => {
-    await changeSettings(request, { alert_preset: "medium" });
+    await changeSettings(request, { alert_preset: "medium", traffic_alert_preset: "medium" });
     await clearPushSubscriptions(request);
   });
 });
 
 test("the banner shows while Docker is not connected, then the UI recovers", async ({ page }) => {
-  // Turn off resource alerts so host disk/CPU state does not send a real alert during this check.
-  await changeSettings(page.request, { alert_preset: "off" });
+  // Turn off the resource, traffic and log alerts, so that the host does not send a real alert during this check.
+  await changeSettings(page.request, { alert_preset: "off", traffic_alert_preset: "off" });
   await usePushChannel(page.request, CHANNEL);
   await page.goto("/apps");
   const group = page.getByRole("region", { name: "wt_test_e2e" });
