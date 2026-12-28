@@ -54,7 +54,8 @@ export function LogsPage() {
   }
 
   return (
-    <div className="space-y-3">
+    // On a phone, the log fills the free height, so that its newest line is above the tab bar.
+    <div className="space-y-3 max-md:flex max-md:grow max-md:flex-col">
       <Breadcrumb
         crumbs={[{ label: "Apps", to: "/apps" }, { label: name, to: containerPath(name) }, { label: "Logs" }]}
       />

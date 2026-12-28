@@ -43,6 +43,8 @@ test("the banner shows when Docker is not connected", async () => {
     FakeSse.last.emit("docker", { connected: false });
   });
   expect(await screen.findByRole("status")).toHaveTextContent(DOCKER_LOST);
+  // It stays in view when the page scrolls.
+  expect(screen.getByRole("status")).toHaveClass("sticky");
 
   act(() => {
     FakeSse.last.emit("docker", { connected: true });

@@ -145,7 +145,7 @@ export function LogView({
   }
 
   return (
-    <div className="overflow-hidden rounded-lg border">
+    <div className="overflow-hidden rounded-lg border max-md:flex max-md:grow max-md:flex-col">
       <LogBar
         legend={legend}
         live={live}
@@ -162,7 +162,8 @@ export function LogView({
         aria-live="off"
         tabIndex={0}
         onScroll={onScroll}
-        className="h-[65svh] overflow-auto bg-card font-mono text-xs"
+        // On a phone, it takes the free height of the page (LogsPage), but not less than 16rem.
+        className="h-[65svh] overflow-auto max-md:h-0 max-md:min-h-64 max-md:grow bg-card font-mono text-xs"
       >
         {groups.length === 0 && emptyText && <p className="p-3 font-sans text-sm text-muted-foreground">{emptyText}</p>}
         <div className="relative w-full" style={{ height }}>
@@ -207,8 +208,7 @@ export function LogView({
             );
           })}
         </div>
-        {/* In a search: half of the log height, so that also the newest match can go to the middle.
-            On a phone, the end of the log is below the screen. */}
+        {/* In a search: about half of the log height, so that also the newest match can go to the middle. */}
         {currentId !== null && !follow && <div data-part="search-space" className="h-[32svh]" />}
       </div>
     </div>

@@ -92,7 +92,8 @@ export function Layout() {
         {sidebar.open && <Sidebar id={sidebarId} onNavigate={sidebar.closeOnSmallScreen} onClose={sidebar.toggle} />}
         <div className="mx-auto flex w-full max-w-5xl min-w-0 flex-1 flex-col">
           <ConnectionBanner />
-          <main className="flex-1 px-4 py-6">
+          {/* A column on a phone, so that a page can fill the free height (the logs page). */}
+          <main className="flex-1 px-4 py-6 max-md:flex max-md:flex-col">
             <Outlet />
           </main>
         </div>

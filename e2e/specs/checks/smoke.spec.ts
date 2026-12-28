@@ -115,6 +115,43 @@ test.describe("logged in", () => {
       expect(textBox?.width).toBe(tableBox?.width);
       await page.unrouteAll({ behavior: "ignoreErrors" });
     });
+
+    test("on a phone, the newest line of the live log is above the tab bar", async ({ page }) => {
+      const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+      test.skip(width >= 768 || height < 800, "Only for the phone of the admin: a smaller screen has no room for the log");
+      const lines = Array.from({ length: 100 }, (_, index) => {
+        const text = `line ${String(index)}`;
+        const time = new Date(Date.UTC(2026, 0, 2, 3, 4, 0, index)).toISOString();
+        return `data: ${JSON.stringify({ time, stream: "stdout", level: "info", group: "Info", message: text, summary: "", fields: {}, text, continues: false })}\n\n`;
+      });
+      await page.route(/\/api\/containers\/wt_test_e2e_json\/logs\?/, (route) =>
+        route.fulfill({ contentType: "text/event-stream", body: lines.join("") }),
+      );
+      await page.goto("/containers/wt_test_e2e_json/logs");
+
+      const newest = page.getByRole("log").getByText("line 99", { exact: true });
+      await expect(newest).toBeVisible();
+      const lineBox = await newest.boundingBox();
+      const tabBar = await page.getByRole("navigation", { name: "Main" }).boundingBox();
+      expect((lineBox?.y ?? Infinity) + (lineBox?.height ?? 0)).toBeLessThanOrEqual(tabBar?.y ?? 0);
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    });
+
+    test("the connection banner stays in view after a scroll", async ({ page }) => {
+      await page.route("**/api/stream", (route) => route.abort());
+      await page.goto("/");
+
+      const banner = page.getByText("Watch Tower is not connected. Trying again…");
+      await expect(banner).toBeVisible();
+      await expect(page.getByRole("region", { name: "Apps" })).toBeVisible();
+      await page.evaluate(() => {
+        window.scrollTo(0, 800);
+      });
+
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
+      await expect(banner).toBeInViewport({ ratio: 1 });
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    });
   });
 
   test("a container page shows its parts", async ({ page }) => {

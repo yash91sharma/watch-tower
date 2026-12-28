@@ -72,6 +72,7 @@ export function HealthChecks({ name, config, uptime, onChangedChange }: HealthCh
     save.mutate();
   }
 
+  const urlChanged = form.isChanged("uptime_url");
   const intervals = config.interval_options.map((item) => ({
     value: item.minutes === null ? "" : String(item.minutes),
     label: item.label,
@@ -115,12 +116,13 @@ export function HealthChecks({ name, config, uptime, onChangedChange }: HealthCh
             <MutedText>No uptime check. Enter a URL to check the app.</MutedText>
           ) : (
             <div className="flex flex-wrap items-center gap-3 text-sm">
-              <UptimeResult uptime={uptime} />
+              {/* The check and its result are for the saved URL. */}
+              {urlChanged ? <MutedText>Save the URL to check it.</MutedText> : <UptimeResult uptime={uptime} />}
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={check.isPending}
+                disabled={check.isPending || urlChanged}
                 onClick={() => {
                   check.mutate();
                 }}

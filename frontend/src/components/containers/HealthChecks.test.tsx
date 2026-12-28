@@ -156,6 +156,27 @@ test("the last result shows, and check now runs the check", async () => {
   });
 });
 
+test("with a changed URL, Check now is off until the save, because it checks the saved URL", async () => {
+  const up: Uptime = { state: "up", label: "Up", detail: "HTTP 200", last_checked: "2026-01-01T00:00:00Z" };
+  const user = start({ uptime_url: "http://old:8080/" }, up);
+  const form = await card();
+  expect(form.getByRole("button", { name: "Check now" })).toBeEnabled();
+
+  await user.clear(form.getByLabelText("Uptime check: URL"));
+  await user.type(form.getByLabelText("Uptime check: URL"), URL);
+
+  expect(form.getByRole("button", { name: "Check now" })).toBeDisabled();
+  expect(form.getByText("Save the URL to check it.")).toBeInTheDocument();
+  // The result of the old URL must not look like the result of the new one.
+  expect(form.queryByText(/HTTP 200/)).not.toBeInTheDocument();
+
+  await user.click(form.getByRole("button", { name: "Save" }));
+  await waitFor(() => {
+    expect(form.getByRole("button", { name: "Check now" })).toBeEnabled();
+  });
+  expect(form.queryByText("Save the URL to check it.")).not.toBeInTheDocument();
+});
+
 test("discard puts back the saved values", async () => {
   const user = start();
   const form = await card();
