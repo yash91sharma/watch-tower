@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { expect, test } from "vitest";
@@ -89,27 +89,86 @@ test("a failed start shows the error", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("A check is running");
 });
 
-test("the Check now button of an app checks only that app", async () => {
-  let group: string | null = null;
+/** Two apps, and a check that runs until `end`. It keeps the group of each request. */
+function answerApps() {
+  let running = false;
+  const requests: (string | null)[] = [];
   server.use(
-    http.get("*/api/checks/status", () => HttpResponse.json(status(false))),
+    http.get("*/api/checks/status", () => HttpResponse.json(status(running))),
     http.get("*/api/containers", () =>
-      HttpResponse.json([{ project: "media", label: "media", update: "none", containers: [] }]),
+      HttpResponse.json(["media", "site"].map((label) => ({ project: label, label, update: "none", containers: [] }))),
     ),
     http.post("*/api/checks", ({ request }) => {
-      group = new URL(request.url).searchParams.get("group");
+      requests.push(new URL(request.url).searchParams.get("group"));
+      running = true;
       return HttpResponse.json(status(true), { status: 202 });
     }),
   );
+  return {
+    requests,
+    end: () => {
+      running = false;
+      act(() => {
+        FakeSse.last.emit("check", { running: false });
+      });
+    },
+  };
+}
+
+const app = async (name: string) => within(await screen.findByRole("region", { name }));
+
+test("the Check now button of an app checks only that app", async () => {
+  const { requests } = answerApps();
   const user = userEvent.setup();
   renderRoute("/apps");
 
   await user.click(await screen.findByRole("button", { name: "Check now: media" }));
 
-  await waitFor(() => {
-    expect(group).toBe("media");
-  });
-  expect(await screen.findByText("Checking…")).toBeInTheDocument();
+  expect(await (await app("media")).findByText("Checking…")).toBeInTheDocument();
+  expect(requests).toEqual(["media"]);
   expect(screen.getByRole("button", { name: "Check now: media" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Check now" })).toBeDisabled();
+});
+
+test("the app of the last check shows the progress and the end of the check, next to its button", async () => {
+  const { end } = answerApps();
+  const user = userEvent.setup();
+  renderRoute("/apps");
+  const media = await app("media");
+  const site = await app("site");
+  expect(media.queryByRole("status")).not.toBeInTheDocument();
+
+  await user.click(media.getByRole("button", { name: "Check now: media" }));
+  expect(await media.findByRole("status")).toHaveTextContent("Checking…");
+  expect(site.queryByRole("status")).not.toBeInTheDocument();
+  end();
+  await waitFor(() => {
+    expect(media.getByRole("status")).toHaveTextContent("Checked just now");
+  });
+
+  // A check of another app: the text moves to that app.
+  await user.click(site.getByRole("button", { name: "Check now: site" }));
+  expect(await site.findByRole("status")).toHaveTextContent("Checking…");
+  expect(media.queryByRole("status")).not.toBeInTheDocument();
+  end();
+  await waitFor(() => {
+    expect(site.getByRole("status")).toHaveTextContent("Checked just now");
+  });
+});
+
+test("a failed check of an app shows its error and no result", async () => {
+  answerApps();
+  server.use(
+    http.post("*/api/checks", () =>
+      HttpResponse.json({ error: "Conflict", detail: "A check is running" }, { status: 409 }),
+    ),
+  );
+  const user = userEvent.setup();
+  renderRoute("/apps");
+  const media = await app("media");
+
+  await user.click(media.getByRole("button", { name: "Check now: media" }));
+
+  expect(await media.findByRole("alert")).toHaveTextContent("A check is running");
+  expect(media.queryByRole("status")).not.toBeInTheDocument();
 });

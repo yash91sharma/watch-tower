@@ -99,6 +99,16 @@ test("the app list shows an unhealthy container, in its row and in the group hea
   expect(within(site.getByRole("row", { name: /^web/ })).queryByText("healthy")).not.toBeInTheDocument();
 });
 
+test("a group header of the app list shows the number of exited containers", async () => {
+  server.use(
+    http.get("*/api/metrics/overview", () => HttpResponse.json(overview({ groups: [groupUsage({ exited_label: "1 exited" })] }))),
+  );
+  renderRoute("/");
+
+  const site = within(await screen.findByRole("region", { name: "site" }));
+  expect(site.getByText("1 exited")).toBeInTheDocument();
+});
+
 function answerGroups() {
   server.use(
     http.get("*/api/metrics/overview", () =>

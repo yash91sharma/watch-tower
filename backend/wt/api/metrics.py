@@ -14,7 +14,12 @@ from sqlmodel import Session
 
 from wt import clock
 from wt.alerts.store import active_alerts
-from wt.api.containers import Health, container_health, unhealthy_label
+from wt.api.containers import (
+    Health,
+    container_health,
+    exited_label,
+    unhealthy_label,
+)
 from wt.api.deps import Ctx, get_live
 from wt.db.models import AlertKind, AlertTrigger, ResourceAlert, Severity
 from wt.docker.inventory import LiveGroup
@@ -104,6 +109,8 @@ class GroupUsage(BaseModel):
     mem_label: str
     # The number of unhealthy containers, for example "1 unhealthy". None: no such container.
     unhealthy_label: str | None = None
+    # The number of exited containers, for example "1 exited". None: no such container.
+    exited_label: str | None = None
     containers: list[ContainerUsage]
 
 
@@ -256,6 +263,7 @@ def _group_usage(
             cpu_label=cpu_label(cpu, cores_used(cpu, cores)),
             mem_label=bytes_label(mem),
             unhealthy_label=unhealthy_label(item.health for item in containers),
+            exited_label=exited_label(item.state for item in containers),
             containers=containers,
         ),
     )

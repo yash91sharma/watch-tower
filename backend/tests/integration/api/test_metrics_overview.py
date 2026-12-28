@@ -174,6 +174,11 @@ async def test_the_health_of_the_containers_and_groups(
         "1 unhealthy",
         None,
     ]
+    assert [group["exited_label"] for group in (data, site, other)] == [
+        "1 exited",
+        None,
+        None,
+    ]
 
 
 async def test_the_vm_values(user_client: httpx.AsyncClient, ctx: AppContext) -> None:

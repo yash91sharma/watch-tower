@@ -65,6 +65,8 @@ test("the Check now button of one app runs a check", async ({ page }) => {
   await button.click();
 
   await expect(button).toBeEnabled({ timeout: 60_000 });
+  // The app says that its check ended.
+  await expect(page.getByRole("region", { name: "wt_test_e2e", exact: true }).getByRole("status")).toHaveText(/^Checked /);
   // A check of one app keeps the time of the last full check.
   await expect(page.getByText(/^Last check: /)).toHaveText(before ?? "");
 });

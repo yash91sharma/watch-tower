@@ -210,6 +210,49 @@ async def test_group_unhealthy_label(
     assert labels == {"data": "1 unhealthy", "site": None, "Other": None}
 
 
+async def test_group_update_label(
+    ctx: AppContext, user_client: httpx.AsyncClient
+) -> None:
+    async def labels() -> dict[str, str | None]:
+        return {
+            group["label"]: group["update_label"]
+            for group in await get_groups(user_client)
+        }
+
+    assert await labels() == {"data": None, "site": "1 critical update", "Other": None}
+
+    with Session(ctx.engine) as session:
+        update = session.exec(select(Update)).one()
+        update.severity = Severity.NORMAL
+        session.add(update)
+        session.commit()
+    assert (await labels())["site"] == "1 update"
+
+    await ctx.inventory.update(
+        info(
+            "web2",
+            "nginx:1.26",
+            "site",
+            **{SOURCE: "https://github.com/nginx/nginx"},
+        )
+    )
+    assert (await labels())["site"] == "2 updates"
+
+
+async def test_group_exited_label(
+    ctx: AppContext, user_client: httpx.AsyncClient
+) -> None:
+    await ctx.inventory.update(
+        make_info("job", "busybox:latest", project="data", state="exited")
+    )
+
+    labels = {
+        group["label"]: group["exited_label"] for group in await get_groups(user_client)
+    }
+
+    assert labels == {"data": "1 exited", "site": None, "Other": None}
+
+
 async def test_no_latest_url_without_a_latest_version(
     ctx: AppContext, user_client: httpx.AsyncClient
 ) -> None:

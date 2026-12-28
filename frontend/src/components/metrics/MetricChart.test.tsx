@@ -191,6 +191,28 @@ test("stacked chart computes cumulative bands, raw hover values, and renders not
   expect(s1Val(noPlot, null, 1, null)).toBe("-");
 });
 
+test("a stacked chart has only areas: the line of a series with only zeros would cover the series below it", () => {
+  if (!cpu) throw new Error("no chart");
+  document.documentElement.style.setProperty("--series-1", "#2a78d6");
+  document.documentElement.style.setProperty("--series-2", "#eb6834");
+  const series = [
+    { key: "2xx", label: "2xx", values: [10, 12] },
+    { key: "5xx", label: "5xx", values: [0, 0] },
+  ];
+
+  render(<MetricChart chart={{ ...cpu, series, stacked: true }} times={[1, 2]} ranges={ranges} />);
+  render(<MetricChart chart={{ ...cpu, series, stacked: false }} times={[1, 2]} ranges={ranges} />);
+
+  const widths = plots.map((plot) => plot.options.series.slice(1).map((item) => item.width));
+  expect(widths).toEqual([
+    [0, 0],
+    [2, 2],
+  ]);
+  // With no line, the area has a strong color (60%).
+  expect(plots[0]?.options.series[1]?.fill).toBe("#2a78d699");
+  expect(plots[0]?.options.bands?.[0]?.fill).toBe("#eb683499");
+});
+
 test("history charts view toggle switches between Total and By app", async () => {
   if (!cpu) throw new Error("no chart");
   const user = userEvent.setup();

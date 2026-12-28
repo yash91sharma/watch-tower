@@ -5139,6 +5139,17 @@
             ],
             "title": "Update"
           },
+          "update_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update Label"
+          },
           "unhealthy_label": {
             "anyOf": [
               {
@@ -5149,6 +5160,17 @@
               }
             ],
             "title": "Unhealthy Label"
+          },
+          "exited_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exited Label"
           },
           "containers": {
             "items": {
@@ -5191,6 +5213,17 @@
               }
             ],
             "title": "Unhealthy Label"
+          },
+          "exited_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exited Label"
           },
           "containers": {
             "items": {

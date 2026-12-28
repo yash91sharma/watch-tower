@@ -1476,8 +1476,12 @@ export interface components {
              * @enum {string}
              */
             update: "none" | "update" | "critical";
+            /** Update Label */
+            update_label?: string | null;
             /** Unhealthy Label */
             unhealthy_label?: string | null;
+            /** Exited Label */
+            exited_label?: string | null;
             /** Containers */
             containers: components["schemas"]["ContainerOut"][];
         };
@@ -1494,6 +1498,8 @@ export interface components {
             mem_label: string;
             /** Unhealthy Label */
             unhealthy_label?: string | null;
+            /** Exited Label */
+            exited_label?: string | null;
             /** Containers */
             containers: components["schemas"]["ContainerUsage"][];
         };

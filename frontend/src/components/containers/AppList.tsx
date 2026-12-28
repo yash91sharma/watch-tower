@@ -113,6 +113,7 @@ function GroupCard({
       onToggle={onToggle}
       sums={group}
       unhealthy={group.unhealthy_label}
+      exited={group.exited_label}
       headingLevel={3}
       actions={
         <Link

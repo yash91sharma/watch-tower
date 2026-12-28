@@ -6,9 +6,9 @@ import { axisSize, BYTE_STEPS, formatTick, formatTicks, seriesColorVar } from "@
 
 export const CHART_HEIGHT = 160;
 
-/** The color of the area under a line: the line color at 30%. */
+/** The color of the area of a stacked series: its color at 60%. */
 function fillAlpha(hex: string): string {
-  return hex.startsWith("#") && hex.length === 7 ? `${hex}4d` : hex;
+  return hex.startsWith("#") && hex.length === 7 ? `${hex}99` : hex;
 }
 
 /** Each series on top of the series before it. A gap keeps the height of the series below. */
@@ -93,7 +93,9 @@ export function chartOptions(chart: Chart, width: number, draw?: (plot: uPlot) =
           label: series.label,
           stroke,
           fill: stacked && index === 0 ? fillAlpha(stroke) : undefined,
-          width: stacked ? 1.5 : 2,
+          // Stacked: only areas. The line of a series with only zeros is on the top of the series
+          // below it, so an app with no errors would look like it has only errors.
+          width: stacked ? 0 : 2,
           points: { show: false },
           value: (_: uPlot, value: number | null, _seriesIdx: number, dataIdx: number | null) => {
             const shown = stacked ? (dataIdx === null ? null : (series.values[dataIdx] ?? null)) : value;

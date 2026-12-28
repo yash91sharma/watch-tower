@@ -53,6 +53,19 @@ test("the header shows the number of unhealthy containers, also when the group i
   expect(screen.getByText("1 unhealthy")).toHaveAttribute("data-variant", "destructive");
 });
 
+test("the header says which updates the group has, and how many containers exited", () => {
+  const { rerender } = render(group({ open: false, update: "critical", updateLabel: "1 critical update", exited: "1 exited" }));
+
+  expect(screen.getByText("1 critical update")).toHaveAttribute("data-variant", "destructive");
+  // Not red: a container can exit because its job is done.
+  expect(screen.getByText("1 exited")).toHaveAttribute("data-variant", "outline");
+
+  rerender(group({ open: false, update: "update", updateLabel: "2 updates" }));
+
+  expect(screen.getByText("2 updates")).toHaveAttribute("data-variant", "info");
+  expect(screen.queryByText(/exited/)).not.toBeInTheDocument();
+});
+
 test("the heading level and the update tint come from the page", () => {
   const { rerender } = render(group({ headingLevel: 3 }));
   expect(screen.getByRole("heading", { level: 3, name: "media" })).toBeInTheDocument();

@@ -129,8 +129,11 @@ class GroupOut(BaseModel):
     project: str | None
     label: str
     update: UpdateLevel
-    # See unhealthy_label. The group header shows it, also when the group is closed.
+    # See update_label, unhealthy_label and exited_label. The group header shows them, also
+    # when the group is closed.
+    update_label: str | None = None
     unhealthy_label: str | None = None
+    exited_label: str | None = None
     containers: list[ContainerOut]
 
 
@@ -142,10 +145,26 @@ def update_level(containers: list[ContainerOut]) -> UpdateLevel:
     return "none"
 
 
+def update_label(containers: list[ContainerOut]) -> str | None:
+    """The updates of the highest level, for example "1 critical update" or "2 updates"."""
+    critical = sum(item.severity is Severity.CRITICAL for item in containers)
+    count = critical or sum(item.status is Status.UPDATE for item in containers)
+    if not count:
+        return None
+    noun = "critical update" if critical else "update"
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
 def unhealthy_label(healths: Iterable[Health]) -> str | None:
     """The number of unhealthy containers of a group, for example "1 unhealthy"."""
     count = sum(health == "unhealthy" for health in healths)
     return f"{count} unhealthy" if count else None
+
+
+def exited_label(states: Iterable[str]) -> str | None:
+    """The number of exited containers of a group, for example "1 exited"."""
+    count = sum(state == "exited" for state in states)
+    return f"{count} exited" if count else None
 
 
 def container_health(
@@ -246,7 +265,9 @@ def list_containers(ctx: Ctx) -> list[GroupOut]:
                     project=group.project,
                     label=group.label,
                     update=update_level(containers),
+                    update_label=update_label(containers),
                     unhealthy_label=unhealthy_label(item.health for item in containers),
+                    exited_label=exited_label(item.state for item in containers),
                     containers=containers,
                 )
             )
