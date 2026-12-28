@@ -224,7 +224,10 @@ def _list_containers_sync(ctx: AppContext, args: ListContainersArgs) -> dict[str
     for item in found:
         out = item.out
         usage = container_usage(
-            out.name, out.state, ctx.sampler.containers.get(out.name)
+            out.name,
+            out.state,
+            (out.health, out.health_label),
+            ctx.sampler.containers.get(out.name),
         )
         items.append(
             {
@@ -256,7 +259,9 @@ def _container_detail_sync(
         )
         events = recent_events(session, row)
     values = ctx.sampler.containers.get(row.name)
-    usage = container_usage(row.name, live.state, values)
+    usage = container_usage(
+        row.name, live.state, (out.health, out.health_label), values
+    )
     metrics = {
         "cpu": usage.cpu_label,
         "memory": usage.mem_label,

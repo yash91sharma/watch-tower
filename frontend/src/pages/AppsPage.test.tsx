@@ -29,6 +29,17 @@ test("groups show in API order with their containers", async () => {
   expect(within(media).getByRole("link", { name: "plex" })).toHaveAttribute("href", "/containers/plex");
 });
 
+test("a closed group shows the number of its unhealthy containers", async () => {
+  const user = userEvent.setup();
+  const plex = container({ name: "plex", health: "unhealthy", health_label: "unhealthy" });
+  answer([{ project: "media", label: "media", update: "none", unhealthy_label: "1 unhealthy", containers: [plex] }]);
+  renderRoute("/apps");
+
+  await user.click(await screen.findByRole("button", { name: "media" }));
+
+  expect(screen.getByText("1 unhealthy")).toBeVisible();
+});
+
 test("a click on the group name collapses and expands the group", async () => {
   const user = userEvent.setup();
   answer([{ project: "media", label: "media", update: "none", containers: [container({ name: "plex" }), container({ name: "sonarr" })] }]);

@@ -6,6 +6,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
 import { clearMcpTokensAfterAll, logIn, useSession } from "../../helpers/admin";
+import { answerDialog } from "../../helpers/dialog";
 import { expandSettings } from "../../helpers/settings";
 import { BASE_URL, clearMcpTokens, docker, restartWt, WT } from "../../helpers/stack";
 
@@ -371,11 +372,13 @@ test("full MCP CUJs across Settings UI, Traefik HTTPS, internal Docker net, and 
     await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
 
     await mcpSection.getByRole("button", { name: "Remove Open WebUI Home" }).click();
+    await answerDialog(page, "Remove");
     await expect(mcpSection.getByText("Open WebUI Home")).toHaveCount(0);
     expect((await mcpPost(httpsClient, homeSecret, "ping")).status()).toBe(401);
     expect((await mcpPost(httpsClient, cloudSecret, "ping")).status()).toBe(200);
 
     await mcpSection.getByRole("button", { name: "Remove Cloud Agent" }).click();
+    await answerDialog(page, "Remove");
     await expect(mcpSection.getByText(/No MCP tokens yet/)).toBeVisible();
 
     // 5 bad MCP Bearer tokens trigger 429 on /mcp while leaving WT web API unblocked.

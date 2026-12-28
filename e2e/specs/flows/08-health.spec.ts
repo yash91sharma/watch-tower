@@ -32,6 +32,12 @@ test("unhealthy and the recovery send one message each", async ({ page }) => {
   await expect.poll(titles, { timeout: 30_000 }).toContain("wt_test_e2e_unhealthy is unhealthy");
   await page.goto("/containers/wt_test_e2e_unhealthy");
   await expect(page.getByText("unhealthy", { exact: true })).toBeVisible();
+  // The home page shows it too, in the row and in the header of the group.
+  await page.goto("/");
+  const group = page.getByRole("region", { name: "wt_test_e2e", exact: true });
+  await expect(group.getByRole("row", { name: /wt_test_e2e_unhealthy/ }).getByText("unhealthy", { exact: true })).toBeVisible();
+  await expect(group.getByText("1 unhealthy")).toBeVisible();
+  await page.goto("/containers/wt_test_e2e_unhealthy");
 
   docker("exec", "wt_test_e2e_unhealthy", "touch", "/tmp/ok");
   await expect.poll(titles, { timeout: 30_000 }).toContain("wt_test_e2e_unhealthy is healthy again");

@@ -12,8 +12,11 @@ const COMPOSITION_END_MS = 50;
 
 export type LogSearchState = ReturnType<typeof useLogSearch>;
 
-/** The records with the query, and the current match. */
-export function useLogSearch(groups: LogGroup[]) {
+/**
+ * The records with the query, and the current match. `newestFirst` (the live log): a search starts
+ * at the newest match and Enter goes to the older ones. Else it starts at the first match.
+ */
+export function useLogSearch(groups: LogGroup[], newestFirst: boolean) {
   const [query, setQuery] = useState("");
   // The line id of the current match. The position changes when older lines come or old lines go.
   const [matchId, setMatchId] = useState<number | null>(null);
@@ -29,9 +32,10 @@ export function useLogSearch(groups: LogGroup[]) {
     /** The position of the current match. */
     current,
     currentId: matches[current]?.line.id ?? null,
+    newestFirst,
     search: (value: string) => {
       setQuery(value);
-      setMatchId(matchingGroups(groups, value)[0]?.line.id ?? null);
+      setMatchId(matchingGroups(groups, value).at(newestFirst ? -1 : 0)?.line.id ?? null);
     },
     /** Go to the next (1) or the previous (-1) match. After the last match comes the first. */
     move: (step: 1 | -1) => {
@@ -40,8 +44,8 @@ export function useLogSearch(groups: LogGroup[]) {
   };
 }
 
-/** Keys in the input: Enter = next match, Shift+Enter = previous match, Escape = clear. */
-export function LogSearch({ state: { query, matches, current, search, move } }: { state: LogSearchState }) {
+/** Keys in the input: Enter = the next match (live log: the previous one), Shift+Enter = the other way, Escape = clear. */
+export function LogSearch({ state: { query, matches, current, newestFirst, search, move } }: { state: LogSearchState }) {
   const compositionEndAt = useRef<number | null>(null);
 
   function onKeyDown(event: KeyboardEvent) {
@@ -52,7 +56,7 @@ export function LogSearch({ state: { query, matches, current, search, move } }: 
       event.preventDefault();
       const justComposed =
         compositionEndAt.current !== null && Math.abs(event.timeStamp - compositionEndAt.current) < COMPOSITION_END_MS;
-      if (!event.nativeEvent.isComposing && !justComposed) move(event.shiftKey ? -1 : 1);
+      if (!event.nativeEvent.isComposing && !justComposed) move(event.shiftKey === newestFirst ? 1 : -1);
     }
   }
 
@@ -81,7 +85,7 @@ export function LogSearch({ state: { query, matches, current, search, move } }: 
         size="icon-sm"
         variant="outline"
         aria-label="Previous match"
-        title="Previous match (Shift+Enter)"
+        title={`Previous match (${newestFirst ? "Enter" : "Shift+Enter"})`}
         disabled={matches.length === 0}
         onClick={() => {
           move(-1);
@@ -93,7 +97,7 @@ export function LogSearch({ state: { query, matches, current, search, move } }: 
         size="icon-sm"
         variant="outline"
         aria-label="Next match"
-        title="Next match (Enter)"
+        title={`Next match (${newestFirst ? "Shift+Enter" : "Enter"})`}
         disabled={matches.length === 0}
         onClick={() => {
           move(1);

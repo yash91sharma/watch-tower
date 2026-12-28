@@ -219,6 +219,7 @@ function TokenRow({ item, saving, removing, onAllowLogsChange, onRemove }: Token
         </label>
       }
       removing={removing}
+      removeEffect="Clients with this token stop working. WT cannot show the token again."
       onRemove={onRemove}
     />
   );

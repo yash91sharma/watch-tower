@@ -199,6 +199,17 @@ async def test_group_update_level(
     assert levels["site"] == "update"
 
 
+async def test_group_unhealthy_label(
+    ctx: AppContext, user_client: httpx.AsyncClient
+) -> None:
+    labels = {
+        group["label"]: group["unhealthy_label"]
+        for group in await get_groups(user_client)
+    }
+
+    assert labels == {"data": "1 unhealthy", "site": None, "Other": None}
+
+
 async def test_no_latest_url_without_a_latest_version(
     ctx: AppContext, user_client: httpx.AsyncClient
 ) -> None:

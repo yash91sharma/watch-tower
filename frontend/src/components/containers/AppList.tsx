@@ -7,7 +7,7 @@ import { Link } from "react-router";
 import { sparklinesQuery } from "@/api/queries";
 import type { GroupUsage, Overview, OverviewSort, SparklineData } from "@/api/types";
 import { AppGroup } from "@/components/containers/AppGroup";
-import { StateLabel } from "@/components/containers/badges";
+import { HealthBadge, StateLabel } from "@/components/containers/badges";
 import { NoContainers } from "@/components/containers/NoContainers";
 import { UsageCell } from "@/components/metrics/Usage";
 import { buttonClass } from "@/components/ui/button";
@@ -106,6 +106,7 @@ function GroupCard({
       open={open}
       onToggle={onToggle}
       sums={group}
+      unhealthy={group.unhealthy_label}
       headingLevel={3}
       actions={
         <Link
@@ -138,7 +139,11 @@ function GroupCard({
                 </Link>
               </TableCell>
               <TableCell>
-                <StateLabel state={item.state} />
+                <div className="flex flex-col items-start gap-1">
+                  <StateLabel state={item.state} />
+                  {/* Only a problem shows here. The Apps page shows the health of each container. */}
+                  {item.health === "unhealthy" && <HealthBadge health={item.health} label={item.health_label} />}
+                </div>
               </TableCell>
               <TableCell>
                 <UsageCell label={item.cpu_label} values={lines?.[item.name]?.cpu} title={`CPU of ${item.name}, last hour`} />

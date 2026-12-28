@@ -1,6 +1,6 @@
 """Containers API: the list, the detail and the release source."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Literal
 
@@ -129,6 +129,8 @@ class GroupOut(BaseModel):
     project: str | None
     label: str
     update: UpdateLevel
+    # See unhealthy_label. The group header shows it, also when the group is closed.
+    unhealthy_label: str | None = None
     containers: list[ContainerOut]
 
 
@@ -140,7 +142,15 @@ def update_level(containers: list[ContainerOut]) -> UpdateLevel:
     return "none"
 
 
-def _health(live: LiveContainer, uptime: UptimeCheck | None) -> tuple[Health, str]:
+def unhealthy_label(healths: Iterable[Health]) -> str | None:
+    """The number of unhealthy containers of a group, for example "1 unhealthy"."""
+    count = sum(health == "unhealthy" for health in healths)
+    return f"{count} unhealthy" if count else None
+
+
+def container_health(
+    live: LiveContainer, uptime: UptimeCheck | None
+) -> tuple[Health, str]:
     """The health and its text. The uptime check, if there is one, wins.
 
     Docker keeps the last health of a stopped container, so only a running one has one.
@@ -164,7 +174,7 @@ def container_out(
     current update.
     """
     status = container_status(row.tag, row.release_source, cache)
-    health, label = _health(live, uptime)
+    health, label = container_health(live, uptime)
     known = status in (Status.UPDATE, Status.UP_TO_DATE)
     latest = cache.latest_tag if cache and known else None
     severity = update.severity if update else None
@@ -236,6 +246,7 @@ def list_containers(ctx: Ctx) -> list[GroupOut]:
                     project=group.project,
                     label=group.label,
                     update=update_level(containers),
+                    unhealthy_label=unhealthy_label(item.health for item in containers),
                     containers=containers,
                 )
             )

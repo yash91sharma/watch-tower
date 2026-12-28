@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, expect, test, vi } from "vitest";
 
 import type { McpTokenItem } from "@/api/types";
+import { answerDialog } from "@/test/confirm";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
 import { openSettingsSections } from "@/test/settings";
@@ -100,7 +101,15 @@ test("creates a token, shows the secret once, copies it, toggles logs, and remov
   expect(await section.findByText("Logs allowed")).toBeInTheDocument();
   expect(section.getByText(/Last used/)).toBeInTheDocument();
 
+  // Cancel keeps the token.
   await user.click(section.getByRole("button", { name: "Remove Open WebUI Home" }));
+  expect(await screen.findByText(/^Clients with this token stop working\./)).toBeInTheDocument();
+  await answerDialog(user, "Remove Open WebUI Home?", "Cancel");
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(section.getByText("Open WebUI Home")).toBeInTheDocument();
+
+  await user.click(section.getByRole("button", { name: "Remove Open WebUI Home" }));
+  await answerDialog(user, "Remove Open WebUI Home?", "Remove");
   expect(await section.findByText(/No MCP tokens yet/)).toBeInTheDocument();
 });
 

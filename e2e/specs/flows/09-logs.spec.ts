@@ -44,7 +44,8 @@ test("the legend hides a level and shows it again", async ({ page }) => {
 test("search marks the matches, counts them and can show only them", async ({ page }) => {
   await page.getByLabel("Search").fill("ERROR LINE");
 
-  await expect(page.getByText(/^\d+ of \d+$/)).toBeVisible();
+  // The live log starts at the newest match, not at the first one.
+  await expect(page.getByText(/^(?!1 of)\d+ of \d+$/)).toBeVisible();
   await expect(page.getByRole("log").locator("mark").first()).toHaveText("error line");
 
   await page.getByRole("button", { name: "Only matches" }).click();
@@ -54,8 +55,9 @@ test("search marks the matches, counts them and can show only them", async ({ pa
 });
 
 test("a stack trace is one closed row, and a click on a row shows its details", async ({ page }) => {
-  // A search pauses the log, so that the rows stay in their place.
-  await page.getByLabel("Search").fill("tick");
+  // A search pauses the log, so that the rows stay in their place. The text is not in the stack
+  // traces: a search opens the trace of its current match.
+  await page.getByLabel("Search").fill("is slow");
   await page.getByRole("button", { name: "2 more lines" }).last().click();
   await expect(page.locator('[data-part="more"]')).toContainText("at run (/app/job.js:41:7)");
 

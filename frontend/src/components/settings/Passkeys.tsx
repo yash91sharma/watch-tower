@@ -156,6 +156,7 @@ function PasskeysBody({ state, supported }: { state: PasskeyState; supported: bo
                 lastUsed={item.last_used}
                 meta={item.backed_up && <Badge variant="success">Synced</Badge>}
                 removing={remove.isPending}
+                removeEffect="You cannot log in with this passkey after that. The password and the TOTP code still work."
                 onRemove={() => {
                   clearFeedback();
                   remove.mutate(item);

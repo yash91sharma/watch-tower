@@ -8,6 +8,7 @@ import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 
 import { NotificationBell } from "@/components/shell/NotificationBell";
+import { answerDialog } from "@/test/confirm";
 import { notificationsOut } from "@/test/fixtures";
 import { server } from "@/test/server";
 
@@ -98,7 +99,14 @@ describe("NotificationBell", () => {
       expect(deleted).toEqual([1]);
     });
 
+    // Cancel keeps the notifications and the open list.
     await user.click(screen.getByRole("button", { name: "Clear all" }));
+    await answerDialog(user, "Clear all notifications?", "Cancel");
+    expect(clearedAll).toBe(false);
+    expect(screen.getByText("Update: web 1.0 -> 1.1")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+    await answerDialog(user, "Clear all notifications?", "Clear all");
     await waitFor(() => {
       expect(clearedAll).toBe(true);
     });

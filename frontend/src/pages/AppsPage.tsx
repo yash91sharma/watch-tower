@@ -51,6 +51,7 @@ export function AppsPage() {
           }}
           sums={usage.group(group.label)}
           update={group.update}
+          unhealthy={group.unhealthy_label}
           focus={group.label === focus}
         >
           {/* In the body, so that the header stays one clear tap target. */}

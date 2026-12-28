@@ -1353,6 +1353,13 @@ export interface components {
             name: string;
             /** State */
             state: string;
+            /**
+             * Health
+             * @enum {string}
+             */
+            health: "healthy" | "unhealthy" | "starting" | "none";
+            /** Health Label */
+            health_label: string;
             /** Cpu Label */
             cpu_label: string;
             /** Mem Label */
@@ -1469,6 +1476,8 @@ export interface components {
              * @enum {string}
              */
             update: "none" | "update" | "critical";
+            /** Unhealthy Label */
+            unhealthy_label?: string | null;
             /** Containers */
             containers: components["schemas"]["ContainerOut"][];
         };
@@ -1483,6 +1492,8 @@ export interface components {
             cpu_label: string;
             /** Mem Label */
             mem_label: string;
+            /** Unhealthy Label */
+            unhealthy_label?: string | null;
             /** Containers */
             containers: components["schemas"]["ContainerUsage"][];
         };

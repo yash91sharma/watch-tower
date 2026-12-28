@@ -14,10 +14,12 @@ from sqlmodel import Session
 
 from wt import clock
 from wt.alerts.store import active_alerts
+from wt.api.containers import Health, container_health, unhealthy_label
 from wt.api.deps import Ctx, get_live
 from wt.db.models import AlertKind, AlertTrigger, ResourceAlert, Severity
 from wt.docker.inventory import LiveGroup
 from wt.docker.parse import container_path
+from wt.health.monitor import HealthMonitor
 from wt.metrics.breakdown import BreakdownOut, build_breakdown, vm_history_by_app
 from wt.metrics.calc import ContainerValues, cores_used, percent, total
 from wt.metrics.history import (
@@ -82,6 +84,9 @@ class ContainerUsage(BaseModel):
 
     name: str
     state: str
+    health: Health
+    # The health text for the UI.
+    health_label: str
     cpu_label: str
     # Used of the limit, for example "18.4 MiB / 7.8 GiB".
     mem_label: str
@@ -97,6 +102,8 @@ class GroupUsage(BaseModel):
     label: str
     cpu_label: str
     mem_label: str
+    # The number of unhealthy containers, for example "1 unhealthy". None: no such container.
+    unhealthy_label: str | None = None
     containers: list[ContainerUsage]
 
 
@@ -159,12 +166,15 @@ def vm_out(sampler: Sampler) -> VmOut | None:
 
 
 def container_usage(
-    name: str, state: str, values: ContainerValues | None
+    name: str, state: str, health: tuple[Health, str], values: ContainerValues | None
 ) -> ContainerUsage:
+    """The current values of a container. `health`: see container_health."""
     if values is None:
         return ContainerUsage(
             name=name,
             state=state,
+            health=health[0],
+            health_label=health[1],
             cpu_label="-",
             mem_label="-",
             mem_used_label="-",
@@ -175,6 +185,8 @@ def container_usage(
     return ContainerUsage(
         name=name,
         state=state,
+        health=health[0],
+        health_label=health[1],
         cpu_label=cpu_label(cpu, cores_used(cpu, values.cpus)),
         mem_label=used_of_label(values.mem_used, values.mem_limit),
         mem_used_label=bytes_label(values.mem_used),
@@ -210,7 +222,11 @@ def _sort_value(item: ContainerValues | None, sort: OverviewSort) -> float:
 
 
 def _group_usage(
-    group: LiveGroup, sampler: Sampler, cores: int, sort: OverviewSort
+    group: LiveGroup,
+    sampler: Sampler,
+    monitor: HealthMonitor,
+    cores: int,
+    sort: OverviewSort,
 ) -> tuple[float, GroupUsage]:
     """The group with its containers. Returns `(sort_key, GroupUsage)`."""
     pairs = [(live, sampler.containers.get(live.name)) for _, live in group.members]
@@ -219,6 +235,15 @@ def _group_usage(
     values = [item for _, item in pairs if item is not None]
     cpu = total(item.cpu_percent for item in values)
     mem = total(item.mem_used for item in values)
+    containers = [
+        container_usage(
+            live.name,
+            live.state,
+            container_health(live, monitor.uptime_status(live.name)),
+            item,
+        )
+        for live, item in pairs
+    ]
     group_key = -1.0
     if sort == "cpu":
         group_key = -1.0 if cpu is None else cpu
@@ -230,9 +255,8 @@ def _group_usage(
             label=group.label,
             cpu_label=cpu_label(cpu, cores_used(cpu, cores)),
             mem_label=bytes_label(mem),
-            containers=[
-                container_usage(live.name, live.state, item) for live, item in pairs
-            ],
+            unhealthy_label=unhealthy_label(item.health for item in containers),
+            containers=containers,
         ),
     )
 
@@ -252,7 +276,7 @@ def get_overview(ctx: Ctx, sort: OverviewSort = "name") -> OverviewOut:
     breakdown.requests, breakdown.errors = requests, errors
     apps = sum(group.app_count for group in groups)
     states = [live.state for group in groups for _, live in group.members]
-    built = [_group_usage(group, sampler, cores, sort) for group in groups]
+    built = [_group_usage(group, sampler, ctx.health, cores, sort) for group in groups]
     if sort != "name":
         built.sort(key=lambda pair: (-pair[0], pair[1].label))
     return OverviewOut(

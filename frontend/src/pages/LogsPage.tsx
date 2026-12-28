@@ -38,7 +38,7 @@ export function LogsPage() {
   const groups = useMemo(() => allGroups.filter(({ line }) => !hidden.has(line.group)), [allGroups, hidden]);
   // The container: its API error (for example "No container") says why the log stops.
   const { error: containerError } = useQuery(containerQuery(name));
-  const search = useLogSearch(groups);
+  const search = useLogSearch(groups, range === null);
   const [onlyMatches, setOnlyMatches] = useState(false);
   const download = useDownload(`/api/containers/${encodeURIComponent(name)}/logs.txt`, `${name}.log`);
 
@@ -63,7 +63,7 @@ export function LogsPage() {
       <div role="toolbar" aria-label="Log controls" className="flex flex-wrap items-center gap-2 text-sm">
         <LogSearch state={search} />
         <span aria-hidden className="mx-1 h-5 w-px bg-border max-sm:hidden" />
-        <Toggle label="Only matches" pressed={onlyMatches} onChange={setOnlyMatches} />
+        <Toggle label="Only matches" pressed={onlyMatches} disabled={!search.query} onChange={setOnlyMatches} />
         <Button
           type="button"
           size="sm"
@@ -104,12 +104,23 @@ export function LogsPage() {
 }
 
 /** An on/off button. It has the filled look when it is on. */
-function Toggle({ label, pressed, onChange }: { label: string; pressed: boolean; onChange: (pressed: boolean) => void }) {
+function Toggle({
+  label,
+  pressed,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  pressed: boolean;
+  disabled: boolean;
+  onChange: (pressed: boolean) => void;
+}) {
   return (
     <Button
       size="sm"
       variant={pressed ? "secondary" : "outline"}
       aria-pressed={pressed}
+      disabled={disabled}
       className="aria-pressed:border-primary/40"
       onClick={() => {
         onChange(!pressed);

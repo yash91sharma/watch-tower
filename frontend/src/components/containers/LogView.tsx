@@ -1,5 +1,5 @@
 // A virtual list of log records. Follow mode keeps the end in view. Scroll up or Pause stops it.
-// Search: the matches of the query are marked, and the current match is shown.
+// Search: the matches of the query are marked, and the current match is shown. The search pauses follow until it ends.
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
@@ -67,12 +67,16 @@ export function LogView({
   const lastTop = useRef(0);
   // null: follow. Else the id of the last record when the view paused, to count the new ones.
   const [pausedAfter, setPausedAfter] = useState<number | null>(null);
+  // The search paused follow, not the user: follow starts again when the search ends.
+  const pausedBySearch = useRef(false);
   // The stack traces ("trace-1") and details ("details-1") that the user opened (true) or closed (false).
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const follow = pausedAfter === null;
   function setFollow(on: boolean) {
-    if (on) setPausedAfter(null);
-    else if (follow) setPausedAfter(groups.at(-1)?.line.id ?? -1);
+    if (on) {
+      pausedBySearch.current = false;
+      setPausedAfter(null);
+    } else if (follow) setPausedAfter(groups.at(-1)?.line.id ?? -1);
   }
   const newRecords = pausedAfter === null ? 0 : countAfter(groups, pausedAfter);
   // The oldest record is the first one.
@@ -103,12 +107,20 @@ export function LogView({
   const showRecord = useEffectEvent((id: number) => {
     const index = groups.findIndex((group) => group.line.id === id);
     if (index === -1) return;
+    if (follow && live) pausedBySearch.current = true;
     setFollow(false);
     virtualizer.scrollToIndex(index, { align: "center" });
   });
   useEffect(() => {
     if (currentId !== null) showRecord(currentId);
   }, [currentId]);
+
+  const endSearch = useEffectEvent(() => {
+    if (pausedBySearch.current) setFollow(true);
+  });
+  useEffect(() => {
+    if (query === "") endSearch();
+  }, [query]);
 
   function toggle(key: string, open: boolean) {
     // Pause: in follow mode, the next line moves the opened row away.
@@ -122,10 +134,11 @@ export function LogView({
     const top = element.scrollTop;
     const up = top < lastTop.current;
     lastTop.current = top;
-    // At the end: follow. The user scrolled up: pause. Not at the end, but not up: the rows
-    // became higher, so nothing changes.
-    if (top + element.clientHeight >= element.scrollHeight - ROW_HEIGHT / 2) setFollow(true);
-    else if (up) {
+    // At the end: follow, but not in a search, because new lines would move the match away. The user
+    // scrolled up: pause. Not at the end, but not up: the rows became higher, so nothing changes.
+    if (top + element.clientHeight >= element.scrollHeight - ROW_HEIGHT / 2) {
+      if (query === "") setFollow(true);
+    } else if (up) {
       setFollow(false);
       if (top < NEAR_START) onStart?.();
     }
@@ -194,6 +207,9 @@ export function LogView({
             );
           })}
         </div>
+        {/* In a search: half of the log height, so that also the newest match can go to the middle.
+            On a phone, the end of the log is below the screen. */}
+        {currentId !== null && !follow && <div data-part="search-space" className="h-[32svh]" />}
       </div>
     </div>
   );

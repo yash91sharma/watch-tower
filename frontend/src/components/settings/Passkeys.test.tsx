@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { PasskeyItem } from "@/api/types";
+import { answerDialog } from "@/test/confirm";
 import { FAKE_REG_CREDENTIAL, FAKE_REG_OPTIONS, stubBrowserPasskeys } from "@/test/passkeys";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
@@ -155,6 +156,7 @@ test("add, sync accepted credentials, cancel, error signal, and remove work end 
 
   // Remove deletes the passkey and syncs the empty list.
   await user.click(section.getByRole("button", { name: "Remove Pixel 10 Pro" }));
+  await answerDialog(user, "Remove Pixel 10 Pro?", "Remove");
   expect(await section.findByText("No passkeys saved.")).toBeInTheDocument();
   expect(signalUnknownCredential).not.toHaveBeenCalled();
 });
@@ -260,6 +262,7 @@ test("reauth-required 403 opens confirmation dialog and retries add and remove p
   // Expire step-up window and click Remove -> cancelling closes dialog without deleting.
   verified = false;
   await user.click(section.getByRole("button", { name: "Remove Pixel" }));
+  await answerDialog(user, "Remove Pixel?", "Remove");
   const cancelDialog = within(await screen.findByRole("dialog", { name: "Confirm your identity" }));
   await user.click(cancelDialog.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("dialog", { name: "Confirm your identity" })).not.toBeInTheDocument();
@@ -267,6 +270,7 @@ test("reauth-required 403 opens confirmation dialog and retries add and remove p
 
   // Try Remove again and confirm -> retries delete cleanly.
   await user.click(section.getByRole("button", { name: "Remove Pixel" }));
+  await answerDialog(user, "Remove Pixel?", "Remove");
   const removeDialog = within(await screen.findByRole("dialog", { name: "Confirm your identity" }));
   await user.type(removeDialog.getByLabelText("Password"), "a long admin password");
   await user.type(removeDialog.getByLabelText("TOTP code"), "123456");
@@ -348,6 +352,7 @@ test("after a passkey is added on this device, the add form is disabled until th
   expect(section.queryByRole("button", { name: "Add passkey" })).not.toBeInTheDocument();
 
   await user.click(section.getByRole("button", { name: "Remove Pixel 10 Pro" }));
+  await answerDialog(user, "Remove Pixel 10 Pro?", "Remove");
   expect(await section.findByRole("button", { name: "Add passkey" })).toBeEnabled();
   expect(section.getByLabelText("Passkey name")).toBeEnabled();
 });

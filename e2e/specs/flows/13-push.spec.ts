@@ -3,6 +3,7 @@
 import { expect, test } from "@playwright/test";
 
 import { clearPushAfterAll, useSession } from "../../helpers/admin";
+import { answerDialog } from "../../helpers/dialog";
 import { expandSettings } from "../../helpers/settings";
 import {
   BASE_URL,
@@ -79,6 +80,7 @@ test("enable and remove device in UI, send test, run script push paths and prune
   await expect(section.getByText("This device")).toBeVisible();
 
   await section.getByRole("button", { name: "Remove Pixel 10 Pro" }).click();
+  await answerDialog(page, "Remove");
   await expect(section.getByText("No devices subscribed.")).toBeVisible();
 
   await section.getByLabel("Device name").fill("Pixel 10 Pro");
@@ -151,6 +153,7 @@ test("enable and remove device in UI, send test, run script push paths and prune
   await inbox.getByRole("button", { name: "Clear notification Backup failed" }).click();
   await expect(inbox.getByText("Backup failed")).toHaveCount(0);
   await inbox.getByRole("button", { name: "Clear all" }).click();
+  await answerDialog(page, "Clear all");
   await expect(inbox.getByText("No notifications.")).toBeVisible();
   await page.keyboard.press("Escape");
 

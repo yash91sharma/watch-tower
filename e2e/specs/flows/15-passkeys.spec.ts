@@ -4,6 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 import { clearPasskeysAfterAll, useSession, withVirtualAuthenticator } from "../../helpers/admin";
+import { answerDialog } from "../../helpers/dialog";
 import { expandSettings } from "../../helpers/settings";
 import { clearPasskeys, docker, WT } from "../../helpers/stack";
 
@@ -55,6 +56,7 @@ test("register passkey, log in with one click, keep passkey across revoke-sessio
     // Settings now shows "Last used", and removing deletes the passkey.
     await expect(section.getByText(/Last used/)).toBeVisible();
     await section.getByRole("button", { name: "Remove Pixel 10 Pro" }).click();
+    await answerDialog(page, "Remove");
     await expect(section.getByText("No passkeys saved.")).toBeVisible();
   });
 });

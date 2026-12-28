@@ -50,11 +50,11 @@ test("the current match stays the same when older lines have matches too", async
   );
   const user = await openWithLines([{ text: "tick 1", time: "2026-11-02T06:00:00Z" }, "tick 2"]);
   await user.type(screen.getByLabelText("Search"), "tick");
-  expect(screen.getByText("1 of 2")).toBeInTheDocument();
+  expect(screen.getByText("2 of 2")).toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "Load older lines" }));
 
-  expect(await screen.findByText("2 of 3")).toBeInTheDocument();
+  expect(await screen.findByText("3 of 3")).toBeInTheDocument();
 });
 
 test("the page loads older lines above the first line", async () => {
@@ -143,23 +143,52 @@ test("search highlights the matches and gives the count, not case-sensitive", as
 
   await user.type(screen.getByLabelText("Search"), "get");
 
-  expect(screen.getByText("1 of 2")).toBeInTheDocument();
+  expect(screen.getByText("2 of 2")).toBeInTheDocument();
   const marks = within(screen.getByRole("log"))
     .getAllByText(/get/i, { selector: "mark" })
     .map((mark) => mark.textContent);
   expect(marks).toEqual(["GET", "get"]);
 });
 
-test("next and previous go through the matches", async () => {
-  const user = await openWithLines(["get 1", "x", "get 2"]);
+test("in the live log, a search starts at the newest match. Previous and next go through the matches", async () => {
+  const user = await openWithLines(["get 1", "x", "get 2", "get 3"]);
   await user.type(screen.getByLabelText("Search"), "get");
+  expect(screen.getByText("3 of 3")).toBeInTheDocument();
 
-  await user.click(screen.getByRole("button", { name: "Next match" }));
-  expect(screen.getByText("2 of 2")).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Next match" }));
-  expect(screen.getByText("1 of 2")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Previous match" }));
-  expect(screen.getByText("2 of 2")).toBeInTheDocument();
+  expect(screen.getByText("2 of 3")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Next match" }));
+  expect(screen.getByText("3 of 3")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Next match" }));
+  expect(screen.getByText("1 of 3")).toBeInTheDocument();
+});
+
+test("a search in the live log pauses it, and an empty search follows it again", async () => {
+  const user = await openWithLines(["get 1", "x"]);
+  const search = screen.getByLabelText("Search");
+
+  await user.type(search, "get");
+  expect(screen.getByRole("button", { name: "Follow" })).toBeInTheDocument();
+  await user.clear(search);
+
+  expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+});
+
+test("in a time window, a search starts at the first match, and Enter goes to the next one", async () => {
+  const user = userEvent.setup();
+  renderRoute("/containers/web/logs?since=2026-12-23T10:00:00Z&until=2026-12-23T10:10:00Z");
+  await waitFor(() => {
+    expect(logStream()).toBeDefined();
+  });
+  act(() => {
+    for (const text of ["get 1", "get 2", "get 3"]) logStream()?.emit("message", logLine({ text }));
+  });
+  await screen.findByText("get 3");
+
+  await user.type(screen.getByLabelText("Search"), "get");
+  expect(screen.getByText("1 of 3")).toBeInTheDocument();
+  await user.keyboard("{Enter}");
+  expect(screen.getByText("2 of 3")).toBeInTheDocument();
 });
 
 test("no match says so", async () => {
@@ -171,8 +200,9 @@ test("no match says so", async () => {
   expect(screen.getByRole("button", { name: "Next match" })).toBeDisabled();
 });
 
-test("only matches shows only the lines with a match", async () => {
+test("only matches shows only the lines with a match, and is off with no search", async () => {
   const user = await openWithLines(["get 1", "x", "get 2"]);
+  expect(screen.getByRole("button", { name: "Only matches" })).toBeDisabled();
   await user.type(screen.getByLabelText("Search"), "get");
 
   const only = screen.getByRole("button", { name: "Only matches" });
@@ -225,24 +255,26 @@ test("the breadcrumb goes back to the container page", async () => {
   expect(router.state.location.pathname).toBe("/containers/web");
 });
 
-test("in the search, Enter goes to the next match, Shift+Enter to the previous match, and Escape clears it", async () => {
-  const user = await openWithLines(["get 1", "x", "get 2"]);
+test("in the live log, Enter goes to the older match, Shift+Enter to the newer match, and Escape clears", async () => {
+  const user = await openWithLines(["get 1", "x", "get 2", "get 3"]);
   const search = screen.getByLabelText("Search");
   await user.type(search, "get");
+  expect(screen.getByRole("button", { name: "Previous match" })).toHaveAttribute("title", "Previous match (Enter)");
+  expect(screen.getByRole("button", { name: "Next match" })).toHaveAttribute("title", "Next match (Shift+Enter)");
 
-  // IME composition confirmation must not jump to the next match.
+  // IME composition confirmation must not jump to another match.
   fireEvent.keyDown(search, { key: "Enter", isComposing: true });
-  expect(screen.getByText("1 of 2")).toBeInTheDocument();
+  expect(screen.getByText("3 of 3")).toBeInTheDocument();
   fireEvent.compositionEnd(search);
   fireEvent.keyDown(search, { key: "Enter" });
-  expect(screen.getByText("1 of 2")).toBeInTheDocument();
+  expect(screen.getByText("3 of 3")).toBeInTheDocument();
 
   // Wait past the Safari compositionend window before testing normal Enter navigation.
   await new Promise((resolve) => setTimeout(resolve, 60));
   await user.keyboard("{Enter}");
-  expect(screen.getByText("2 of 2")).toBeInTheDocument();
+  expect(screen.getByText("2 of 3")).toBeInTheDocument();
   await user.keyboard("{Shift>}{Enter}{/Shift}");
-  expect(screen.getByText("1 of 2")).toBeInTheDocument();
+  expect(screen.getByText("3 of 3")).toBeInTheDocument();
   await user.keyboard("{Escape}");
   expect(search).toHaveValue("");
 });

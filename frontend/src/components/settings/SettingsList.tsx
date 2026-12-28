@@ -1,7 +1,8 @@
 // Small shared pieces for the Settings management sections (Passkeys, Notifications, MCP).
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Field } from "@/components/ui/Field";
 import { MutedText } from "@/components/ui/MutedText";
 import { RelativeTime } from "@/components/ui/RelativeTime";
@@ -45,6 +46,7 @@ export function ItemList({ children }: { children: ReactNode }) {
 /**
  * One row in a Settings item list: label, optional badges, timestamps, extra actions and Remove.
  * The text is on the left and wraps. The buttons stay on the right, on each screen size.
+ * Remove asks first. `removeEffect` tells what the admin loses.
  */
 export function SettingsItemRow({
   label,
@@ -53,6 +55,7 @@ export function SettingsItemRow({
   meta,
   actions,
   removing,
+  removeEffect,
   onRemove,
 }: {
   label: string;
@@ -61,8 +64,10 @@ export function SettingsItemRow({
   meta?: ReactNode;
   actions?: ReactNode;
   removing: boolean;
+  removeEffect: string;
   onRemove: () => void;
 }) {
+  const [confirming, setConfirming] = useState(false);
   return (
     <li className="flex items-center justify-between gap-3 px-3 py-2">
       <div className="min-w-0 flex-1 space-y-0.5">
@@ -82,9 +87,31 @@ export function SettingsItemRow({
       </div>
       <div className="flex shrink-0 items-center gap-3">
         {actions}
-        <Button type="button" variant="outline" size="sm" aria-label={`Remove ${label}`} disabled={removing} onClick={onRemove}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={`Remove ${label}`}
+          disabled={removing}
+          onClick={() => {
+            setConfirming(true);
+          }}
+        >
           Remove
         </Button>
+        <ConfirmDialog
+          open={confirming}
+          title={`Remove ${label}?`}
+          description={removeEffect}
+          confirmLabel="Remove"
+          onConfirm={() => {
+            setConfirming(false);
+            onRemove();
+          }}
+          onCancel={() => {
+            setConfirming(false);
+          }}
+        />
       </div>
     </li>
   );

@@ -75,6 +75,30 @@ test("the app list links to the containers and to the groups on App details", as
   expect(within(apps).getByRole("img", { name: "Memory of web, last hour" })).toBeInTheDocument();
 });
 
+test("the app list shows an unhealthy container, in its row and in the group header", async () => {
+  server.use(
+    http.get("*/api/metrics/overview", () =>
+      HttpResponse.json(
+        overview({
+          groups: [
+            groupUsage({
+              unhealthy_label: "1 unhealthy",
+              containers: [containerUsage(), containerUsage({ name: "api", health: "unhealthy", health_label: "Down" })],
+            }),
+          ],
+        }),
+      ),
+    ),
+  );
+  renderRoute("/");
+
+  const site = within(await screen.findByRole("region", { name: "site" }));
+  expect(site.getByText("1 unhealthy")).toBeInTheDocument();
+  expect(within(site.getByRole("row", { name: /^api/ })).getByText("Down")).toHaveAttribute("data-variant", "destructive");
+  // A healthy container has only its state: the badge is for a problem.
+  expect(within(site.getByRole("row", { name: /^web/ })).queryByText("healthy")).not.toBeInTheDocument();
+});
+
 function answerGroups() {
   server.use(
     http.get("*/api/metrics/overview", () =>

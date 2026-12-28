@@ -1,6 +1,6 @@
 // Header notification bell: unread count badge and popover inbox of all sent notifications.
 // Opening the popover marks unread notifications as read, but they keep their "new" mark until it
-// closes. Users can clear one or clear all.
+// closes. Users can clear one, or clear all after a confirmation.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, X } from "lucide-react";
 import { Popover } from "radix-ui";
@@ -12,12 +12,14 @@ import { notificationsQuery } from "@/api/queries";
 import type { NotificationOut } from "@/api/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { RelativeTime } from "@/components/ui/RelativeTime";
 import { cn } from "@/lib/utils";
 
 export function NotificationBell() {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   // The notifications that were unread when the popover opened.
   const [newIds, setNewIds] = useState<ReadonlySet<number>>(new Set());
   const { data } = useQuery(notificationsQuery);
@@ -96,13 +98,27 @@ export function NotificationBell() {
                 size="xs"
                 disabled={clearAll.isPending}
                 onClick={() => {
-                  clearAll.mutate();
+                  setConfirming(true);
                 }}
               >
                 Clear all
               </Button>
             )}
           </div>
+          {/* In the popover, so that the popover stays open under the dialog. */}
+          <ConfirmDialog
+            open={confirming}
+            title="Clear all notifications?"
+            description="This deletes all notifications in the list. You cannot undo it."
+            confirmLabel="Clear all"
+            onConfirm={() => {
+              setConfirming(false);
+              clearAll.mutate();
+            }}
+            onCancel={() => {
+              setConfirming(false);
+            }}
+          />
           {items.length === 0 ? (
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">No notifications.</p>
           ) : (

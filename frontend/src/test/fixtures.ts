@@ -197,6 +197,8 @@ export function containerUsage(fields: Partial<ContainerUsage> = {}): ContainerU
   return {
     name: "web",
     state: "running",
+    health: "healthy",
+    health_label: "healthy",
     cpu_label: "9.1% (1.0 core)",
     mem_label: "1.0 / 8.0 GiB",
     mem_used_label: "1.0 GiB",

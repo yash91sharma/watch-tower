@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { sha256Hex } from "@/lib/push";
+import { answerDialog } from "@/test/confirm";
 import { stubBrowserPush } from "@/test/push";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
@@ -115,6 +116,7 @@ test("enable, send test, and remove this device work end to end", async () => {
   expect(await section.findByText("Test notification sent.")).toBeInTheDocument();
 
   await user.click(section.getByRole("button", { name: "Remove Pixel 10 Pro" }));
+  await answerDialog(user, "Remove Pixel 10 Pro?", "Remove");
   expect(await section.findByText("No devices subscribed.")).toBeInTheDocument();
   expect(unsubscribe).toHaveBeenCalledOnce();
 });
@@ -148,6 +150,7 @@ test("removing a different device does not unsubscribe this browser, and test er
 
   const section = within(await screen.findByRole("region", { name: "Notifications" }));
   await user.click(await section.findByRole("button", { name: "Remove Laptop" }));
+  await answerDialog(user, "Remove Laptop?", "Remove");
   expect(unsubscribe).not.toHaveBeenCalled();
 
   await user.click(section.getByRole("button", { name: "Send test notification" }));

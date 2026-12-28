@@ -124,6 +124,7 @@ function NotificationsBody({ state, browser }: { state: PushState; browser: Brow
                 </>
               }
               removing={remove.isPending}
+              removeEffect="The device gets no more notifications, until you enable them on it again."
               onRemove={() => {
                 clearFeedback();
                 remove.mutate(item);

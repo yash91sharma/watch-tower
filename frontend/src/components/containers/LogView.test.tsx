@@ -208,6 +208,69 @@ test("a current match pauses follow", () => {
   expect(screen.getByRole("button", { name: "Follow" })).toBeInTheDocument();
 });
 
+test("a search does not follow at the end of the log, so that the match stays in view", () => {
+  const { rerender } = render(<LogView groups={groups(50)} />);
+  const log = screen.getByRole("log");
+  fakeScroll(log);
+
+  rerender(<LogView groups={groups(50)} query="line 49" currentId={49} />);
+  // The scroll to the match stops at the end.
+  scrollTo(log, 900);
+
+  expect(screen.getByRole("button", { name: "Follow" })).toBeInTheDocument();
+});
+
+test("a search adds space after the last line, so that the newest match can go to the middle", async () => {
+  const user = userEvent.setup();
+  const space = () => document.querySelector('[data-part="search-space"]');
+  const { rerender } = render(<LogView groups={groups(50)} />);
+  expect(space()).toBeNull();
+
+  rerender(<LogView groups={groups(50)} query="line 49" currentId={49} />);
+  expect(space()).not.toBeNull();
+
+  // Follow shows the last line at the end of the view, with no space.
+  await user.click(screen.getByRole("button", { name: "Follow" }));
+  expect(space()).toBeNull();
+});
+
+test("the end of a search starts follow again, if the search paused it", () => {
+  const { rerender } = render(<LogView groups={groups(50)} />);
+  const log = screen.getByRole("log");
+  fakeScroll(log);
+  rerender(<LogView groups={groups(50)} query="line 10" currentId={10} />);
+  expect(screen.getByRole("button", { name: "Follow" })).toBeInTheDocument();
+
+  rerender(<LogView groups={groups(50)} />);
+
+  expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+  expect(log.scrollTop).toBe(900);
+});
+
+test("the end of a search does not start follow, if the user paused the log before the search", async () => {
+  const user = userEvent.setup();
+  const { rerender } = render(<LogView groups={groups(50)} />);
+  fakeScroll(screen.getByRole("log"));
+  await user.click(screen.getByRole("button", { name: "Pause" }));
+
+  rerender(<LogView groups={groups(50)} query="line 10" currentId={10} />);
+  rerender(<LogView groups={groups(50)} />);
+
+  expect(screen.getByRole("button", { name: "Follow" })).toBeInTheDocument();
+});
+
+test("the end of a search in a time window keeps the scroll position", () => {
+  const { rerender } = render(<LogView live={false} groups={groups(50)} />);
+  const log = screen.getByRole("log");
+  fakeScroll(log);
+  rerender(<LogView live={false} groups={groups(50)} query="line 10" currentId={10} />);
+  scrollTo(log, 200);
+
+  rerender(<LogView live={false} groups={groups(50)} />);
+
+  expect(log.scrollTop).toBe(200);
+});
+
 test("every second record has a stripe color", () => {
   render(<LogView groups={groups(3)} />);
 

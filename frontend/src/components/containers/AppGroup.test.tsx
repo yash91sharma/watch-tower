@@ -43,6 +43,16 @@ test("the header shows the sums when the page gives them", () => {
   expect(screen.getByText("Memory 1.0 GiB")).toBeInTheDocument();
 });
 
+test("the header shows the number of unhealthy containers, also when the group is closed", () => {
+  const { rerender } = render(group());
+  expect(screen.queryByText(/unhealthy/)).not.toBeInTheDocument();
+
+  rerender(group({ open: false, unhealthy: "1 unhealthy" }));
+
+  expect(screen.getByText("1 unhealthy")).toBeVisible();
+  expect(screen.getByText("1 unhealthy")).toHaveAttribute("data-variant", "destructive");
+});
+
 test("the heading level and the update tint come from the page", () => {
   const { rerender } = render(group({ headingLevel: 3 }));
   expect(screen.getByRole("heading", { level: 3, name: "media" })).toBeInTheDocument();

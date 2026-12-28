@@ -1,10 +1,11 @@
 // An app group (a Compose project) as a card: a header and a body that the admin can collapse.
 // The header has the toggle (a chevron and the group name), the CPU and memory sums, the
-// container count and the buttons of the page. The page gives the body (its container table).
+// container count, the number of unhealthy containers and the buttons of the page. The page gives the body (its container table).
 import { ChevronRight } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
 import type { Group } from "@/api/types";
+import { Badge } from "@/components/ui/badge";
 import { cn, plural } from "@/lib/utils";
 
 // The header tint shows the update level of the group (the API decides the level).
@@ -20,6 +21,8 @@ interface AppGroupProps {
   sums?: { cpu_label: string; mem_label: string };
   /** The update level of the group. With no level, the header has no tint. */
   update?: Group["update"];
+  /** The text for the unhealthy containers of the group, for example "1 unhealthy". */
+  unhealthy?: string | null;
   /** 3 when the card is in a page section with an h2. */
   headingLevel?: 2 | 3;
   /** Scroll the card into view (for example for ?group=). */
@@ -29,7 +32,7 @@ interface AppGroupProps {
   children: ReactNode;
 }
 
-export function AppGroup({ label, count, open, onToggle, sums, update, headingLevel = 2, focus = false, actions, children }: AppGroupProps) {
+export function AppGroup({ label, count, open, onToggle, sums, update, unhealthy, headingLevel = 2, focus = false, actions, children }: AppGroupProps) {
   const id = useId();
   const section = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -51,6 +54,7 @@ export function AppGroup({ label, count, open, onToggle, sums, update, headingLe
             {label}
           </button>
         </Heading>
+        {unhealthy && <Badge variant="destructive">{unhealthy}</Badge>}
         {sums && (
           // A fixed width: the sums of all groups are in one column, and the layout does not move when a value changes.
           <span className="hidden w-72 justify-end gap-3 pr-2 text-sm text-muted-foreground sm:flex">

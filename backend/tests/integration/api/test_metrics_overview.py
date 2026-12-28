@@ -134,6 +134,8 @@ async def test_current_values_with_labels_and_group_sums(
     assert web == {
         "name": "web",
         "state": "running",
+        "health": "none",
+        "health_label": "no healthcheck",
         "cpu_label": "9.1% (0.91 core)",
         "mem_label": "1.0 / 8.0 GiB",
         "mem_used_label": "1.0 GiB",
@@ -146,6 +148,32 @@ async def test_current_values_with_labels_and_group_sums(
     assert db["mem_label"] == "-"
     assert db["containers"][0]["mem_label"] == "-"
     assert db["containers"][0]["mem_used_label"] == "-"
+
+
+async def test_the_health_of_the_containers_and_groups(
+    user_client: httpx.AsyncClient, ctx: AppContext
+) -> None:
+    await ctx.inventory.update(make_info("web", project="site", health="unhealthy"))
+    await ctx.inventory.update(make_info("api", project="site", health="healthy"))
+    # Docker keeps the last health of a stopped container. WT does not count it.
+    await ctx.inventory.update(
+        make_info("db", project="data", state="exited", health="unhealthy")
+    )
+
+    data, site, other = (await get(user_client))["groups"]
+
+    assert [
+        (c["name"], c["health"], c["health_label"]) for c in site["containers"]
+    ] == [
+        ("api", "healthy", "healthy"),
+        ("web", "unhealthy", "unhealthy"),
+    ]
+    assert data["containers"][0]["health_label"] == "not running"
+    assert [group["unhealthy_label"] for group in (data, site, other)] == [
+        None,
+        "1 unhealthy",
+        None,
+    ]
 
 
 async def test_the_vm_values(user_client: httpx.AsyncClient, ctx: AppContext) -> None:

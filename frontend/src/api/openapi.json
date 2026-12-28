@@ -4832,6 +4832,20 @@
             "type": "string",
             "title": "State"
           },
+          "health": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "unhealthy",
+              "starting",
+              "none"
+            ],
+            "title": "Health"
+          },
+          "health_label": {
+            "type": "string",
+            "title": "Health Label"
+          },
           "cpu_label": {
             "type": "string",
             "title": "Cpu Label"
@@ -4857,6 +4871,8 @@
         "required": [
           "name",
           "state",
+          "health",
+          "health_label",
           "cpu_label",
           "mem_label",
           "mem_used_label",
@@ -5123,6 +5139,17 @@
             ],
             "title": "Update"
           },
+          "unhealthy_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unhealthy Label"
+          },
           "containers": {
             "items": {
               "$ref": "#/components/schemas/ContainerOut"
@@ -5153,6 +5180,17 @@
           "mem_label": {
             "type": "string",
             "title": "Mem Label"
+          },
+          "unhealthy_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unhealthy Label"
           },
           "containers": {
             "items": {
