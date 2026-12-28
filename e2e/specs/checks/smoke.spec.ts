@@ -68,6 +68,55 @@ test.describe("logged in", () => {
     expect(Math.abs((nameBox?.x ?? -1) - (scrollerBox?.x ?? 0))).toBeLessThan(60);
   });
 
+  test("on a phone, the app list of the Overview fits the screen", async ({ page }) => {
+    test.skip((page.viewportSize()?.width ?? 0) >= 640, "Only a phone has the narrow list");
+    await page.goto("/");
+
+    const group = page.getByRole("region", { name: "Apps" }).getByRole("region", { name: "wt_test_e2e", exact: true });
+    const scroller = group.locator('[data-slot="table-container"]');
+    const memory = group.getByRole("columnheader", { name: "Memory" });
+    await expect(memory).toBeVisible();
+    // The last column ends at the right edge of the list. The list can be higher than the screen.
+    const memoryBox = await memory.boundingBox();
+    const scrollerBox = await scroller.boundingBox();
+    const right = (box: typeof memoryBox) => (box ? box.x + box.width : NaN);
+    expect(right(memoryBox)).toBeCloseTo(right(scrollerBox), 0);
+    // Nothing to scroll to the side.
+    expect(await scroller.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+  });
+
+  test.describe("with a fake answer", () => {
+    // In WebKit, a request of the service worker does not go to page.route.
+    test.use({ serviceWorkers: "block" });
+
+    test("on a phone, the text of a top error has the full width", async ({ page }) => {
+      test.skip((page.viewportSize()?.width ?? 0) >= 640, "Only a phone has the narrow list");
+      const time = new Date().toISOString();
+      const error = {
+        text: "Failed to generate the thumbnail for asset <*>: input buffer has an unsupported image format",
+        source: "log",
+        count: 1204,
+        first_seen: time,
+        last_seen: time,
+        new: true,
+        logs_path: "/containers/wt_test_e2e_healthy/logs",
+      };
+      await page.route("**/api/metrics/containers/*/errors?*", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...((await response.json()) as object), top: [error] } });
+      });
+      await page.goto("/containers/wt_test_e2e_healthy");
+
+      const table = page.getByRole("table", { name: "Top errors" });
+      const text = table.getByRole("cell", { name: error.text });
+      await expect(table.getByRole("link", { name: "Show lines" })).toBeVisible();
+      const tableBox = await table.boundingBox();
+      const textBox = await text.boundingBox();
+      expect(textBox?.width).toBe(tableBox?.width);
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    });
+  });
+
   test("a container page shows its parts", async ({ page }) => {
     await page.goto("/apps");
     await page.getByRole("main").getByRole("link", { name: "wt_test_e2e_old_a", exact: true }).click();

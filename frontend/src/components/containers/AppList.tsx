@@ -25,6 +25,12 @@ const SORTS: SelectOption<OverviewSort>[] = [
   { value: "memory", label: "Memory" },
 ];
 
+// On a phone, a row is a grid that fits the screen: the name with the state below it, the CPU and the
+// memory. On a larger screen, it is a table row with fixed column widths.
+const PHONE_ROW = "max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_8rem_6.5rem] max-sm:items-center";
+const PHONE_STATE = "max-sm:col-start-1 max-sm:row-start-2 max-sm:pt-0";
+const PHONE_USAGE = "max-sm:row-span-2 max-sm:row-start-1";
+
 export function AppList({
   overview,
   sort,
@@ -119,37 +125,45 @@ function GroupCard({
         </Link>
       }
     >
-      {/* Fixed column widths: the columns of all group cards line up. The minimum width keeps
-          the columns apart on a phone (the table scrolls to the side). */}
-      <Table className="min-w-2xl table-fixed">
-        <TableHeader>
-          <TableRow>
+      {/* Fixed column widths: the columns of all group cards line up. */}
+      <Table className="table-fixed max-sm:block sm:min-w-2xl">
+        <TableHeader className="max-sm:block">
+          <TableRow className={cn(PHONE_ROW, "max-sm:*:w-auto max-sm:*:content-center")}>
             <TableHead className="w-[40%]">Name</TableHead>
-            <TableHead className="w-[14%]">State</TableHead>
+            <TableHead className="w-[14%] max-sm:hidden">State</TableHead>
             <TableHead className="w-[23%]">CPU</TableHead>
             <TableHead className="w-[23%]">Memory</TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody>
+        <TableBody className="max-sm:block">
           {group.containers.map((item) => (
-            <TableRow key={item.name}>
+            <TableRow key={item.name} className={PHONE_ROW}>
               <TableCell className="break-all whitespace-normal">
                 <Link className="underline underline-offset-4" to={containerPath(item.name)}>
                   {item.name}
                 </Link>
               </TableCell>
-              <TableCell>
+              <TableCell className={PHONE_STATE}>
                 <div className="flex flex-col items-start gap-1">
                   <StateLabel state={item.state} />
                   {/* Only a problem shows here. The Apps page shows the health of each container. */}
                   {item.health === "unhealthy" && <HealthBadge health={item.health} label={item.health_label} />}
                 </div>
               </TableCell>
-              <TableCell>
+              <TableCell className={cn(PHONE_USAGE, "max-sm:col-start-2")}>
                 <UsageCell label={item.cpu_label} values={lines?.[item.name]?.cpu} title={`CPU of ${item.name}, last hour`} />
               </TableCell>
-              <TableCell>
-                <UsageCell label={item.mem_label} values={lines?.[item.name]?.mem} title={`Memory of ${item.name}, last hour`} />
+              <TableCell className={cn(PHONE_USAGE, "max-sm:col-start-3")}>
+                <UsageCell
+                  label={
+                    <>
+                      <span className="max-sm:hidden">{item.mem_label}</span>
+                      <span className="sm:hidden">{item.mem_used_label}</span>
+                    </>
+                  }
+                  values={lines?.[item.name]?.mem}
+                  title={`Memory of ${item.name}, last hour`}
+                />
               </TableCell>
             </TableRow>
           ))}

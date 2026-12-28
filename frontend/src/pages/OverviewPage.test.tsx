@@ -151,6 +151,14 @@ test("the columns of all group tables line up: fixed layout, same widths", async
   expect(first?.every((names) => names.length === 1)).toBe(true);
 });
 
+test("on a phone the memory has the short label, so that the list fits the screen", async () => {
+  renderRoute("/");
+
+  const site = within(await screen.findByRole("region", { name: "site" }));
+  expect(site.getByText("1.0 / 8.0 GiB")).toHaveClass("max-sm:hidden");
+  expect(site.getByText("1.0 GiB")).toHaveClass("sm:hidden");
+});
+
 test("a collapsed group stays collapsed when the Overview opens again", async () => {
   const user = userEvent.setup();
   answerGroups();

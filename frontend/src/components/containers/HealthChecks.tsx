@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type SubmitEvent, useEffect } from "react";
 
 import { api, unwrap } from "@/api/client";
-import { containersQuery } from "@/api/queries";
+import { containersQuery, showSavedContainer } from "@/api/queries";
 import type { HealthConfig, HealthConfigIn, Uptime } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Field, SelectField } from "@/components/ui/Field";
@@ -41,8 +41,6 @@ export function HealthChecks({ name, config, uptime, onChangedChange }: HealthCh
   useEffect(() => {
     onChangedChange(form.changed);
   }, [form.changed, onChangedChange]);
-  // The container, its badge and the list change too.
-  const refresh = () => queryClient.invalidateQueries({ queryKey: containersQuery.queryKey });
 
   const save = useMutation({
     mutationFn: async () =>
@@ -52,15 +50,16 @@ export function HealthChecks({ name, config, uptime, onChangedChange }: HealthCh
           body: toBody<HealthConfigIn>(form.values),
         }),
       ),
-    onSuccess: async () => {
+    onSuccess: (saved) => {
+      showSavedContainer(queryClient, name, { health_config: saved });
       form.discard();
-      await refresh();
     },
   });
   const check = useMutation({
     mutationFn: async () =>
       unwrap(await api.POST("/api/containers/{name}/uptime-check", { params: { path: { name } } })),
-    onSuccess: refresh,
+    // The container, its badge and the list change too.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: containersQuery.queryKey }),
   });
 
   function update(key: Key, value: string) {

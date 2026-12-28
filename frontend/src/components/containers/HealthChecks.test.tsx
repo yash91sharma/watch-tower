@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { beforeEach, expect, test } from "vitest";
 
 import type { HealthConfig, Uptime } from "@/api/types";
@@ -92,6 +92,20 @@ test("save sends the text of each input", async () => {
     },
   ]);
   expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+});
+
+test("after Save the new value shows at once, before the refetch ends", async () => {
+  const user = start({ uptime_url: "http://old:8080/" });
+  const form = await card();
+  server.use(http.get("*/api/containers/:name", () => delay("infinite")));
+
+  await user.clear(form.getByLabelText("Uptime check: URL"));
+  await user.type(form.getByLabelText("Uptime check: URL"), URL);
+  await user.click(form.getByRole("button", { name: "Save" }));
+
+  expect(await form.findByText("Saved.")).toBeInTheDocument();
+  expect(form.getByLabelText("Uptime check: URL")).toHaveValue(URL);
+  expect(form.queryByText("Unsaved changes")).not.toBeInTheDocument();
 });
 
 test("the saved overrides show in the inputs", async () => {

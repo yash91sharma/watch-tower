@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { beforeEach, expect, test } from "vitest";
 
 import { containerDetail } from "@/test/fixtures";
@@ -68,6 +68,20 @@ test("edit saves a new value as confirmed", async () => {
 
   expect(saved).toEqual([{ source: "acme/web", confirmed: true }]);
   expect(await form.findByText("acme/web")).toBeInTheDocument();
+});
+
+test("after Save the new source shows at once, before the refetch ends", async () => {
+  const user = start("nginx/nginx", false);
+  const form = await section();
+  server.use(http.get("*/api/containers/:name", () => delay("infinite")));
+
+  await user.click(form.getByRole("button", { name: "Edit" }));
+  await user.clear(form.getByLabelText("GitHub or Docker Hub URL"));
+  await user.type(form.getByLabelText("GitHub or Docker Hub URL"), "acme/web");
+  await user.click(form.getByRole("button", { name: "Save" }));
+
+  expect(await form.findByText("acme/web")).toBeInTheDocument();
+  expect(form.queryByText("not confirmed")).not.toBeInTheDocument();
 });
 
 test("an empty value clears the source", async () => {

@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type SubmitEvent, useEffect } from "react";
 
 import { api, unwrap } from "@/api/client";
-import { containersQuery } from "@/api/queries";
+import { showSavedContainer } from "@/api/queries";
 import type { AlertConfig, AlertConfigIn } from "@/api/types";
 import { Field, SelectField } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
@@ -78,9 +78,9 @@ export function AlertSettings({ name, config, onChangedChange }: AlertSettingsPr
           body: toBody<AlertConfigIn>(form.values),
         }),
       ),
-    onSuccess: async () => {
+    onSuccess: (saved) => {
+      showSavedContainer(queryClient, name, { alert_config: saved });
       form.discard();
-      await queryClient.invalidateQueries({ queryKey: containersQuery.queryKey });
     },
   });
 

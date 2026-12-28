@@ -39,38 +39,45 @@ export function ErrorsSection({ name, ranges }: { name: string; ranges: Range[] 
   );
 }
 
-/** The top error types: text, count, first and last seen, a "new" label and the link to the lines. */
+/**
+ * The top error types: text, count, first and last seen, a "new" label and the link to the lines.
+ * On a phone, the text has the full width. The count, the last seen time and the link are below it.
+ */
 function TopErrors({ items }: { items: ErrorTypeOut[] }) {
   if (items.length === 0) return <MutedText>No errors in this range.</MutedText>;
   return (
-    <Table aria-label="Top errors">
-      <TableHeader>
+    <Table aria-label="Top errors" className="max-sm:block">
+      <TableHeader className="max-sm:sr-only">
         <TableRow>
           <TableHead>Error</TableHead>
           <TableHead>Count</TableHead>
-          <TableHead>First seen</TableHead>
+          <TableHead className="max-sm:hidden">First seen</TableHead>
           <TableHead>Last seen</TableHead>
           <TableHead>
             <span className="sr-only">Lines</span>
           </TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody>
+      <TableBody className="max-sm:block">
         {items.map((item) => (
-          <TableRow key={`${item.source}-${item.text}`} className="even:bg-muted/30">
-            <TableCell className="max-w-md whitespace-normal">
-              <span className="font-mono text-xs break-all">{item.text}</span>{" "}
+          <TableRow key={`${item.source}-${item.text}`} className="even:bg-muted/30 max-sm:flex max-sm:flex-wrap max-sm:items-center">
+            <TableCell className="max-w-md whitespace-normal max-sm:max-w-none max-sm:basis-full max-sm:pb-0">
+              <span className="font-mono text-xs wrap-anywhere">{item.text}</span>{" "}
               {item.new && <Badge variant="warning">new</Badge>}
               {item.source === "request" && <span className="block text-xs text-muted-foreground">Failed request</span>}
             </TableCell>
-            <TableCell>{item.count.toLocaleString("en-US")}</TableCell>
             <TableCell>
+              {item.count.toLocaleString("en-US")}
+              {/* On a phone, the column has no visible header. */}
+              <span className="sm:hidden">{item.count === 1 ? " time" : " times"}</span>
+            </TableCell>
+            <TableCell className="max-sm:hidden">
               <RelativeTime iso={item.first_seen} />
             </TableCell>
             <TableCell>
               <RelativeTime iso={item.last_seen} />
             </TableCell>
-            <TableCell>
+            <TableCell className="max-sm:ml-auto">
               <Link to={item.logs_path} className="underline underline-offset-4">
                 Show lines
               </Link>

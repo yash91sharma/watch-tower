@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { beforeEach, expect, test } from "vitest";
 
 import type { AlertConfig } from "@/api/types";
@@ -83,6 +83,19 @@ test("save sends the text of each input", async () => {
   ]);
   expect(form.getByLabelText("Server errors alert")).toHaveDisplayValue("Off");
   expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+});
+
+test("after Save the new value shows at once, before the refetch ends", async () => {
+  const user = start();
+  const form = await card();
+  server.use(http.get("*/api/containers/:name", () => delay("infinite")));
+
+  await user.selectOptions(form.getByLabelText("Server errors alert"), "Off");
+  await user.click(form.getByRole("button", { name: "Save" }));
+
+  expect(await form.findByText("Saved.")).toBeInTheDocument();
+  expect(form.getByLabelText("Server errors alert")).toHaveDisplayValue("Off");
+  expect(form.queryByText("Unsaved changes")).not.toBeInTheDocument();
 });
 
 test("the saved values show in the inputs, and Discard gives them back", async () => {

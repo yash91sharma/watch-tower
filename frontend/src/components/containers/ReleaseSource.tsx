@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type SubmitEvent } from "react";
 
 import { api, unwrap } from "@/api/client";
-import { containersQuery } from "@/api/queries";
+import { showSavedContainer } from "@/api/queries";
 import { SourceHelp } from "@/components/containers/SourceHelp";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,10 +33,9 @@ export function ReleaseSource({ name, source, confirmed, onChangedChange }: Rele
   const save = useMutation({
     mutationFn: async (body: { source: string | null; confirmed: boolean }) =>
       unwrap(await api.PUT("/api/containers/{name}/release-source", { params: { path: { name } }, body })),
-    onSuccess: async () => {
+    onSuccess: (saved) => {
+      showSavedContainer(queryClient, name, saved);
       setEditing(false);
-      // The status and the latest version can change too.
-      await queryClient.invalidateQueries({ queryKey: containersQuery.queryKey });
     },
   });
 

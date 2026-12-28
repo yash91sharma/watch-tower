@@ -2,7 +2,7 @@
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 
 import { api, unwrap } from "@/api/client";
-import type { HistoryView, OverviewSort, RangeKey } from "@/api/types";
+import type { ContainerDetail, HistoryView, OverviewSort, RangeKey } from "@/api/types";
 
 // The idle lock time before the auth state arrives. The same as the backend default.
 export const DEFAULT_IDLE_SECONDS = 300;
@@ -47,6 +47,15 @@ export function containerQuery(name: string) {
     queryKey: ["containers", name],
     queryFn: async () => unwrap(await api.GET("/api/containers/{name}", { params: { path: { name } } })),
   });
+}
+
+/**
+ * After a save: show the values that the API saved at once. Then get the container and the list
+ * again, because other values (for example the status) can change too.
+ */
+export function showSavedContainer(queryClient: QueryClient, name: string, saved: Partial<ContainerDetail>): void {
+  queryClient.setQueryData(containerQuery(name).queryKey, (prev) => prev && { ...prev, ...saved });
+  void queryClient.invalidateQueries({ queryKey: containersQuery.queryKey });
 }
 
 export const settingsQuery = queryOptions({
