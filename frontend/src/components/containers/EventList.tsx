@@ -11,7 +11,8 @@ export function EventList({ events }: { events: ContainerDetail["events"] }) {
       {events.length === 0 ? (
         <MutedText>No events in the last 30 days.</MutedText>
       ) : (
-        <ul className="space-y-1 text-sm">
+        // An app can have many events: a limit on the height keeps the next sections near.
+        <ul className="max-h-60 space-y-1 overflow-y-auto text-sm">
           {events.map((event) => (
             <li key={`${event.time}-${event.kind}`}>
               <RelativeTime iso={event.time} />: {event.label}

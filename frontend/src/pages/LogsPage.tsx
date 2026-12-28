@@ -31,7 +31,7 @@ export function LogsPage() {
   const since = params.get("since");
   const until = params.get("until");
   const range = since && until ? { since, until } : null;
-  const { lines, error, start, ended, loadOlder } = useLogStream(name, range);
+  const { lines, error, retry, start, ended, loadOlder } = useLogStream(name, range);
   const [hidden, setHidden] = useState<ReadonlySet<LevelGroup>>(new Set());
   const allGroups = useMemo(() => groupLines(lines), [lines]);
   const counts = useMemo(() => countLevels(allGroups), [allGroups]);
@@ -45,6 +45,7 @@ export function LogsPage() {
   let emptyText: string | null = null;
   if (lines.length > 0) emptyText = "No lines to show. Change the levels or the search.";
   else if (ended) emptyText = "No lines in this time window. Docker possibly deleted the old lines.";
+  else if (range === null && error === null) emptyText = "No log lines yet.";
 
   function toggleLevel(group: LevelGroup) {
     const next = new Set(hidden);
@@ -94,6 +95,7 @@ export function LogsPage() {
         // After an error, only the button tries again.
         onStart={range || start !== "more" ? undefined : loadOlder}
         emptyText={emptyText}
+        onRetry={retry ?? undefined}
       />
     </div>
   );

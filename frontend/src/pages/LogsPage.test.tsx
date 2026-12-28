@@ -83,6 +83,43 @@ test("the page shows a stream error", async () => {
   });
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Docker is not connected");
+  // The error tells why there are no lines.
+  expect(screen.queryByText("No log lines yet.")).not.toBeInTheDocument();
+});
+
+test("after a stream error the log says Stopped, not Live, and Try again connects again", async () => {
+  const user = await openWithLines(["a"]);
+  act(() => {
+    logStream()?.emit("error", "Docker is not connected");
+  });
+
+  expect(await screen.findByText("Stopped")).toBeInTheDocument();
+  expect(screen.queryByText("Live")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+  const old = logStream();
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+
+  expect(screen.getByText("Live")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await waitFor(() => {
+    expect(logStream()).not.toBe(old);
+  });
+  expect(rows()).toEqual(["a"]);
+});
+
+test("a live log with no lines says so, until the first line comes", async () => {
+  renderRoute("/containers/web/logs");
+  expect(await screen.findByText("No log lines yet.")).toBeInTheDocument();
+  await waitFor(() => {
+    expect(logStream()).toBeDefined();
+  });
+
+  act(() => {
+    logStream()?.emit("message", logLine({ text: "first" }));
+  });
+
+  expect(await screen.findByText("first")).toBeInTheDocument();
+  expect(screen.queryByText("No log lines yet.")).not.toBeInTheDocument();
 });
 
 test("an unknown container shows the API error, not the stream error", async () => {
@@ -290,6 +327,7 @@ test("a time window with no lines says so after the end of its stream", async ()
     expect(logStream()).toBeDefined();
   });
   expect(screen.queryByText(NO_LINES)).not.toBeInTheDocument();
+  expect(screen.queryByText("No log lines yet.")).not.toBeInTheDocument();
 
   act(() => {
     logStream()?.disconnect();

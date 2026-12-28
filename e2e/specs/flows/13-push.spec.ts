@@ -146,6 +146,8 @@ test("enable and remove device in UI, send test, run script push paths and prune
   await expect(inbox.getByText("Backup failed")).toBeVisible();
   await expect(inbox.getByText("Nightly scrub")).toBeVisible();
   await expect(inbox.getByText("WT test notification")).toHaveCount(0);
+  // They stay marked as new while the list is open.
+  await expect(inbox.getByText("New", { exact: true })).toHaveCount(2);
   await inbox.getByRole("button", { name: "Clear notification Backup failed" }).click();
   await expect(inbox.getByText("Backup failed")).toHaveCount(0);
   await inbox.getByRole("button", { name: "Clear all" }).click();

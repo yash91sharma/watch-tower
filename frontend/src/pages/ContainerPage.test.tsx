@@ -53,6 +53,23 @@ test("the page shows the events of the last 30 days, newest first", async () => 
   expect(events.getByText("5 minutes ago")).toHaveAttribute("title", formatTime(recovered));
 });
 
+test("the update and the events come first, and the forms last", async () => {
+  answer(containerDetail({ name: "web" }));
+  renderRoute("/containers/web");
+  await screen.findByRole("region", { name: "Errors" });
+
+  const titles = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+  expect(titles.filter((title) => title !== "Traffic")).toEqual([
+    "Update",
+    "Events (last 30 days)",
+    "Resources",
+    "Errors",
+    "Health checks",
+    "Alerts for this app",
+    "Release source",
+  ]);
+});
+
 test("with no events, the page says so", async () => {
   answer(containerDetail());
   renderRoute("/containers/web");

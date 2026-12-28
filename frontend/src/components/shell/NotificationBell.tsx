@@ -1,5 +1,6 @@
 // Header notification bell: unread count badge and popover inbox of all sent notifications.
-// Opening the popover marks unread notifications as read. Users can clear one or clear all.
+// Opening the popover marks unread notifications as read, but they keep their "new" mark until it
+// closes. Users can clear one or clear all.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, X } from "lucide-react";
 import { Popover } from "radix-ui";
@@ -12,10 +13,13 @@ import type { NotificationOut } from "@/api/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { RelativeTime } from "@/components/ui/RelativeTime";
+import { cn } from "@/lib/utils";
 
 export function NotificationBell() {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  // The notifications that were unread when the popover opened.
+  const [newIds, setNewIds] = useState<ReadonlySet<number>>(new Set());
   const { data } = useQuery(notificationsQuery);
   const unread = data?.unread_count ?? 0;
   const items = data?.items ?? [];
@@ -49,6 +53,7 @@ export function NotificationBell() {
   function handleOpenChange(next: boolean) {
     setOpen(next);
     if (next) {
+      setNewIds(new Set(items.filter((item) => !item.read).map((item) => item.id)));
       refetch();
       if (unread > 0) {
         markRead.mutate();
@@ -106,6 +111,8 @@ export function NotificationBell() {
                 <NotificationItem
                   key={item.id}
                   item={item}
+                  // Not read: it came while the popover is open.
+                  isNew={!item.read || newIds.has(item.id)}
                   dismissing={dismissOne.isPending}
                   onOpen={() => {
                     setOpen(false);
@@ -125,23 +132,29 @@ export function NotificationBell() {
 
 interface NotificationItemProps {
   item: NotificationOut;
+  isNew: boolean;
   dismissing: boolean;
   onOpen: () => void;
   onDismiss: () => void;
 }
 
-function NotificationItem({ item, dismissing, onOpen, onDismiss }: NotificationItemProps) {
+function NotificationItem({ item, isNew, dismissing, onOpen, onDismiss }: NotificationItemProps) {
   return (
     <li className="flex items-start gap-2 px-3 py-2.5 text-sm">
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center gap-1.5">
+          {isNew && (
+            <span className="size-2 shrink-0 rounded-full bg-primary">
+              <span className="sr-only">New</span>
+            </span>
+          )}
           <Badge variant={item.priority === "high" ? "destructive" : "outline"}>{item.kind_label}</Badge>
           <span className="text-xs text-muted-foreground">
             <RelativeTime iso={item.created_at} />
           </span>
         </div>
         <Link to={item.path} onClick={onOpen} className="block space-y-0.5 hover:underline">
-          <p className="font-medium break-words">{item.title}</p>
+          <p className={cn("break-words", isNew && "font-semibold")}>{item.title}</p>
           <p className="text-xs text-muted-foreground break-words">{item.body}</p>
         </Link>
       </div>

@@ -1,6 +1,6 @@
 // Tests for NotificationBell: unread badge, mark-read on open, navigation, clear one and clear all.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import type { ReactElement } from "react";
@@ -137,5 +137,41 @@ describe("NotificationBell", () => {
     await waitFor(() => {
       expect(screen.queryByRole("heading", { name: "Notifications" })).not.toBeInTheDocument();
     });
+  });
+
+  it("marks the new notifications until the list closes", async () => {
+    const user = userEvent.setup();
+    const base = {
+      kind: "update" as const,
+      kind_label: "Update",
+      priority: "default" as const,
+      body: "Fixes a crash.",
+      path: "/containers/web",
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    let items = [
+      { ...base, id: 2, title: "Second", read: false },
+      { ...base, id: 1, title: "First", read: true },
+    ];
+    server.use(
+      http.get("*/api/notifications", () =>
+        HttpResponse.json(notificationsOut({ unread_count: items.filter((item) => !item.read).length, items })),
+      ),
+      http.post("*/api/notifications/read", () => {
+        items = items.map((item) => ({ ...item, read: true }));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderBell(<NotificationBell />);
+    const rows = () => screen.getAllByRole("listitem").map((row) => within(row).queryByText("New") !== null);
+
+    await user.click(await screen.findByRole("button", { name: "Notifications, 1 unread" }));
+    // The badge goes away when WT has marked all as read. The mark in the list stays.
+    expect(await screen.findByLabelText("Notifications")).toBeInTheDocument();
+    expect(rows()).toEqual([true, false]);
+
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    expect(rows()).toEqual([false, false]);
   });
 });

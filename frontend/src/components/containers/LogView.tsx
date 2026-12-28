@@ -48,6 +48,8 @@ interface LogViewProps {
   start?: ReactNode;
   /** The user scrolls near the start. */
   onStart?: () => void;
+  /** Connect again. Only for a log that stopped after an error. */
+  onRetry?: () => void;
 }
 
 export function LogView({
@@ -59,6 +61,7 @@ export function LogView({
   emptyText = null,
   start,
   onStart,
+  onRetry,
 }: LogViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastTop = useRef(0);
@@ -130,7 +133,14 @@ export function LogView({
 
   return (
     <div className="overflow-hidden rounded-lg border">
-      <LogBar legend={legend} live={live} follow={follow} newRecords={newRecords} onFollowChange={setFollow} />
+      <LogBar
+        legend={legend}
+        live={live}
+        follow={follow}
+        newRecords={newRecords}
+        onFollowChange={setFollow}
+        onRetry={onRetry}
+      />
       <div
         ref={scrollRef}
         role="log"

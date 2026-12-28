@@ -7,7 +7,7 @@ import { api, unwrap } from "@/api/client";
 import { connectSse, type SseConnection } from "@/api/sse";
 import { appendLines, isAfter, type LogLine, MAX_LINES, OLDER_LINES, parseLine, prependLines } from "@/lib/logs";
 
-const STOPPED = "The log stream stopped. Reload the page to try again.";
+const STOPPED = "The log stream stopped.";
 const RETRY_MS = 3000;
 const TAIL = 500;
 
@@ -27,19 +27,21 @@ interface State {
   key: string;
   lines: LogLine[];
   error: string | null;
+  /** Connects again after an error. null: the stream did not stop. */
+  retry: (() => void) | null;
   start: LogStart;
   /** The stream of a time window ended: no more lines come. */
   ended: boolean;
 }
 
 function emptyState(key: string): State {
-  return { key, lines: [], error: null, start: "more", ended: false };
+  return { key, lines: [], error: null, retry: null, start: "more", ended: false };
 }
 
 export function useLogStream(
   name: string,
   range: LogWindow | null = null,
-): { lines: LogLine[]; error: string | null; start: LogStart; ended: boolean; loadOlder: () => void } {
+): Omit<State, "key"> & { loadOlder: () => void } {
   const query = range
     ? `tail=${String(MAX_LINES)}&follow=false&since=${encodeURIComponent(range.since)}&until=${encodeURIComponent(range.until)}`
     : `tail=${String(TAIL)}`;
@@ -61,7 +63,6 @@ export function useLogStream(
     let conn: SseConnection | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
-    let opened = false;
     let pending: LogLine[] = [];
     let frame: number | null = null;
     let nextId = 0;
@@ -75,13 +76,34 @@ export function useLogStream(
       update(({ lines, start }) => {
         const all = appendLines(lines, batch);
         const dropped = all.length < lines.length + batch.length;
-        return { lines: all, error: null, start: dropped && start === "end" ? "more" : start };
+        return { lines: all, start: dropped && start === "end" ? "more" : start };
       });
+    }
+
+    /** Show the lines that wait for their frame now. */
+    function flushNow() {
+      if (frame === null) return;
+      cancelAnimationFrame(frame);
+      flush();
+    }
+
+    /** Show the last lines and the error. Only the user can connect again. */
+    function stop(error: string) {
+      flushNow();
+      stopped = true;
+      const again = () => {
+        stopped = false;
+        update(() => ({ error: null, retry: null }));
+        connect();
+      };
+      update(() => ({ error, retry: again }));
     }
 
     function connect() {
       const resumeAfter = newest;
-      const params = resumeAfter === null ? query : `tail=${String(MAX_LINES)}&since=${encodeURIComponent(resumeAfter)}`;
+      let opened = false;
+      // A time window always reads the same lines. The lines that the page has are skipped below.
+      const params = resumeAfter === null || isWindow ? query : `tail=${String(MAX_LINES)}&since=${encodeURIComponent(resumeAfter)}`;
       conn = connectSse(`/api/containers/${encodeURIComponent(name)}/logs?${params}`, {
         onOpen: () => {
           opened = true;
@@ -90,9 +112,7 @@ export function useLogStream(
           if (event === "error") {
             conn?.close();
             conn = null;
-            stopped = true;
-            const error = JSON.parse(data) as string;
-            update(() => ({ error }));
+            stop(JSON.parse(data) as string);
             return;
           }
           const line = parseLine(data, nextId);
@@ -108,15 +128,12 @@ export function useLogStream(
           if (stopped || status === 401) return;
           if (isWindow && opened) {
             // A window has all of its lines when its stream ends. Show the last ones together with the end.
-            if (frame !== null) {
-              cancelAnimationFrame(frame);
-              flush();
-            }
+            flushNow();
             update(() => ({ ended: true }));
             return;
           }
           if (status !== null && status >= 400 && status < 500) {
-            update(() => ({ error: STOPPED }));
+            stop(STOPPED);
             return;
           }
           retry = setTimeout(connect, RETRY_MS);
@@ -133,7 +150,7 @@ export function useLogStream(
     };
   }, [name, query, isWindow, streamKey]);
 
-  const { lines, error, ended } = state;
+  const { lines, error, retry, ended } = state;
   const start = state.start === "more" && lines.length > MAX_LINES - OLDER_LINES ? "full" : state.start;
 
   async function loadOlder() {
@@ -158,5 +175,5 @@ export function useLogStream(
     }
   }
 
-  return { lines, error, start, ended, loadOlder: () => void loadOlder() };
+  return { lines, error, retry, start, ended, loadOlder: () => void loadOlder() };
 }

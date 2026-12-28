@@ -1,4 +1,5 @@
-// One container: its state, resources, traffic, errors, checks, alerts, release source, update and events.
+// One container: its state, update, events, resources, traffic and errors, then the forms: checks,
+// alerts and release source. A notification opens this page, so the news comes first.
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
@@ -69,6 +70,8 @@ function Details({ container }: { container: ContainerDetail }) {
           { term: "Running", value: container.tag ?? "-" },
         ]}
       />
+      <UpdateBlock update={container.update} status={container.status} statusDetail={container.status_detail} />
+      <EventList events={container.events} />
       <Metrics name={name} />
       <HealthChecks name={name} config={container.health_config} uptime={container.uptime} onChangedChange={setHealthChanged} />
       <AlertSettings name={name} config={container.alert_config} onChangedChange={setAlertsChanged} />
@@ -78,8 +81,6 @@ function Details({ container }: { container: ContainerDetail }) {
         confirmed={container.source_confirmed}
         onChangedChange={setSourceChanged}
       />
-      <UpdateBlock update={container.update} status={container.status} statusDetail={container.status_detail} />
-      <EventList events={container.events} />
     </>
   );
 }

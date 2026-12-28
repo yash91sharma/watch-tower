@@ -356,6 +356,78 @@ test("an error event from WT gives the error text", async () => {
   });
 });
 
+/** Stop the stream with an error event, then try again. */
+async function stopAndRetry(result: { current: ReturnType<typeof useLogStream> }) {
+  const count = FakeSse.instances.length;
+  act(() => {
+    FakeSse.last.emit("error", "Docker is not connected");
+  });
+  await waitFor(() => {
+    expect(result.current.error).toBe("Docker is not connected");
+  });
+  // WT does not connect again by itself.
+  await act(() => vi.advanceTimersByTimeAsync(6000));
+  expect(FakeSse.instances).toHaveLength(count);
+
+  act(() => {
+    result.current.retry?.();
+  });
+  expect(result.current.retry).toBeNull();
+  expect(result.current.error).toBeNull();
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(count + 1);
+  });
+}
+
+test("after an error, retry continues after the newest line and keeps all lines", async () => {
+  const result = await openLive();
+
+  await stopAndRetry(result);
+  expect(FakeSse.last.url).toBe(`/api/containers/web/logs?tail=10000&since=${encodeURIComponent(at(5))}`);
+  send("live", "stdout", at(5));
+  send("new", "stdout", at(6));
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  await showBatch();
+
+  expect(texts(result.current.lines)).toEqual(["live", "new"]);
+});
+
+test("after an error in a time window, retry reads the same window again", async () => {
+  const range = { since: at(0), until: at(9) };
+  const { result } = renderHook(() => useLogStream("web", range));
+  await waitFor(() => {
+    expect(FakeSse.instances).toHaveLength(1);
+  });
+  const { url } = FakeSse.last;
+  send("a", "stdout", at(1));
+  await showBatch();
+
+  await stopAndRetry(result);
+  expect(FakeSse.last.url).toBe(url);
+  send("a", "stdout", at(1));
+  send("b", "stdout", at(2));
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  await showBatch();
+
+  expect(texts(result.current.lines)).toEqual(["a", "b"]);
+});
+
+test("an error keeps the lines that wait for their frame, and stays", async () => {
+  const result = await openLive();
+  expect(result.current.retry).toBeNull();
+
+  send("last", "stdout", at(6));
+  act(() => {
+    FakeSse.last.emit("error", "Docker is not connected");
+  });
+  await waitFor(() => {
+    expect(texts(result.current.lines)).toEqual(["live", "last"]);
+  });
+  runFrames();
+
+  expect(result.current.error).toBe("Docker is not connected");
+});
+
 test("switching containers clears old lines before the new stream opens", async () => {
   const { result, rerender } = renderHook(({ name }) => useLogStream(name), { initialProps: { name: "web" } });
   await waitFor(() => {
@@ -374,7 +446,7 @@ test("switching containers clears old lines before the new stream opens", async 
   expect(result.current.error).toBeNull();
 
   await waitFor(() => {
-    expect(result.current.error).toBe("The log stream stopped. Reload the page to try again.");
+    expect(result.current.error).toBe("The log stream stopped.");
   });
 });
 
@@ -383,7 +455,7 @@ test("an HTTP 4xx error gives the stopped message and does not reconnect, while 
   const { result, unmount } = renderHook(() => useLogStream("web"));
 
   await waitFor(() => {
-    expect(result.current.error).toBe("The log stream stopped. Reload the page to try again.");
+    expect(result.current.error).toBe("The log stream stopped.");
   });
   unmount();
 

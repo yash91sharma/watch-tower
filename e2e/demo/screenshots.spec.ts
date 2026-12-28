@@ -121,10 +121,7 @@ test("README screenshots", async ({ browser }) => {
   await shoot(desktop, "/", "Overview", "overview");
   await shoot(desktop, "/apps?group=photos", "Apps", "apps");
   // The update of the container: the release notes and the severity.
-  await open(desktop, "/containers/photos-server", "photos-server");
-  await desktop.getByRole("heading", { name: "Release source" }).evaluate((el) => el.scrollIntoView({ block: "center" }));
-  await desktop.waitForTimeout(500);
-  await desktop.screenshot({ path: `${OUT}/container.png` });
+  await shoot(desktop, "/containers/photos-server", "photos-server", "container");
   await desktop.goto("/containers/photos-ml/logs");
   await expect(desktop.getByText("slow job").first()).toBeVisible({ timeout: 30_000 });
   await desktop.waitForTimeout(DRAW_MS);
