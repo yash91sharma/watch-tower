@@ -131,6 +131,8 @@ test.describe("logged in", () => {
     });
 
     test(`apps, ${colorScheme}`, async ({ page }) => {
+      // The group must fit in the window: else, Playwright puts the masks in the wrong place.
+      await page.setViewportSize({ width: page.viewportSize()?.width ?? 1280, height: 1600 });
       await open(page, "/apps", "Apps", colorScheme);
       const group = page.getByRole("region", { name: E2E_GROUP });
       // The CPU and Memory columns (4 and 5), and the box of the sums in the group header

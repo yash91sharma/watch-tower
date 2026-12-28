@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { formatAgo, formatFullTime, formatLogTime, formatTime, isToday } from "@/lib/time";
+import { formatAgo, formatEventTime, formatFullTime, formatLogTime, formatTime, isToday } from "@/lib/time";
 
 test("formatTime shows the time in the browser time zone", () => {
   const iso = "2026-01-01T12:30:00Z";
@@ -24,6 +24,21 @@ test.each([
   [6 * 86400, "6 days ago"],
 ])("formatAgo of %i seconds ago is %s", (seconds, text) => {
   expect(formatAgo(before(seconds), NOW)).toBe(text);
+});
+
+const shortTime = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+test("formatEventTime shows the date, the time and how long ago it was", () => {
+  const iso = before(2 * 86400);
+
+  expect(formatEventTime(iso, NOW)).toBe(`${shortTime(iso)} (2 days ago)`);
+});
+
+test("formatEventTime of 7 days or more shows only the date and the time", () => {
+  const iso = before(7 * 86400);
+
+  expect(formatEventTime(iso, NOW)).toBe(shortTime(iso));
 });
 
 test("formatAgo of 7 days or more shows the date", () => {

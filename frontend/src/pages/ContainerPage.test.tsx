@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 
 import { triggerUnauthorized } from "@/api/client";
 import type { ContainerDetail, History } from "@/api/types";
-import { formatTime } from "@/lib/time";
+import { formatEventTime } from "@/lib/time";
 import { containerDetail, history } from "@/test/fixtures";
 import { gate } from "@/test/gate";
 import { renderRoute } from "@/test/render";
@@ -48,9 +48,11 @@ test("the page shows the events of the last 30 days, newest first", async () => 
 
   const events = within(await screen.findByRole("region", { name: "Events (last 30 days)" }));
   const items = events.getAllByRole("listitem").map((item) => item.textContent);
-  // A recent time shows how long ago it was. The full time is on hover.
-  expect(items).toEqual(["5 minutes ago: Healthy again", "2 hours ago: Unhealthy"]);
-  expect(events.getByText("5 minutes ago")).toHaveAttribute("title", formatTime(recovered));
+  // The exact time shows too: a phone has no hover, and the admin needs the time to find the lines in the log.
+  expect(items).toEqual([
+    `${formatEventTime(recovered, Date.now())}: Healthy again`,
+    `${formatEventTime(unhealthy, Date.now())}: Unhealthy`,
+  ]);
 });
 
 test("the update and the events come first, and the forms last", async () => {
@@ -225,8 +227,8 @@ test("an update event shows its result, in red when the update made the app wors
 
   const events = within(await screen.findByRole("region", { name: "Events (last 30 days)" }));
   expect(events.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-    "3 hours ago: New version 1.8.2 → 1.9.0 · Errors 0.2% → 4.1%",
-    "3 hours ago: New version 1.8.1 → 1.8.2 · Errors 0.2% → 0.2%",
+    `${formatEventTime(time, Date.now())}: New version 1.8.2 → 1.9.0 · Errors 0.2% → 4.1%`,
+    `${formatEventTime(time, Date.now())}: New version 1.8.1 → 1.8.2 · Errors 0.2% → 0.2%`,
   ]);
   expect(events.getByText("Errors 0.2% → 4.1%")).toHaveClass("text-destructive");
   expect(events.getByText("Errors 0.2% → 0.2%")).not.toHaveClass("text-destructive");

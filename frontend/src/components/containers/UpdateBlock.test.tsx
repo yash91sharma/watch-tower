@@ -121,6 +121,29 @@ test("with no update, the block shows the status", async () => {
   expect((await block()).getByText("No update. Status: up to date.")).toBeInTheDocument();
 });
 
+test.each([
+  ["no source", "WT does not check this container, because it has no release source."],
+  ["no check", "WT cannot check this container, because its tag is not a version."],
+  ["not checked", "WT has no check result for this container yet."],
+] as const)("with the status '%s', the block does not say that there is no update", async (status, text) => {
+  answer(containerDetail({ status, update: null }));
+  renderRoute("/containers/web");
+
+  const update = await block();
+  expect(update.getByText(text, { exact: false })).toBeInTheDocument();
+  expect(update.queryByText(/^No update/)).not.toBeInTheDocument();
+});
+
+test("with no release source, a link goes to the form that sets it", async () => {
+  answer(containerDetail({ status: "no source", release_source: null, update: null }));
+  renderRoute("/containers/web");
+
+  const link = (await block()).getByRole("link", { name: "Add a release source" });
+  const form = screen.getByRole("region", { name: "Release source" });
+  expect(form).toHaveAttribute("id", "release-source");
+  expect(link).toHaveAttribute("href", "/containers/web#release-source");
+});
+
 test("status update with no update row says that the next check gets the notes", async () => {
   // For example after a release source change: the repo is known, the notes are not made yet.
   answer(containerDetail({ status: "update", update: null }));

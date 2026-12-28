@@ -45,27 +45,23 @@ test.describe("logged in", () => {
     await expect(page.getByRole("button", { name: "Check now", exact: true })).toBeVisible();
   });
 
-  test("on a phone, the app table scrolls to the side and the name stays in view", async ({ page }) => {
-    test.skip((page.viewportSize()?.width ?? 0) >= 640, "Only a phone is narrower than the table");
+  test("on a phone, a row of the Apps page fits the screen and shows the update status", async ({ page }) => {
+    test.skip((page.viewportSize()?.width ?? 0) >= 640, "Only a phone has the narrow list");
     await page.goto("/apps");
 
     const group = page.getByRole("region", { name: "wt_test_e2e" });
-    const name = group.getByRole("link", { name: "wt_test_e2e_healthy", exact: true });
-    await expect(name).toBeVisible();
+    const row = group.getByRole("row").filter({ has: page.getByRole("link", { name: "wt_test_e2e_latest", exact: true }) });
+    const status = row.getByText("no check", { exact: true });
+    await expect(row.getByText("running", { exact: true })).toBeVisible();
+    await status.scrollIntoViewIfNeeded();
+    // The status is in the line of the name, and it is not cut.
+    await expect(status).toBeInViewport({ ratio: 1 });
+    const nameBox = await row.getByRole("link", { name: "wt_test_e2e_latest", exact: true }).boundingBox();
+    const statusBox = await status.boundingBox();
+    expect(Math.abs((nameBox?.y ?? NaN) - (statusBox?.y ?? 0))).toBeLessThan(20);
+    // Nothing to scroll to the side.
     const scroller = group.locator('[data-slot="table-container"]');
-    // Other host projects can come before the E2E group: scroll the page to the table first.
-    await scroller.scrollIntoViewIfNeeded();
-    await scroller.evaluate((element) => {
-      element.scrollLeft = element.scrollWidth;
-    });
-
-    await expect(group.getByRole("columnheader", { name: "Update" })).toBeInViewport();
-    await expect(group.getByRole("columnheader", { name: "Version" })).toBeVisible();
-    // The table scrolled, and the sticky name cell stays at the left edge of the scroll box.
-    expect(await scroller.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
-    const nameBox = await name.boundingBox();
-    const scrollerBox = await scroller.boundingBox();
-    expect(Math.abs((nameBox?.x ?? -1) - (scrollerBox?.x ?? 0))).toBeLessThan(60);
+    expect(await scroller.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
   });
 
   test("on a phone, the app list of the Overview fits the screen", async ({ page }) => {

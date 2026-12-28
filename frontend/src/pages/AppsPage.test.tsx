@@ -207,28 +207,36 @@ test("the Health column header has an (i) button that tells what the badges mean
   expect(within(health).getByRole("button", { name: "What the health badges mean" })).toBeInTheDocument();
 });
 
-test("on a phone, the table shows all columns and scrolls to the side with the name in view", async () => {
+test("on a phone, a row is a grid with all values and the update status is in its first line", async () => {
   answer([{ project: "web", label: "web", update: "none", containers: [container({ name: "app" })] }]);
   renderRoute("/apps");
 
   const region = await screen.findByRole("region", { name: "web" });
-  // jsdom has no CSS: the test checks the classes. No column is hidden on a phone.
-  const headers = within(region).getAllByRole("columnheader");
+  // jsdom has no CSS: the test checks the classes. No value is hidden on a phone.
   const cells = within(region).getAllByRole("cell");
-  expect([...headers, ...cells].some((cell) => cell.className.includes("max-sm:hidden"))).toBe(false);
   expect(cells).toHaveLength(8);
-  // The cells do not wrap, so the table is wider than a phone and scrolls to the side.
-  expect(within(region).getByRole("table").parentElement).toHaveClass("overflow-x-auto");
-  // The name column stays at the left during the scroll. It has a fixed width on a phone.
-  expect(headers[0]).toHaveClass("sticky", "left-0");
-  expect(cells[0]).toHaveClass("sticky", "left-0");
-  expect(cells[0]?.firstElementChild).toHaveClass("max-sm:w-36");
+  expect(cells.some((cell) => cell.className.includes("max-sm:hidden"))).toBe(false);
+  expect(cells[0]?.parentElement).toHaveClass("max-sm:grid");
+  expect(cells[0]).toHaveClass("max-sm:row-start-1");
+  expect(cells[7]).toHaveClass("max-sm:row-start-1");
+  // The header is only for screen readers, so its (i) button must not get the focus.
+  expect(within(region).getByRole("table").querySelector("thead")).toHaveClass("max-sm:sr-only");
+  expect(within(region).getByRole("button", { name: "What the health badges mean" }).parentElement).toHaveClass("max-sm:hidden");
   // A long name wraps, and the group header wraps (the count stays in the box).
   const name = within(region).getByRole("link", { name: "app" });
   expect(name).toHaveClass("max-sm:break-all");
-  // The table cells do not wrap (whitespace-nowrap). The name cell must, on a phone.
   expect(name.closest("td")).toHaveClass("max-sm:whitespace-normal");
   expect(within(region).getByRole("heading", { name: "web" }).parentElement).toHaveClass("flex-wrap");
+});
+
+test("on a tablet, the table scrolls to the side with the name in view", async () => {
+  answer([{ project: "web", label: "web", update: "none", containers: [container({ name: "app" })] }]);
+  renderRoute("/apps");
+
+  const region = await screen.findByRole("region", { name: "web" });
+  expect(within(region).getByRole("table").parentElement).toHaveClass("overflow-x-auto");
+  expect(within(region).getAllByRole("columnheader")[0]).toHaveClass("sm:sticky", "sm:left-0");
+  expect(within(region).getAllByRole("cell")[0]).toHaveClass("sm:sticky", "sm:left-0");
 });
 
 test("every second row has a stripe color", async () => {

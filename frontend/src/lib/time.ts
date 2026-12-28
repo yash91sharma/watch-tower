@@ -21,6 +21,13 @@ export function formatAgo(iso: string, now: number): string {
   return formatTime(iso);
 }
 
+/** The date and the time of an event of the last 30 days, and how long ago it was: "Dec 26, 2:56 AM (2 days ago)". */
+export function formatEventTime(iso: string, now: number): string {
+  const time = new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  // After 7 days, formatAgo gives the date again.
+  return now - Date.parse(iso) < 7 * DAY ? `${time} (${formatAgo(iso, now)})` : time;
+}
+
 const logTime = new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 const logDate = new Intl.DateTimeFormat("en", { month: "short", day: "2-digit" });
 

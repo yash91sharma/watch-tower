@@ -1,8 +1,9 @@
-// A time as "5 minutes ago", with the full time on hover.
+// A time as "5 minutes ago", with the full time on hover. With `exact`, the date and the time show too,
+// because a phone has no hover.
 // All RelativeTime nodes share one 60-second timer while at least one node is mounted.
 import { useSyncExternalStore } from "react";
 
-import { formatAgo, formatTime } from "@/lib/time";
+import { formatAgo, formatEventTime, formatTime } from "@/lib/time";
 
 let now = Date.now();
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -30,11 +31,11 @@ function getSnapshot() {
   return now;
 }
 
-export function RelativeTime({ iso }: { iso: string }) {
+export function RelativeTime({ iso, exact = false }: { iso: string; exact?: boolean }) {
   const current = useSyncExternalStore(subscribe, getSnapshot);
   return (
     <time dateTime={iso} title={formatTime(iso)}>
-      {formatAgo(iso, current)}
+      {exact ? formatEventTime(iso, current) : formatAgo(iso, current)}
     </time>
   );
 }

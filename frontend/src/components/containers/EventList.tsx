@@ -15,7 +15,7 @@ export function EventList({ events }: { events: ContainerDetail["events"] }) {
         <ul className="max-h-60 space-y-1 overflow-y-auto text-sm">
           {events.map((event) => (
             <li key={`${event.time}-${event.kind}`}>
-              <RelativeTime iso={event.time} />: {event.label}
+              <RelativeTime iso={event.time} exact />: {event.label}
               {event.impact_label && (
                 <>
                   {" · "}

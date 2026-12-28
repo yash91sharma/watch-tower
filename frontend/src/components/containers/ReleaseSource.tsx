@@ -5,6 +5,7 @@ import { useEffect, useState, type SubmitEvent } from "react";
 
 import { api, unwrap } from "@/api/client";
 import { showSavedContainer } from "@/api/queries";
+import { RELEASE_SOURCE_ID } from "@/components/containers/releaseSourceId";
 import { SourceHelp } from "@/components/containers/SourceHelp";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -45,7 +46,7 @@ export function ReleaseSource({ name, source, confirmed, onChangedChange }: Rele
   }
 
   return (
-    <Section title="Release source" actions={<SourceHelp />}>
+    <Section id={RELEASE_SOURCE_ID} title="Release source" actions={<SourceHelp />}>
       {editing ? (
         <form className="space-y-3" onSubmit={onSave}>
           <Field

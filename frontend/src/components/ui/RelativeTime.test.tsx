@@ -2,7 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { RelativeTime } from "@/components/ui/RelativeTime";
-import { formatTime } from "@/lib/time";
+import { formatEventTime, formatTime } from "@/lib/time";
 
 beforeEach(() => {
   vi.useFakeTimers({ now: Date.parse("2026-11-21T12:00:00Z") });
@@ -20,6 +20,13 @@ test("the time shows how long ago it was, and the full time on hover", () => {
   expect(time.tagName).toBe("TIME");
   expect(time).toHaveAttribute("datetime", iso);
   expect(time).toHaveAttribute("title", formatTime(iso));
+});
+
+test("with `exact`, the date and the time show without a hover", () => {
+  const iso = "2026-11-21T11:55:00Z";
+  render(<RelativeTime iso={iso} exact />);
+
+  expect(screen.getByText(formatEventTime(iso, Date.now()))).toHaveAttribute("datetime", iso);
 });
 
 test("the text changes when time goes on", () => {
