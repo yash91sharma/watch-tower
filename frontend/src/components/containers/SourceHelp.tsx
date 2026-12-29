@@ -1,4 +1,5 @@
-// The (i) button of the release source: what URL to enter, with one example for each kind of source.
+// The (i) button of the release source: what it does, and what URL to enter, with one example for
+// each kind of source.
 // Static help text: the API checks the value.
 import { InfoPopover } from "@/components/ui/InfoPopover";
 
@@ -20,6 +21,9 @@ export function SourceHelp() {
       align="end"
       className="w-[min(22rem,calc(100vw-2rem))]"
     >
+      <p>
+        WT looks for new versions of the app at this URL. With no URL, WT does no update check for this container.
+      </p>
       {KINDS.map((kind) => (
         <div key={kind.name} className="space-y-0.5">
           <p>

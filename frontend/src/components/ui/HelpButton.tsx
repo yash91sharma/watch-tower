@@ -15,7 +15,14 @@ const TERMS: { key: keyof Help; term: string }[] = [
   { key: "why", term: "Why" },
 ];
 
-export function HelpButton({ title, help, defaultLabel }: { title: string; help: Help; defaultLabel?: string }) {
+interface HelpButtonProps {
+  title: string;
+  help: Help;
+  /** The last line of the popup, for example "Default: 10 s". */
+  defaultText?: string;
+}
+
+export function HelpButton({ title, help, defaultText }: HelpButtonProps) {
   return (
     <InfoPopover label={`About ${title}`} title={title} className="space-y-2">
       <dl className="space-y-2">
@@ -26,7 +33,7 @@ export function HelpButton({ title, help, defaultLabel }: { title: string; help:
           </div>
         ))}
       </dl>
-      {defaultLabel && <MutedText small>Default: {defaultLabel}</MutedText>}
+      {defaultText && <MutedText small>{defaultText}</MutedText>}
     </InfoPopover>
   );
 }

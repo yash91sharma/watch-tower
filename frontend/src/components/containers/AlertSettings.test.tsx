@@ -139,3 +139,28 @@ test("the card says when the traffic and log alerts are off in Settings", async 
 
   expect(form.getByText("The traffic and log alerts are off in Settings.")).toBeInTheDocument();
 });
+
+test("each input has an (i) that tells what it does, when and why to change it, and its default", async () => {
+  // A number of the app hides the placeholder, so the popup must show the default.
+  const user = start({ alert_error_percent: 25 });
+  const form = await card();
+
+  for (const [label, note] of [
+    ["Server errors alert", null],
+    ["Server errors: limit (%)", "Default (10%)"],
+    ["Server errors: minimum requests", "Default (20)"],
+    ["Slow responses alert", null],
+    ["Slow responses: p95 limit (ms)", "Default (3× normal, at least 1.0 s)"],
+    ["Error lines alert", null],
+    ["Error lines: limit in 10 min", "Default (20, and 5× normal)"],
+    ["Failed logins alert", null],
+    ["Failed logins: limit in 10 min", "Default (50, and 5× normal)"],
+  ] as const) {
+    await user.click(form.getByRole("button", { name: `About ${label}` }));
+    const help = await screen.findByRole("dialog", { name: label });
+    for (const term of ["What it does", "When to change it", "Why"]) expect(help).toHaveTextContent(term);
+    if (note === null) expect(help).not.toHaveTextContent("Default (");
+    else expect(within(help).getByText(note)).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+  }
+});

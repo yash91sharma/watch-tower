@@ -196,3 +196,24 @@ test("each name shows one time: the labels are the same as on the Settings page"
   expect(form.getAllByText("Crash alert")).toHaveLength(1);
   expect(form.queryByRole("heading", { level: 3 })).not.toBeInTheDocument();
 });
+
+test("each input has an (i) that tells what it does, when and why to change it, and its default", async () => {
+  // A value of the app hides the placeholder, so the popup must show the default.
+  const user = start({ uptime_failures: 1, crash_wait_minutes: 9 });
+  const form = await card();
+
+  for (const [label, note] of [
+    ["Uptime check: URL", null],
+    ["Uptime check: interval", "Default (6 h)"],
+    ["Uptime check: failures before alert", "Default (3)"],
+    ["Crash alert", "Default (on)"],
+    ["Crash alert: wait (minutes)", "Default (5 min)"],
+  ] as const) {
+    await user.click(form.getByRole("button", { name: `About ${label}` }));
+    const help = await screen.findByRole("dialog", { name: label });
+    for (const term of ["What it does", "When to change it", "Why"]) expect(help).toHaveTextContent(term);
+    if (note === null) expect(help).not.toHaveTextContent("Default (");
+    else expect(within(help).getByText(note)).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+  }
+});

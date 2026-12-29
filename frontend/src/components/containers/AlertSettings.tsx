@@ -6,8 +6,10 @@ import { type SubmitEvent, useEffect } from "react";
 import { api, unwrap } from "@/api/client";
 import { showSavedContainer } from "@/api/queries";
 import type { AlertConfig, AlertConfigIn } from "@/api/types";
+import { ALERT_HELP } from "@/components/containers/settingsHelp";
 import { Field, SelectField } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
+import { HelpButton } from "@/components/ui/HelpButton";
 import { MutedText } from "@/components/ui/MutedText";
 import { SaveActions } from "@/components/ui/SaveActions";
 import { Section } from "@/components/ui/Section";
@@ -102,6 +104,7 @@ export function AlertSettings({ name, config, onChangedChange }: AlertSettingsPr
           <div key={toggle} className="space-y-3">
             <SelectField
               label={LABELS[toggle]}
+              help={<HelpButton title={LABELS[toggle]} help={ALERT_HELP[toggle]} />}
               value={form.values[toggle]}
               options={ON_OFF}
               onChange={(value) => {
@@ -112,6 +115,13 @@ export function AlertSettings({ name, config, onChangedChange }: AlertSettingsPr
               <Field
                 key={item.key}
                 label={LABELS[item.key]}
+                help={
+                  <HelpButton
+                    title={LABELS[item.key]}
+                    help={ALERT_HELP[item.key]}
+                    defaultText={config.defaults[item.default]}
+                  />
+                }
                 inputMode="decimal"
                 placeholder={config.defaults[item.default]}
                 value={form.values[item.key]}

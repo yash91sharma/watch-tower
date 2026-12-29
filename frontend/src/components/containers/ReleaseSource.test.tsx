@@ -139,13 +139,15 @@ test("with no source, the page says so and edit starts with an empty value", asy
   expect(form.getByLabelText("GitHub or Docker Hub URL")).toHaveValue("");
 });
 
-test("the (i) button shows what to enter, with a GitHub and a Docker Hub example", async () => {
+test("the (i) button tells what the release source does, and shows what to enter, with a GitHub and a Docker Hub example", async () => {
   const user = start("nginx/nginx", false);
   const form = await section();
 
   await user.click(form.getByRole("button", { name: "What to enter" }));
 
   const help = await screen.findByRole("dialog", { name: "What to enter" });
+  expect(help).toHaveTextContent("WT looks for new versions of the app at this URL.");
+  expect(help).toHaveTextContent("With no URL, WT does no update check");
   expect(help).toHaveTextContent("https://github.com/immich-app/immich");
   expect(help).toHaveTextContent("https://hub.docker.com/r/searxng/searxng");
   await user.keyboard("{Escape}");

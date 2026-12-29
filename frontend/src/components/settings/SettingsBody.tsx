@@ -94,7 +94,7 @@ export function SettingsBody({ data, sections }: SettingsBodyProps) {
     const shared = {
       label,
       value: values[key],
-      help: <HelpButton title={label} help={FIELD_HELP[key]} defaultLabel={data.defaults[key]} />,
+      help: <HelpButton title={label} help={FIELD_HELP[key]} defaultText={`Default: ${data.defaults[key]}`} />,
       onChange: (value: string) => {
         update(key, value);
       },

@@ -7,9 +7,11 @@ import { type SubmitEvent, useEffect } from "react";
 import { api, unwrap } from "@/api/client";
 import { containersQuery, showSavedContainer } from "@/api/queries";
 import type { HealthConfig, HealthConfigIn, Uptime } from "@/api/types";
+import { HEALTH_HELP } from "@/components/containers/settingsHelp";
 import { Button } from "@/components/ui/button";
 import { Field, SelectField } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
+import { HelpButton } from "@/components/ui/HelpButton";
 import { MutedText } from "@/components/ui/MutedText";
 import { RelativeTime } from "@/components/ui/RelativeTime";
 import { SaveActions } from "@/components/ui/SaveActions";
@@ -82,12 +84,25 @@ export function HealthChecks({ name, config, uptime, onChangedChange }: HealthCh
     label: item.label,
   }));
 
+  // The default of each input. A saved value hides the placeholder, so the (i) popup shows it too.
+  const defaults: Partial<Record<Key, string>> = {
+    uptime_interval_minutes: config.interval_options.find((item) => item.minutes === null)?.label,
+    uptime_failures: config.failures_default_label,
+    crash_alert: config.crash_alert_options.find((item) => item.value === null)?.label,
+    crash_wait_minutes: config.crash_wait_default_label,
+  };
+
+  function help(key: Key) {
+    return <HelpButton title={LABELS[key]} help={HEALTH_HELP[key]} defaultText={defaults[key]} />;
+  }
+
   return (
     <Section title="Health checks">
       <form className="space-y-4" onSubmit={onSubmit}>
         <div className="space-y-3">
           <Field
             label={LABELS.uptime_url}
+            help={help("uptime_url")}
             inputMode="url"
             placeholder="http://app:8080/health"
             value={form.values.uptime_url}
@@ -97,6 +112,7 @@ export function HealthChecks({ name, config, uptime, onChangedChange }: HealthCh
           />
           <SelectField
             label={LABELS.uptime_interval_minutes}
+            help={help("uptime_interval_minutes")}
             value={form.values.uptime_interval_minutes}
             options={intervals}
             onChange={(value) => {
@@ -105,6 +121,7 @@ export function HealthChecks({ name, config, uptime, onChangedChange }: HealthCh
           />
           <Field
             label={LABELS.uptime_failures}
+            help={help("uptime_failures")}
             inputMode="numeric"
             placeholder={config.failures_default_label}
             value={form.values.uptime_failures}
@@ -136,6 +153,7 @@ export function HealthChecks({ name, config, uptime, onChangedChange }: HealthCh
         <div className="space-y-3">
           <SelectField
             label={LABELS.crash_alert}
+            help={help("crash_alert")}
             value={form.values.crash_alert}
             options={crashOptions}
             onChange={(value) => {
@@ -144,6 +162,7 @@ export function HealthChecks({ name, config, uptime, onChangedChange }: HealthCh
           />
           <Field
             label={LABELS.crash_wait_minutes}
+            help={help("crash_wait_minutes")}
             inputMode="numeric"
             placeholder={config.crash_wait_default_label}
             value={form.values.crash_wait_minutes}
