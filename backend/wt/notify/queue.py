@@ -1,7 +1,7 @@
 """The push queue: 1 queue in memory for each subscribed device, with retries.
 
 The first try of a message is immediate. After a temporary fault (for example no internet),
-the message waits in the queue of that device. See `docs/push_queue/design.md`.
+the message waits in the queue of that device.
 """
 
 import asyncio
