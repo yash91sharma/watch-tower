@@ -455,6 +455,8 @@ metadata = SQLModel.metadata
 
 # The upper limits of the response time ranges (ms). The last range has no limit.
 DURATION_LIMITS_MS = (100, 250, 500, 1000, 2500, 5000)
+# The longest p95 that WT can measure: the last range has no upper limit.
+MAX_P95_MS = DURATION_LIMITS_MS[-1]
 
 
 def empty_durations() -> list[int]:

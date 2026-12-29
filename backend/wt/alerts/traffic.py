@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from wt.alerts.detect import alert_key
 from wt.alerts.presets import ActivePreset, AlertPreset, AlertPresetOut
-from wt.db.models import AlertKind, Container, Severity
+from wt.db.models import MAX_P95_MS, AlertKind, Container, Severity
 from wt.logs.counts import Counts, format_ms
 
 TRAFFIC_KINDS = (
@@ -26,6 +26,8 @@ WINDOW_MINUTES = 10
 CLOSE_MINUTES = 3
 _CLOSE_FACTOR = 0.5
 _SLOW_CLOSE_FACTOR = 0.7
+# A slow alert always needs a p95 of at least this many times the normal.
+_MIN_SLOW_FACTOR = 2
 # Half or more of the requests fail: a critical alert (a high-priority push).
 _CRITICAL_ERROR_PERCENT = 50.0
 # WT uses a normal only with this much data.
@@ -62,7 +64,7 @@ TRAFFIC_RULES: dict[ActivePreset, TrafficRules] = {
         min_errors=5,
         slow_factor=5,
         slow_min_ms=3000,
-        slow_no_normal_ms=10_000,
+        slow_no_normal_ms=MAX_P95_MS,
         error_lines=50,
         failed_logins=100,
         normal_factor=10,
@@ -73,7 +75,7 @@ TRAFFIC_RULES: dict[ActivePreset, TrafficRules] = {
         min_errors=3,
         slow_factor=3,
         slow_min_ms=1000,
-        slow_no_normal_ms=5000,
+        slow_no_normal_ms=MAX_P95_MS,
         error_lines=20,
         failed_logins=50,
         normal_factor=5,
@@ -315,12 +317,7 @@ def _slow(
     min_requests: int,
 ) -> TrafficEval:
     usual_p95 = usual.p95_ms if usual is not None else None
-    if app.p95_ms is not None:
-        limit = float(app.p95_ms)
-    elif usual_p95 is not None:
-        limit = max(rules.slow_factor * usual_p95, rules.slow_min_ms)
-    else:
-        limit = rules.slow_no_normal_ms
+    limit = _slow_limit(app.p95_ms, usual_p95, rules)
     now = windows[0]
     value = now.p95_ms or 0.0
     recovered = now.requests < min_requests or all(
@@ -410,6 +407,23 @@ def _failed_logins(
         detail=f"{now} failed logins (limit {limit:.0f})",
     )
     return TrafficEval(finding, recovered)
+
+
+def _slow_limit(
+    app_limit: int | None, usual_p95: float | None, rules: TrafficRules
+) -> float:
+    """The number of the app, or the preset limit. WT cannot measure a p95 above
+    MAX_P95_MS, so a higher limit becomes MAX_P95_MS. But an app that is always slow keeps
+    the higher limit: it gives no alert, because its normal is too near to MAX_P95_MS.
+    """
+    if app_limit is not None:
+        return float(min(app_limit, MAX_P95_MS))
+    if usual_p95 is None:
+        return rules.slow_no_normal_ms
+    limit = max(rules.slow_factor * usual_p95, rules.slow_min_ms)
+    if usual_p95 * _MIN_SLOW_FACTOR <= MAX_P95_MS:
+        return min(limit, MAX_P95_MS)
+    return limit
 
 
 def _count_limit(

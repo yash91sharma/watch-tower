@@ -8,12 +8,13 @@ from wt.alerts.traffic import (
     Extra,
     Normal,
     TrafficFinding,
+    TrafficRules,
     alert_lines,
     evaluate_app,
     normal,
     traffic_rules,
 )
-from wt.db.models import AlertKind, Container, Severity
+from wt.db.models import MAX_P95_MS, AlertKind, Container, Severity
 from wt.logs.counts import Counts, format_ms
 
 MEDIUM = TRAFFIC_RULES["medium"]
@@ -157,6 +158,38 @@ def test_slow_responses_against_the_normal() -> None:
     assert finding is not None
     assert finding.message == "p95 response time 2.4 s in 10 min. Normal: 243 ms."
     assert finding.limit == 1000
+
+
+@pytest.mark.parametrize("rules", TRAFFIC_RULES.values(), ids=TRAFFIC_RULES.keys())
+def test_each_preset_can_give_a_slow_alert_with_no_normal(rules: TrafficRules) -> None:
+    evals = evaluate_app("photos", [slow(40)], None, rules, AppSettings(), Extra())
+
+    assert evals[SLOW].triggered is not None
+
+
+def test_a_slow_limit_above_the_longest_p95_is_the_longest_p95() -> None:
+    # A number of the app that an older WT saved.
+    finding = run([slow(40)], app=AppSettings(p95_ms=8000))[SLOW]
+    assert finding is not None
+    assert finding.limit == MAX_P95_MS
+
+    # Normal p95 = 2,425 ms: 3 x normal is more than WT can measure.
+    usual = Normal(360, counts(3600, durations=[0, 0, 0, 0, 3600, 0, 0]))
+    finding = run([slow(40)], usual)[SLOW]
+    assert finding is not None
+    assert finding.limit == MAX_P95_MS
+
+
+def test_an_app_that_is_always_slow_gives_no_slow_alert() -> None:
+    # Normal p95 = 4,875 ms: WT cannot measure 2 times this value.
+    usual = Normal(360, counts(3600, durations=[0, 0, 0, 0, 0, 3600, 0]))
+
+    evals = evaluate_app(
+        "photos", [slow(40)] * 3, usual, MEDIUM, AppSettings(), Extra()
+    )
+
+    assert evals[SLOW].triggered is None
+    assert evals[SLOW].recovered
 
 
 def test_a_normal_needs_6_hours_and_100_requests() -> None:

@@ -54,7 +54,7 @@ export const ALERT_HELP: Record<keyof AlertConfigIn, Help> = {
   },
   alert_p95_ms: {
     what: "WT sends the alert when the p95 response time in 10 minutes is this number of milliseconds or more. The p95 is the time in which 95% of the requests are complete.",
-    when: "Enter a number if you know how fast this app must be, for example 800. The maximum useful number is 5000, because WT does not measure a longer p95. Leave it empty to use the default.",
+    when: "Enter a number if you know how fast this app must be, for example 800. The maximum is 5000, because WT does not measure a longer p95: a larger number becomes 5000. Leave it empty to use the default.",
     why: "The default compares the app with its normal, which is its p95 in the last 24 hours. Your number replaces this rule with a fixed limit.",
   },
   alert_log_errors: {

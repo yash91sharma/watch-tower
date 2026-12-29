@@ -346,3 +346,18 @@ async def test_import_rejects_a_bad_uptime_url(
     assert message in dry.json()["errors"][0]["message"]
     assert real.status_code == 422
     assert real.json()["detail"][0]["field"] == "containers.1.uptime_url"
+
+
+@pytest.mark.anyio
+async def test_import_of_an_old_file_lowers_a_p95_limit_that_wt_cannot_measure(
+    app: FastAPI, user_client: httpx.AsyncClient
+) -> None:
+    web = {**CONFIG["containers"][1], "alert_p95_ms": 8000}
+
+    response = await do_import(
+        user_client, {**CONFIG, "containers": [web]}, dry_run=False
+    )
+
+    assert response.json()["valid"] is True
+    export = (await user_client.get("/api/config/export")).json()
+    assert export["containers"] == [{**web, "alert_p95_ms": 5000}]

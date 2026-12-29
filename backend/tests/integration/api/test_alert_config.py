@@ -126,6 +126,24 @@ async def test_put_bad_values_give_422(
     assert [item["field"] for item in response.json()["detail"]] == [field]
 
 
+async def test_a_p95_limit_above_the_longest_p95_becomes_the_longest_p95(
+    ctx: AppContext, user_client: httpx.AsyncClient
+) -> None:
+    response = await put(user_client, {"alert_p95_ms": "8000"})
+
+    assert response.status_code == 200
+    assert response.json()["alert_p95_ms"] == 5000
+    assert saved(ctx).alert_p95_ms == 5000
+
+    # An older WT saved a larger number: the page still opens.
+    with Session(ctx.engine) as session:
+        row = session.exec(select(Container).where(Container.name == "web")).one()
+        row.alert_p95_ms = 8000
+        session.commit()
+    config = (await user_client.get("/api/containers/web")).json()["alert_config"]
+    assert config["alert_p95_ms"] == 5000
+
+
 async def test_put_for_an_unknown_container_gives_404(
     ctx: AppContext, user_client: httpx.AsyncClient
 ) -> None:
