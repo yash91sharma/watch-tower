@@ -4,6 +4,7 @@ import { screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { beforeEach, expect, test } from "vitest";
 
+import { openContainerSections } from "@/test/containerSections";
 import { container, containerDetail, history, overview } from "@/test/fixtures";
 import { setDesktop } from "@/test/media";
 import { stubBrowserPasskeys } from "@/test/passkeys";
@@ -11,8 +12,9 @@ import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
 import { openSettingsSections } from "@/test/settings";
 
-// The Settings page opens its sections only on a click: open all of them first.
+// The sections of the Settings and container pages open only on a click: open all of them first.
 beforeEach(() => {
+  openContainerSections();
   openSettingsSections();
 });
 

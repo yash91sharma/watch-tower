@@ -26,6 +26,7 @@ from wt.config import (
     minutes_label,
 )
 from wt.db.models import Container
+from wt.health.config import health_config
 from wt.health.uptime import UptimeCheck, UptimeState
 from wt.net import is_safe_outbound_url
 
@@ -71,6 +72,9 @@ class HealthConfigOut(HealthConfigIn):
     failures_default_label: str
     crash_alert_options: list[CrashAlertOption]
     crash_wait_default_label: str
+    # The values that WT uses, for the section header. For example "Uptime every 6 h ·
+    # Crash alert on".
+    summary: str
 
 
 class UptimeOut(BaseModel):
@@ -79,6 +83,18 @@ class UptimeOut(BaseModel):
     # The last result, for example "HTTP 200". None before the first check.
     detail: str | None
     last_checked: datetime | None
+
+
+def _summary(row: Container, settings: Settings) -> str:
+    config = health_config(row, settings)
+    minutes = int(config.uptime_interval.total_seconds() // 60)
+    uptime = (
+        f"Uptime every {minutes_label(minutes)}"
+        if config.uptime_url
+        else "No uptime check"
+    )
+    crash = "off" if config.crash_wait is None else "on"
+    return f"{uptime} · Crash alert {crash}"
 
 
 def health_config_out(row: Container, settings: Settings) -> HealthConfigOut:
@@ -103,6 +119,7 @@ def health_config_out(row: Container, settings: Settings) -> HealthConfigOut:
         crash_wait_default_label=(
             f"Default ({minutes_label(settings.crash_wait_minutes)})"
         ),
+        summary=_summary(row, settings),
     )
 
 

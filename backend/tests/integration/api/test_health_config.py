@@ -94,6 +94,7 @@ async def test_detail_has_the_defaults_and_the_options(
             {"value": False, "label": "Off"},
         ],
         "crash_wait_default_label": "Default (5 min)",
+        "summary": "No uptime check · Crash alert on",
     }
     assert body["uptime"] is None
     # No URL: the badge shows the Docker health.
@@ -116,6 +117,7 @@ async def test_put_saves_the_overrides_and_gives_the_config(
     assert response.status_code == 200
     body = response.json()
     assert body["uptime_url"] == f"{URL}?full=1"
+    assert body["summary"] == "Uptime every 30 min · Crash alert off"
     assert (
         body["uptime_interval_minutes"],
         body["uptime_failures"],

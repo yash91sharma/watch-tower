@@ -1,4 +1,5 @@
-"""The traffic and log alert settings of one container (the "Alerts for this app" card).
+"""The traffic and log alert settings of one container (the "Traffic alerts" and
+"Log alerts" sections).
 The detail of the container (wt.api.containers) shows them.
 """
 
@@ -8,7 +9,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 from sqlmodel import Session
 
-from wt.alerts.traffic import traffic_rules
+from wt.alerts.traffic import AppSettings, traffic_rules
 from wt.api.deps import Ctx, get_container
 from wt.config import (
     AlertCount,
@@ -24,6 +25,7 @@ from wt.logs.counts import format_ms
 router = APIRouter(prefix="/containers", tags=["containers"])
 
 OFF_NOTE = "The traffic and log alerts are off in Settings."
+_OFF_SUMMARY = "Off in Settings"
 
 
 class AlertConfigIn(BaseModel):
@@ -57,12 +59,21 @@ class AlertDefaultsOut(BaseModel):
 
 class AlertConfigOut(AlertConfigIn):
     defaults: AlertDefaultsOut
-    # A note for the card. None: the preset is on.
+    # A note for the 2 sections. None: the preset is on.
     note: str | None
+    # The alerts that are on, for the section headers. For example "Errors on · Slow off ·
+    # Logins on".
+    traffic_summary: str
+    log_summary: str
+
+
+def _on_off(name: str, on: bool) -> str:
+    return f"{name} {'on' if on else 'off'}"
 
 
 def alert_config_out(row: Container, settings: Settings) -> AlertConfigOut:
     values = AlertConfigIn.model_validate(row, from_attributes=True)
+    app = AppSettings.from_row(row)
     rules = traffic_rules(settings.traffic_alert_preset)
     if rules is None:
         off = "Default (off)"
@@ -73,6 +84,7 @@ def alert_config_out(row: Container, settings: Settings) -> AlertConfigOut:
             error_lines=off,
             failed_logins=off,
         )
+        traffic_summary = log_summary = _OFF_SUMMARY
     else:
         factor = f"{rules.normal_factor:g}× normal"
         defaults = AlertDefaultsOut(
@@ -85,10 +97,20 @@ def alert_config_out(row: Container, settings: Settings) -> AlertConfigOut:
             error_lines=f"Default ({rules.error_lines}, and {factor})",
             failed_logins=f"Default ({rules.failed_logins}, and {factor})",
         )
+        traffic_summary = " · ".join(
+            (
+                _on_off("Errors", app.errors),
+                _on_off("Slow", app.slow),
+                _on_off("Logins", app.auth),
+            )
+        )
+        log_summary = _on_off("Error lines", app.log_errors)
     return AlertConfigOut(
         **values.model_dump(),
         defaults=defaults,
         note=OFF_NOTE if rules is None else None,
+        traffic_summary=traffic_summary,
+        log_summary=log_summary,
     )
 
 

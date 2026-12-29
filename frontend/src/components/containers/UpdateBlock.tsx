@@ -17,13 +17,15 @@ interface UpdateBlockProps {
   status: Status;
   /** Why the last check failed. */
   statusDetail: string | null;
+  /** Opens the "Release source" section, before the link goes to it. */
+  onAddSource: () => void;
 }
 
-export function UpdateBlock({ update, latestUrl, status, statusDetail }: UpdateBlockProps) {
+export function UpdateBlock({ update, latestUrl, status, statusDetail, onAddSource }: UpdateBlockProps) {
   return (
     <Section title="Update">
       {update === null ? (
-        <NoUpdate status={status} statusDetail={statusDetail} />
+        <NoUpdate status={status} statusDetail={statusDetail} onAddSource={onAddSource} />
       ) : (
         <>
           <DetailList
@@ -63,7 +65,7 @@ const NO_UPDATE_TEXTS: Record<Status, string> = {
   error: "The last check failed.",
 };
 
-function NoUpdate({ status, statusDetail }: { status: Status; statusDetail: string | null }) {
+function NoUpdate({ status, statusDetail, onAddSource }: Pick<UpdateBlockProps, "status" | "statusDetail" | "onAddSource">) {
   if (statusDetail !== null) return <MutedText>The last check failed: {statusDetail}</MutedText>;
   return (
     <MutedText>
@@ -71,7 +73,7 @@ function NoUpdate({ status, statusDetail }: { status: Status; statusDetail: stri
       {status === "no source" && (
         <>
           {" "}
-          <Link to={`#${RELEASE_SOURCE_ID}`} className="underline underline-offset-4">
+          <Link to={`#${RELEASE_SOURCE_ID}`} onClick={onAddSource} className="underline underline-offset-4">
             Add a release source
           </Link>
         </>

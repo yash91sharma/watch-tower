@@ -3763,13 +3763,23 @@
               }
             ],
             "title": "Note"
+          },
+          "traffic_summary": {
+            "type": "string",
+            "title": "Traffic Summary"
+          },
+          "log_summary": {
+            "type": "string",
+            "title": "Log Summary"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "defaults",
-          "note"
+          "note",
+          "traffic_summary",
+          "log_summary"
         ],
         "title": "AlertConfigOut"
       },
@@ -4641,6 +4651,10 @@
           },
           "alert_config": {
             "$ref": "#/components/schemas/AlertConfigOut"
+          },
+          "source_summary": {
+            "type": "string",
+            "title": "Source Summary"
           }
         },
         "type": "object",
@@ -4663,7 +4677,8 @@
           "events",
           "health_config",
           "uptime",
-          "alert_config"
+          "alert_config",
+          "source_summary"
         ],
         "title": "ContainerDetail"
       },
@@ -5421,6 +5436,10 @@
           "crash_wait_default_label": {
             "type": "string",
             "title": "Crash Wait Default Label"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
           }
         },
         "additionalProperties": false,
@@ -5429,7 +5448,8 @@
           "interval_options",
           "failures_default_label",
           "crash_alert_options",
-          "crash_wait_default_label"
+          "crash_wait_default_label",
+          "summary"
         ],
         "title": "HealthConfigOut",
         "description": "The overrides, with the options and default labels for the UI."
@@ -6682,13 +6702,18 @@
           "source_confirmed": {
             "type": "boolean",
             "title": "Source Confirmed"
+          },
+          "source_summary": {
+            "type": "string",
+            "title": "Source Summary"
           }
         },
         "type": "object",
         "required": [
           "name",
           "release_source",
-          "source_confirmed"
+          "source_confirmed",
+          "source_summary"
         ],
         "title": "ReleaseSourceOut"
       },

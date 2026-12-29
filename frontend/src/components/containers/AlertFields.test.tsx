@@ -4,6 +4,7 @@ import { delay, http, HttpResponse } from "msw";
 import { beforeEach, expect, test } from "vitest";
 
 import type { AlertConfig } from "@/api/types";
+import { openContainerSections } from "@/test/containerSections";
 import { alertConfig, containerDetail } from "@/test/fixtures";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
@@ -27,17 +28,20 @@ function start(config: Partial<AlertConfig> = {}) {
   return user;
 }
 
-async function card() {
-  return within(await screen.findByRole("region", { name: "Alerts for this app" }));
+// The page. The Save bar is not in the section.
+async function page() {
+  await screen.findByRole("region", { name: "Traffic alerts" });
+  return screen;
 }
 
 beforeEach(() => {
+  openContainerSections();
   saved = [];
 });
 
-test("with no overrides the card shows the 4 alerts on and the defaults of the preset", async () => {
+test("with no overrides the page shows the 4 alerts on and the defaults of the preset", async () => {
   start();
-  const form = await card();
+  const form = await page();
 
   for (const label of ["Server errors", "Slow responses", "Error lines", "Failed logins"]) {
     const select = form.getByLabelText(`${label} alert`);
@@ -55,12 +59,11 @@ test("with no overrides the card shows the 4 alerts on and the defaults of the p
     "placeholder",
     "Default (50, and 5× normal)",
   );
-  expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
 });
 
 test("save sends the text of each input", async () => {
   const user = start();
-  const form = await card();
+  const form = await page();
 
   await user.selectOptions(form.getByLabelText("Server errors alert"), "Off");
   await user.type(form.getByLabelText("Server errors: limit (%)"), "2.5");
@@ -87,7 +90,7 @@ test("save sends the text of each input", async () => {
 
 test("after Save the new value shows at once, before the refetch ends", async () => {
   const user = start();
-  const form = await card();
+  const form = await page();
   server.use(http.get("*/api/containers/:name", () => delay("infinite")));
 
   await user.selectOptions(form.getByLabelText("Server errors alert"), "Off");
@@ -100,7 +103,7 @@ test("after Save the new value shows at once, before the refetch ends", async ()
 
 test("the saved values show in the inputs, and Discard gives them back", async () => {
   const user = start({ alert_slow: false, alert_auth: true, alert_failed_logins: 30 });
-  const form = await card();
+  const form = await page();
 
   expect(form.getByLabelText("Slow responses alert")).toHaveDisplayValue("Off");
   expect(form.getByLabelText("Failed logins alert")).toHaveDisplayValue("On");
@@ -123,7 +126,7 @@ test("save shows the backend field errors", async () => {
       ),
     ),
   );
-  const form = await card();
+  const form = await page();
 
   await user.type(form.getByLabelText("Slow responses: p95 limit (ms)"), "0");
   await user.click(form.getByRole("button", { name: "Save" }));
@@ -133,17 +136,17 @@ test("save shows the backend field errors", async () => {
   ).toBeInTheDocument();
 });
 
-test("the card says when the traffic and log alerts are off in Settings", async () => {
+test("both alert sections say when the traffic and log alerts are off in Settings", async () => {
   start({ note: "The traffic and log alerts are off in Settings." });
-  const form = await card();
+  const form = await page();
 
-  expect(form.getByText("The traffic and log alerts are off in Settings.")).toBeInTheDocument();
+  expect(form.getAllByText("The traffic and log alerts are off in Settings.")).toHaveLength(2);
 });
 
 test("each input has an (i) that tells what it does, when and why to change it, and its default", async () => {
   // A number of the app hides the placeholder, so the popup must show the default.
   const user = start({ alert_error_percent: 25 });
-  const form = await card();
+  const form = await page();
 
   for (const [label, note] of [
     ["Server errors alert", null],

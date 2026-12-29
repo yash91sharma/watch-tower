@@ -1,26 +1,25 @@
-// One container: its state, update, events, resources, traffic and errors, then the forms: checks,
+// One container: its state, update, events, resources, traffic and errors, then the settings: checks,
 // alerts and release source. A notification opens this page, so the news comes first.
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 import { Link, useParams } from "react-router";
 
 import { containerHistoryQuery, containerQuery, overviewQuery } from "@/api/queries";
 import type { ContainerDetail } from "@/api/types";
-import { AlertSettings } from "@/components/containers/AlertSettings";
 import { HealthBadge, StateLabel } from "@/components/containers/badges";
+import { ContainerSettings } from "@/components/containers/ContainerSettings";
 import { EventList } from "@/components/containers/EventList";
-import { HealthChecks } from "@/components/containers/HealthChecks";
 import { HealthHelp } from "@/components/containers/HealthHelp";
-import { ReleaseSource } from "@/components/containers/ReleaseSource";
+import { RELEASE_SOURCE_ID } from "@/components/containers/releaseSourceId";
+import { CONTAINER_OPEN_KEY } from "@/components/containers/sections";
 import { ErrorsSection, TrafficSection } from "@/components/containers/TrafficSections";
 import { UpdateBlock } from "@/components/containers/UpdateBlock";
 import { HistoryCharts } from "@/components/metrics/HistoryCharts";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
 import { buttonClass } from "@/components/ui/button";
 import { DetailList } from "@/components/ui/DetailList";
-import { LeaveGuard } from "@/components/ui/LeaveGuard";
 import { QueryPending } from "@/components/ui/QueryPending";
 import { Section } from "@/components/ui/Section";
+import { useExpanded } from "@/lib/collapsed";
 import { usePageTitle } from "@/lib/pageTitle";
 import { containerLogsPath } from "@/lib/paths";
 
@@ -38,7 +37,7 @@ export function ContainerPage() {
           Logs
         </Link>
       </div>
-      {/* The key: another container gets new charts and closed forms. A form never saves into another container. */}
+      {/* The key: another container gets new charts and forms. A form never saves into another container. */}
       {data === undefined ? <QueryPending error={error} /> : <Details key={data.name} container={data} />}
     </div>
   );
@@ -46,14 +45,9 @@ export function ContainerPage() {
 
 function Details({ container }: { container: ContainerDetail }) {
   const { name } = container;
-  // The forms with unsaved changes. The page has one guard for all of them, because the router
-  // supports only one blocker at a time.
-  const [healthChanged, setHealthChanged] = useState(false);
-  const [alertsChanged, setAlertsChanged] = useState(false);
-  const [sourceChanged, setSourceChanged] = useState(false);
+  const sections = useExpanded(CONTAINER_OPEN_KEY);
   return (
     <>
-      <LeaveGuard when={healthChanged || alertsChanged || sourceChanged} />
       <DetailList
         items={[
           { term: "State", value: <StateLabel state={container.state} /> },
@@ -75,17 +69,13 @@ function Details({ container }: { container: ContainerDetail }) {
         latestUrl={container.latest_url}
         status={container.status}
         statusDetail={container.status_detail}
+        onAddSource={() => {
+          sections.open([RELEASE_SOURCE_ID]);
+        }}
       />
       <EventList events={container.events} />
       <Metrics name={name} />
-      <HealthChecks name={name} config={container.health_config} uptime={container.uptime} onChangedChange={setHealthChanged} />
-      <AlertSettings name={name} config={container.alert_config} onChangedChange={setAlertsChanged} />
-      <ReleaseSource
-        name={name}
-        source={container.release_source}
-        confirmed={container.source_confirmed}
-        onChangedChange={setSourceChanged}
-      />
+      <ContainerSettings container={container} sections={sections} />
     </>
   );
 }

@@ -61,6 +61,15 @@ class ReleaseSourceOut(BaseModel):
     name: str
     release_source: str | None
     source_confirmed: bool
+    source_summary: str
+
+
+def source_summary(row: Container) -> str:
+    """The release source for the section header, for example "nginx/nginx · confirmed"."""
+    if row.release_source is None:
+        return "Not set"
+    state = "confirmed" if row.source_confirmed else "not confirmed"
+    return f"{row.release_source} · {state}"
 
 
 @router.put("/{name}/release-source")
@@ -75,6 +84,7 @@ def put_release_source(name: str, body: ReleaseSourceIn, ctx: Ctx) -> ReleaseSou
             name=row.name,
             release_source=row.release_source,
             source_confirmed=row.source_confirmed,
+            source_summary=source_summary(row),
         )
 
 
@@ -341,6 +351,8 @@ class ContainerDetail(ContainerOut):
     uptime: UptimeOut | None
     # The traffic and log alert settings.
     alert_config: AlertConfigOut
+    # The release source and its state, for the section header.
+    source_summary: str
 
 
 def _update_out(update: Update) -> UpdateOut:
@@ -381,4 +393,5 @@ def get_container_detail(name: str, ctx: Ctx) -> ContainerDetail:
             health_config=health_config_out(row, settings),
             uptime=uptime_out(uptime),
             alert_config=alert_config_out(row, settings),
+            source_summary=source_summary(row),
         )

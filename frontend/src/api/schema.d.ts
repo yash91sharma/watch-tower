@@ -1012,6 +1012,10 @@ export interface components {
             defaults: components["schemas"]["AlertDefaultsOut"];
             /** Note */
             note: string | null;
+            /** Traffic Summary */
+            traffic_summary: string;
+            /** Log Summary */
+            log_summary: string;
         };
         /**
          * AlertDefaultsOut
@@ -1301,6 +1305,8 @@ export interface components {
             health_config: components["schemas"]["HealthConfigOut"];
             uptime: components["schemas"]["UptimeOut"] | null;
             alert_config: components["schemas"]["AlertConfigOut"];
+            /** Source Summary */
+            source_summary: string;
         };
         /**
          * ContainerEvent
@@ -1547,6 +1553,8 @@ export interface components {
             crash_alert_options: components["schemas"]["CrashAlertOption"][];
             /** Crash Wait Default Label */
             crash_wait_default_label: string;
+            /** Summary */
+            summary: string;
         };
         /** HistoryOut */
         HistoryOut: {
@@ -2026,6 +2034,8 @@ export interface components {
             release_source: string | null;
             /** Source Confirmed */
             source_confirmed: boolean;
+            /** Source Summary */
+            source_summary: string;
         };
         /**
          * ResourceAlertOut

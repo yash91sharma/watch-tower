@@ -63,6 +63,7 @@ export function healthConfig(fields: Partial<HealthConfig> = {}): HealthConfig {
       { value: false, label: "Off" },
     ],
     crash_wait_default_label: "Default (5 min)",
+    summary: "No uptime check · Crash alert on",
     ...fields,
   };
 }
@@ -87,13 +88,24 @@ export function alertConfig(fields: Partial<AlertConfig> = {}): AlertConfig {
       failed_logins: "Default (50, and 5× normal)",
     },
     note: null,
+    traffic_summary: "Errors on · Slow on · Logins on",
+    log_summary: "Error lines on",
     ...fields,
   };
 }
 
 /** The container detail: no update, no events and no uptime check. */
 export function containerDetail(fields: Partial<ContainerDetail> = {}): ContainerDetail {
-  return { ...container(), update: null, events: [], health_config: healthConfig(), uptime: null, alert_config: alertConfig(), ...fields };
+  return {
+    ...container(),
+    update: null,
+    events: [],
+    health_config: healthConfig(),
+    uptime: null,
+    alert_config: alertConfig(),
+    source_summary: "nginx/nginx · confirmed",
+    ...fields,
+  };
 }
 
 /** The settings: defaults, only the push token set. */

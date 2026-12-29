@@ -4,6 +4,7 @@ import { delay, http, HttpResponse } from "msw";
 import { beforeEach, expect, test } from "vitest";
 
 import type { HealthConfig, Uptime } from "@/api/types";
+import { openContainerSections } from "@/test/containerSections";
 import { containerDetail, healthConfig } from "@/test/fixtures";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
@@ -39,18 +40,21 @@ function start(config: Partial<HealthConfig> = {}, uptime: Uptime | null = null,
   return user;
 }
 
-async function card() {
-  return within(await screen.findByRole("region", { name: "Health checks" }));
+// The page. The Save bar is not in the section.
+async function page() {
+  await screen.findByRole("region", { name: "Health checks" });
+  return screen;
 }
 
 beforeEach(() => {
+  openContainerSections();
   saved = [];
   checks = 0;
 });
 
-test("with no overrides the card shows the defaults and no uptime check", async () => {
+test("with no overrides the section shows the defaults and no uptime check", async () => {
   start();
-  const form = await card();
+  const form = await page();
 
   expect(form.getByLabelText("Uptime check: URL")).toHaveValue("");
   const interval = form.getByLabelText("Uptime check: interval");
@@ -67,12 +71,11 @@ test("with no overrides the card shows the defaults and no uptime check", async 
   expect(form.getByLabelText("Crash alert: wait (minutes)")).toHaveAttribute("placeholder", "Default (5 min)");
   expect(form.getByText("No uptime check. Enter a URL to check the app.")).toBeInTheDocument();
   expect(form.queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
-  expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
 });
 
 test("save sends the text of each input", async () => {
   const user = start();
-  const form = await card();
+  const form = await page();
 
   await user.type(form.getByLabelText("Uptime check: URL"), URL);
   await user.selectOptions(form.getByLabelText("Uptime check: interval"), "30 min");
@@ -96,7 +99,7 @@ test("save sends the text of each input", async () => {
 
 test("after Save the new value shows at once, before the refetch ends", async () => {
   const user = start({ uptime_url: "http://old:8080/" });
-  const form = await card();
+  const form = await page();
   server.use(http.get("*/api/containers/:name", () => delay("infinite")));
 
   await user.clear(form.getByLabelText("Uptime check: URL"));
@@ -110,7 +113,7 @@ test("after Save the new value shows at once, before the refetch ends", async ()
 
 test("the saved overrides show in the inputs", async () => {
   start({ uptime_url: URL, uptime_interval_minutes: 720, uptime_failures: 1, crash_alert: true, crash_wait_minutes: 9 });
-  const form = await card();
+  const form = await page();
 
   expect(form.getByLabelText("Uptime check: URL")).toHaveValue(URL);
   expect(form.getByLabelText("Uptime check: interval")).toHaveDisplayValue("12 h");
@@ -134,7 +137,7 @@ test("save shows the backend field errors", async () => {
       ),
     ),
   );
-  const form = await card();
+  const form = await page();
 
   await user.type(form.getByLabelText("Uptime check: URL"), "http://localhost/");
   await user.click(form.getByRole("button", { name: "Save" }));
@@ -145,7 +148,7 @@ test("save shows the backend field errors", async () => {
 test("the last result shows, and check now runs the check", async () => {
   const pending: Uptime = { state: "pending", label: "Uptime pending", detail: null, last_checked: null };
   const user = start({ uptime_url: URL }, pending);
-  const form = await card();
+  const form = await page();
   expect(form.getByText("Uptime pending")).toBeInTheDocument();
 
   await user.click(form.getByRole("button", { name: "Check now" }));
@@ -159,7 +162,7 @@ test("the last result shows, and check now runs the check", async () => {
 test("with a changed URL, Check now is off until the save, because it checks the saved URL", async () => {
   const up: Uptime = { state: "up", label: "Up", detail: "HTTP 200", last_checked: "2026-01-01T00:00:00Z" };
   const user = start({ uptime_url: "http://old:8080/" }, up);
-  const form = await card();
+  const form = await page();
   expect(form.getByRole("button", { name: "Check now" })).toBeEnabled();
 
   await user.clear(form.getByLabelText("Uptime check: URL"));
@@ -179,7 +182,7 @@ test("with a changed URL, Check now is off until the save, because it checks the
 
 test("discard puts back the saved values", async () => {
   const user = start();
-  const form = await card();
+  const form = await page();
 
   await user.type(form.getByLabelText("Uptime check: URL"), URL);
   expect(form.getByText("Unsaved changes")).toBeInTheDocument();
@@ -191,16 +194,15 @@ test("discard puts back the saved values", async () => {
 
 test("each name shows one time: the labels are the same as on the Settings page", async () => {
   start();
-  const form = await card();
+  const form = await page();
 
   expect(form.getAllByText("Crash alert")).toHaveLength(1);
-  expect(form.queryByRole("heading", { level: 3 })).not.toBeInTheDocument();
 });
 
 test("each input has an (i) that tells what it does, when and why to change it, and its default", async () => {
   // A value of the app hides the placeholder, so the popup must show the default.
   const user = start({ uptime_failures: 1, crash_wait_minutes: 9 });
-  const form = await card();
+  const form = await page();
 
   for (const [label, note] of [
     ["Uptime check: URL", null],

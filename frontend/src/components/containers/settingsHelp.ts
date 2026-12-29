@@ -50,7 +50,7 @@ export const ALERT_HELP: Record<keyof AlertConfigIn, Help> = {
   alert_slow: {
     what: "WT sends an alert when this app answers slowly. WT reads the response times from the Traefik access log.",
     when: "Select Off if slow responses are normal for this app, for example for large downloads.",
-    why: "Slow responses can show a problem before the app stops. The number below and the minimum requests above set the limit.",
+    why: "Slow responses can show a problem before the app stops. The number below and the minimum requests of the server errors alert set the limit.",
   },
   alert_p95_ms: {
     what: "WT sends the alert when the p95 response time in 10 minutes is this number of milliseconds or more. The p95 is the time in which 95% of the requests are complete.",

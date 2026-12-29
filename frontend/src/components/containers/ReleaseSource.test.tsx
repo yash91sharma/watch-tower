@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { beforeEach, expect, test } from "vitest";
 
+import { openContainerSections } from "@/test/containerSections";
 import { containerDetail } from "@/test/fixtures";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
@@ -31,6 +32,7 @@ async function section() {
 }
 
 beforeEach(() => {
+  openContainerSections();
   saved = [];
 });
 

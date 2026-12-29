@@ -5,6 +5,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 
 import { useSession } from "../../helpers/admin";
+import { expandSettings } from "../../helpers/settings";
 
 const MODES = ["light", "dark"] as const;
 
@@ -48,6 +49,8 @@ test.describe("logged in", () => {
         await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
         // Wait for the data (the page shows "Loading…" first).
         await expect(page.getByText("Loading", { exact: false })).toHaveCount(0);
+        // The settings of a container are in closed sections.
+        if (path === "/containers/wt_test_e2e_old_a") await expandSettings(page);
 
         await expectNoSeriousIssues(page);
       });

@@ -14,13 +14,7 @@ const KINDS = [
 
 export function SourceHelp() {
   return (
-    <InfoPopover
-      label="What to enter"
-      title="What to enter"
-      size="icon-sm"
-      align="end"
-      className="w-[min(22rem,calc(100vw-2rem))]"
-    >
+    <InfoPopover label="What to enter" title="What to enter" className="w-[min(22rem,calc(100vw-2rem))]">
       <p>
         WT looks for new versions of the app at this URL. With no URL, WT does no update check for this container.
       </p>

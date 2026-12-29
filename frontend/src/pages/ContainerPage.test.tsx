@@ -1,15 +1,20 @@
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 
 import { triggerUnauthorized } from "@/api/client";
 import type { ContainerDetail, History } from "@/api/types";
 import { formatEventTime } from "@/lib/time";
+import { openContainerSections } from "@/test/containerSections";
 import { containerDetail, history } from "@/test/fixtures";
 import { gate } from "@/test/gate";
 import { renderRoute } from "@/test/render";
 import { server } from "@/test/server";
+
+beforeEach(() => {
+  openContainerSections();
+});
 
 function answer(detail: ContainerDetail) {
   server.use(http.get("*/api/containers/:name", () => HttpResponse.json(detail)));
@@ -55,7 +60,7 @@ test("the page shows the events of the last 30 days, newest first", async () => 
   ]);
 });
 
-test("the update and the events come first, and the forms last", async () => {
+test("the update and the events come first, and the settings last", async () => {
   answer(containerDetail({ name: "web" }));
   renderRoute("/containers/web");
   await screen.findByRole("region", { name: "Errors" });
@@ -66,9 +71,7 @@ test("the update and the events come first, and the forms last", async () => {
     "Events (last 30 days)",
     "Resources",
     "Errors",
-    "Health checks",
-    "Alerts for this app",
-    "Release source",
+    "Container settings",
   ]);
 });
 
@@ -325,12 +328,12 @@ async function openWithChange(form: string) {
   const [input] = section.getAllByRole("textbox");
   if (!input) throw new Error("No input");
   await user.type(input, "5");
-  return { user, router, section };
+  return { user, router };
 }
 
 const settingsLink = () => within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Settings" });
 
-test.each(["Health checks", "Alerts for this app", "Release source"])(
+test.each(["Health checks", "Traffic alerts", "Log alerts", "Release source"])(
   "a link to another page with unsaved changes in %s asks first",
   async (form) => {
     const { user, router } = await openWithChange(form);
@@ -348,11 +351,12 @@ test.each(["Health checks", "Alerts for this app", "Release source"])(
 
 test.each([
   ["Health checks", "Discard"],
-  ["Alerts for this app", "Discard"],
+  ["Traffic alerts", "Discard"],
+  ["Log alerts", "Discard"],
   ["Release source", "Cancel"],
 ])("after the changes in %s go, a link does not ask", async (form, button) => {
-  const { user, router, section } = await openWithChange(form);
-  await user.click(section.getByRole("button", { name: button }));
+  const { user, router } = await openWithChange(form);
+  await user.click(screen.getByRole("button", { name: button }));
 
   await user.click(settingsLink());
 

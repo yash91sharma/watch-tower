@@ -132,6 +132,12 @@ test.describe("logged in", () => {
 
     test(`container page, ${colorScheme}`, async ({ page }) => {
       await open(page, "/containers/wt_test_e2e_healthy", "wt_test_e2e_healthy", colorScheme);
+      await expandSettings(page);
+      // The click scrolls the page and leaves the pointer on the button.
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => {
+        window.scrollTo(0, 0);
+      });
       const events = page.getByRole("region", { name: "Events (last 30 days)" });
       const resources = page.getByRole("region", { name: "Resources" });
       // The time axis of the error lines chart changes at each run.

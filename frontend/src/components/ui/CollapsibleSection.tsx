@@ -1,6 +1,6 @@
 // A page section that the admin can expand and collapse. The title is the section name for screen readers.
 // The header shows a short summary of the values (on a phone, on its own line), and "Unsaved" when the section
-// has unsaved changes.
+// has unsaved changes. The title is an h2, or an h3 in a group. `id` is the target of a link to the section.
 // The body stays in the page when it is closed, so that its inputs keep their values.
 import { ChevronRight } from "lucide-react";
 import { useId, type ReactNode } from "react";
@@ -9,14 +9,18 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
 export function CollapsibleSection({
+  id: sectionId,
   title,
+  level = 2,
   summary,
   unsaved = false,
   open,
   onToggle,
   children,
 }: {
+  id?: string;
   title: string;
+  level?: 2 | 3;
   summary?: string;
   unsaved?: boolean;
   open: boolean;
@@ -24,9 +28,10 @@ export function CollapsibleSection({
   children: ReactNode;
 }) {
   const id = useId();
+  const Heading = level === 2 ? "h2" : "h3";
   return (
-    <section aria-labelledby={`${id}-title`} className="rounded-xl border bg-card shadow-xs">
-      <h2>
+    <section id={sectionId} aria-labelledby={`${id}-title`} className="rounded-xl border bg-card shadow-xs">
+      <Heading>
         <button
           type="button"
           aria-expanded={open}
@@ -46,7 +51,7 @@ export function CollapsibleSection({
             </span>
           )}
         </button>
-      </h2>
+      </Heading>
       <div id={`${id}-body`} hidden={!open} className="space-y-4 border-t px-4 py-4">
         {children}
       </div>

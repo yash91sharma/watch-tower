@@ -20,7 +20,7 @@ export async function changeSettings(request: APIRequestContext, values: Record<
   if (!response.ok()) throw new Error(`PUT /api/settings: ${String(response.status())} ${await response.text()}`);
 }
 
-/** Expand all sections of the open Settings page. The browser keeps them open for the next visits. */
+/** Expand all sections of the open Settings or container page. The browser keeps them open for the next visits. */
 export async function expandSettings(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Expand all" }).click();
 }

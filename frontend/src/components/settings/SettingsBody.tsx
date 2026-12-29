@@ -18,11 +18,10 @@ import { SETTINGS_SECTIONS, type SettingsSectionId } from "@/components/settings
 import { FIELD_HELP } from "@/components/settings/settingsHelp";
 import { CollapsibleSection } from "@/components/ui/CollapsibleSection";
 import { Field, SelectField } from "@/components/ui/Field";
-import { FormError } from "@/components/ui/FormError";
 import { HelpButton } from "@/components/ui/HelpButton";
 import { LeaveGuard } from "@/components/ui/LeaveGuard";
 import { MutedText } from "@/components/ui/MutedText";
-import { SaveActions } from "@/components/ui/SaveActions";
+import { SaveBar } from "@/components/ui/SaveBar";
 import type { SelectOption } from "@/components/ui/select";
 import type { useExpanded } from "@/lib/collapsed";
 import { toBody, toFormValues, useDraftForm } from "@/lib/draftForm";
@@ -158,22 +157,19 @@ export function SettingsBody({ data, sections }: SettingsBodyProps) {
       </form>
       {SETTINGS_SECTIONS.filter(({ id }) => !inForm(id)).map(renderSection)}
       <LeaveGuard when={form.changed} />
-      {/* The last part of the page, so that it stays at the bottom of the window on all of the page.
-          On a phone it stays above the bottom tab bar. */}
-      <div className="sticky bottom-0 z-10 -mx-4 space-y-2 border-t bg-background/95 px-4 py-3 backdrop-blur max-md:bottom-tabbar">
-        <FormError error={save.error} labels={LABELS} />
-        <SaveActions
-          form={FORM_ID}
-          changed={form.changed}
-          saving={save.isPending}
-          saved={save.isSuccess}
-          onDiscard={() => {
-            form.discard();
-            save.reset();
-            llmTest.reset();
-          }}
-        />
-      </div>
+      <SaveBar
+        form={FORM_ID}
+        error={save.error}
+        labels={LABELS}
+        changed={form.changed}
+        saving={save.isPending}
+        saved={save.isSuccess}
+        onDiscard={() => {
+          form.discard();
+          save.reset();
+          llmTest.reset();
+        }}
+      />
     </div>
   );
 }

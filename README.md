@@ -75,7 +75,7 @@ accessLog:
 
 Traefik writes the access log on stdout. Do not exclude Traefik from WT (`wt.enable=false`). WT finds the app of each request from the backend URL (the container name, a network alias or the IP address). The Settings page shows the status, for example `Access log: found in traefik. 1,204 requests in the last hour.`
 
-Set the alerts in **Traffic and log alerts** on the Settings page (Off, Low, Medium or High). Change them for one app in **Alerts for this app** on the container page.
+Set the alerts in **Traffic and log alerts** on the Settings page (Off, Low, Medium or High). Change them for one app in **Traffic alerts** and **Log alerts** on the container page.
 
 WT saves only counts and error types. An error type is an error line with `<*>` in place of the numbers, IDs and IP addresses. WT deletes error types after 7 days. The client IP addresses of failed logins stay in memory for 15 minutes.
 

@@ -5,14 +5,12 @@ import { useEffect, useState, type SubmitEvent } from "react";
 
 import { api, unwrap } from "@/api/client";
 import { showSavedContainer } from "@/api/queries";
-import { RELEASE_SOURCE_ID } from "@/components/containers/releaseSourceId";
 import { SourceHelp } from "@/components/containers/SourceHelp";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
 import { MutedText } from "@/components/ui/MutedText";
-import { Section } from "@/components/ui/Section";
 
 interface ReleaseSourceProps {
   name: string;
@@ -46,11 +44,12 @@ export function ReleaseSource({ name, source, confirmed, onChangedChange }: Rele
   }
 
   return (
-    <Section id={RELEASE_SOURCE_ID} title="Release source" actions={<SourceHelp />}>
+    <>
       {editing ? (
         <form className="space-y-3" onSubmit={onSave}>
           <Field
             label="GitHub or Docker Hub URL"
+            help={<SourceHelp />}
             value={value}
             onChange={setValue}
           />
@@ -101,9 +100,10 @@ export function ReleaseSource({ name, source, confirmed, onChangedChange }: Rele
           >
             Edit
           </Button>
+          <SourceHelp />
         </div>
       )}
       <FormError error={save.error} />
-    </Section>
+    </>
   );
 }

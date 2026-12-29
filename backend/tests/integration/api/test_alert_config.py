@@ -53,6 +53,8 @@ async def test_detail_has_the_defaults_of_the_preset(
     assert body["alert_config"] == {
         **NO_OVERRIDES,
         "note": None,
+        "traffic_summary": "Errors on · Slow on · Logins on",
+        "log_summary": "Error lines on",
         "defaults": {
             "error_percent": "Default (10%)",
             "min_requests": "Default (20)",
@@ -72,6 +74,8 @@ async def test_the_defaults_when_the_preset_is_off(
 
     assert config["note"] == "The traffic and log alerts are off in Settings."
     assert set(config["defaults"].values()) == {"Default (off)"}
+    assert config["traffic_summary"] == "Off in Settings"
+    assert config["log_summary"] == "Off in Settings"
 
 
 async def test_put_saves_the_overrides(
@@ -124,6 +128,17 @@ async def test_put_bad_values_give_422(
 
     assert response.status_code == 422
     assert [item["field"] for item in response.json()["detail"]] == [field]
+
+
+async def test_the_summaries_show_the_saved_alerts(
+    ctx: AppContext, user_client: httpx.AsyncClient
+) -> None:
+    values = {"alert_slow": False, "alert_log_errors": False, "alert_auth": True}
+
+    body = (await put(user_client, values)).json()
+
+    assert body["traffic_summary"] == "Errors on · Slow off · Logins on"
+    assert body["log_summary"] == "Error lines off"
 
 
 async def test_a_p95_limit_above_the_longest_p95_becomes_the_longest_p95(

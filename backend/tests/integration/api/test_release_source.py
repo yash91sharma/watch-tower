@@ -51,6 +51,7 @@ async def test_set_without_confirm(
         "name": "web",
         "release_source": "admin/choice",
         "source_confirmed": False,
+        "source_summary": "admin/choice · not confirmed",
     }
     assert saved(ctx) == ("admin/choice", False)
 
@@ -64,6 +65,7 @@ async def test_set_a_docker_hub_url(
     )
 
     assert response.json()["release_source"] == "dockerhub:searxng/searxng"
+    assert response.json()["source_summary"] == "dockerhub:searxng/searxng · confirmed"
     assert saved(ctx) == ("dockerhub:searxng/searxng", True)
 
 

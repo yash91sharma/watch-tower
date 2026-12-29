@@ -106,6 +106,7 @@ async def test_container_with_no_update(
     body = (await user_client.get("/api/containers/db")).json()
 
     assert (body["status"], body["update"], body["events"]) == ("no source", None, [])
+    assert body["source_summary"] == "Not set"
 
 
 @pytest.mark.parametrize("name", ["nope", "secret"])

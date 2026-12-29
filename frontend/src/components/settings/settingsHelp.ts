@@ -11,7 +11,7 @@ export const FIELD_HELP: Record<keyof Settings, Help> = {
   },
   traffic_alert_preset: {
     what: "Sets when WT sends an alert for server errors (5xx), slow responses, error lines in the logs and failed logins. WT reads the requests from the Traefik access log.",
-    when: "Select High if WT tells you about problems too late, or Low if you get too many alerts. To change the limits of one app, use Alerts for this app on the page of the app.",
+    when: "Select High if WT tells you about problems too late, or Low if you get too many alerts. To change the limits of one app, use Traffic alerts and Log alerts on the page of the app.",
     why: "The preset gives the limits for all apps. A busy app and a quiet app can need different limits.",
   },
   uptime_interval_minutes: {
