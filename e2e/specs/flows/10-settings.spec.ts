@@ -41,7 +41,8 @@ test("export, a new install and an import give the same file", async ({ context,
   // 5 s: the metrics flow (14) then gets its values fast.
   await page.getByLabel("Metrics interval (seconds)", { exact: true }).selectOption("5");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved.")).toBeVisible();
+  // Exact: the page can also show "No passkeys saved.".
+  await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
 
   const first = await exportFile(page);
   expect(first.name).toMatch(/^wt-config-\d{4}-\d{2}-\d{2}\.json$/);
