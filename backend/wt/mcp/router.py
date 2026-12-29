@@ -42,7 +42,6 @@ SERVER_VERSION = _server_version()
 
 
 async def _require_mcp_token(request: Request, ctx: AppContext) -> McpTokenItem:
-    stop_if_limited(ctx.mcp_limit.retry_after())
     token = bearer_token(request.headers.get("authorization"))
     item = (
         await asyncio.to_thread(authenticate_mcp_token, ctx.engine, token)
@@ -50,6 +49,9 @@ async def _require_mcp_token(request: Request, ctx: AppContext) -> McpTokenItem:
         else None
     )
     if item is None:
+        # The limit is only for wrong tokens. Nobody can guess a token of 256 bits, so a
+        # visitor with no token must not block the correct one.
+        stop_if_limited(ctx.mcp_limit.retry_after())
         ctx.mcp_limit.failure()
         raise HTTPException(401, "Invalid or missing MCP token", headers=_WWW_AUTH)
     ctx.mcp_limit.success()

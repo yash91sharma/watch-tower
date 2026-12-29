@@ -202,6 +202,7 @@ async def test_when_docker_is_down_the_poll_keeps_the_vm_values(
     vm_root: Path,
     tmp_path: Path,
     clock: FakeClock,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     sampler, _, _ = await make_sampler(db_engine, docker, vm_root, tmp_path)
     clock.advance(10)
@@ -210,9 +211,32 @@ async def test_when_docker_is_down_the_poll_keeps_the_vm_values(
 
     assert not await sampler.poll(docker)
 
+    # One warning, not one for each container.
+    assert caplog.text.count("Cannot get the") == 1
     assert sampler.containers == {}
     assert sampler.vm is not None
     assert sampler.vm_network() == (None, None)
+
+
+async def test_when_1_container_gives_an_error_the_others_keep_their_values(
+    db_engine: Engine,
+    docker: FakeDocker,
+    vm_root: Path,
+    tmp_path: Path,
+    clock: FakeClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    sampler, _, _ = await make_sampler(db_engine, docker, vm_root, tmp_path)
+    for step in (1, 2):
+        clock.advance(10)
+        set_counters(docker, clock, vm_root, step)
+        # The fake gives an error for a container with no stats.
+        del docker.stats_values["db"]
+        assert await sampler.poll(docker)
+
+    assert set(sampler.containers) == {"web"}
+    assert sampler.containers["web"].cpu_percent is not None
+    assert "Cannot get the stats of db: No fake stats for db" in caplog.text
 
 
 async def test_when_the_vm_files_cannot_be_read_the_containers_still_work(

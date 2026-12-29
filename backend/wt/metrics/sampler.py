@@ -102,7 +102,10 @@ class Sampler:
         )
 
     async def poll(self, docker: DockerApi) -> bool:
-        """Get all values once. False if Docker is not available (the VM values stay)."""
+        """Get all values once. False if Docker is not available (the VM values stay).
+
+        A container that gives an error has no values. The others keep their values.
+        """
         now = clock.now()
         start = minute_start(now)
         if self._minute is not None and self._minute.start != start:
@@ -149,7 +152,8 @@ class Sampler:
     async def _poll_containers(self, docker: DockerApi) -> bool:
         names = self._inventory.running_names()
         limit = asyncio.Semaphore(MAX_CALLS)
-        errors: list[DockerUnavailableError] = []
+        # Container name -> its error.
+        errors: dict[str, DockerUnavailableError] = {}
 
         async def one(name: str) -> ContainerStats | None:
             async with limit:
@@ -158,14 +162,16 @@ class Sampler:
                 except ContainerNotFoundError:
                     return None  # Removed after the list.
                 except DockerUnavailableError as error:
-                    errors.append(error)
+                    errors[name] = error
                     return None
 
         results = await asyncio.gather(*(one(name) for name in names))
-        if errors:
-            log.warning("Cannot get the container stats: %s", errors[0])
+        if errors and len(errors) == len(names):
+            log.warning("Cannot get the container stats: %s", errors[names[0]])
             self.containers, self._last_stats = {}, {}
             return False
+        for name, error in errors.items():
+            log.warning("Cannot get the stats of %s: %s", name, error)
         stats = {
             name: item
             for name, item in zip(names, results, strict=True)

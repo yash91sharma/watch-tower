@@ -1,14 +1,17 @@
 """Tests for wt.docker.client (parse of the Docker API data) and FakeDocker."""
 
+import asyncio
 import socket
 import subprocess
 import sys
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from tests.fake_docker import FakeDocker
+from wt import clock
 from wt.docker import client
 from wt.docker.types import (
     ContainerInfo,
@@ -363,7 +366,11 @@ def test_ruff_bans_aiodocker_outside_wt_docker() -> None:
             "Cannot connect to Docker: refused",
         ),
         (OSError("no route"), DockerUnavailableError, "Cannot connect"),
-        (TimeoutError(), DockerUnavailableError, "Cannot connect"),
+        (
+            TimeoutError(),
+            DockerUnavailableError,
+            "Cannot connect to Docker: no answer in time",
+        ),
     ],
 )
 def test_docker_errors_become_wt_errors(
@@ -390,3 +397,82 @@ def test_keepalive_socket_options() -> None:
         assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT) == 3
     finally:
         sock.close()
+
+
+LOG_FRAME = b"2026-01-01T00:00:00.5Z late\n"
+
+
+@pytest.fixture
+async def silent_docker() -> AsyncGenerator[str]:
+    """A Docker API that gives the version and then no answer. A log gets 1 line, but
+    only after 0.4 s.
+    """
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            while True:
+                path = (await reader.readuntil(b"\r\n\r\n")).split()[1]
+                if path == b"/version":
+                    body = b'{"ApiVersion": "1.47"}'
+                    writer.write(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                        b"Content-Length: %d\r\n\r\n%s" % (len(body), body)
+                    )
+                elif b"/logs" in path:
+                    writer.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+                    await clock.sleep(0.4)
+                    header = b"\x01\0\0\0" + len(LOG_FRAME).to_bytes(4)
+                    writer.write(header + LOG_FRAME)
+                    await writer.drain()
+                    return
+        except asyncio.IncompleteReadError, ConnectionError:
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    yield f"tcp://127.0.0.1:{port}"
+    server.close()
+
+
+async def read_log(docker: client.DockerClient, tail: int | None, follow: bool) -> int:
+    lines = docker.logs("abc", tail=tail, since=None, follow=follow, tty=False)
+    return len([line async for line in lines])
+
+
+@pytest.mark.anyio
+async def test_a_docker_call_with_no_answer_is_an_error(
+    silent_docker: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no limit, 1 container that hangs stops the metrics and the alerts of all."""
+    monkeypatch.setattr(client, "CALL_SECONDS", 0.1)
+    monkeypatch.setattr(client, "STATS_SECONDS", 0.1)
+    docker = client.DockerClient(silent_docker)
+    try:
+        async with asyncio.timeout(5):
+            with pytest.raises(DockerUnavailableError):
+                await docker.stats("abc")
+            with pytest.raises(DockerUnavailableError):
+                await docker.inspect("abc")
+            with pytest.raises(DockerUnavailableError):
+                await read_log(docker, tail=10, follow=False)
+    finally:
+        await docker.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("tail", "follow"), [(10, True), (None, False)])
+async def test_a_live_log_and_a_full_log_can_be_silent(
+    silent_docker: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tail: int | None,
+    follow: bool,
+) -> None:
+    """A quiet app writes no lines. Docker can search a large log for a long time."""
+    monkeypatch.setattr(client, "CALL_SECONDS", 0.1)
+    docker = client.DockerClient(silent_docker)
+    try:
+        assert await read_log(docker, tail, follow) == 1
+    finally:
+        await docker.close()

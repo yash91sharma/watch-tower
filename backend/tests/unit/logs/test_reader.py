@@ -372,6 +372,7 @@ async def test_wt_parses_the_lines_in_batches(
         log(1 + index, f"ERROR: {word}")
         for index, word in enumerate(("one", "two", "three", "four", "five"))
     ]
+    monkeypatch.setattr(reader_module, "FIRST_LINES", 1)
     # The first batch has 2 lines. The third line is in a batch that is not full.
     docker.log_fail_after["app"] = 3
 
@@ -422,6 +423,61 @@ async def test_wt_counts_only_the_newest_lines(
 
     row = samples(db_engine)["app", at(0)]
     assert (row.lines, row.errors) == (3, 0)
+
+
+async def test_a_read_with_few_new_lines_asks_docker_for_few_lines(
+    db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
+) -> None:
+    """Docker reads all lines of `tail` from the disk, also when none of them is new."""
+    docker.log_lines["app"] = [log(10, "INFO one")]
+    await collect_at(reader, clock, 65)
+    docker.log_calls.clear()
+
+    docker.log_lines["app"] += [log(70, "INFO two"), log(80, "ERROR: three")]
+    await collect_at(reader, clock, 125)
+    await collect_at(reader, clock, 185)
+
+    assert (
+        docker.log_calls
+        == [
+            ("app", reader_module.FIRST_LINES),
+            ("traefik", reader_module.FIRST_LINES),
+        ]
+        * 2
+    )
+    rows = samples(db_engine)
+    assert (rows["app", at(0)].lines, rows["app", at(60)].lines) == (1, 2)
+    assert rows["app", at(60)].errors == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "INFO x",
+        # Docker counts 3 parts for this line: 2 of them are more than the first read.
+        "INFO " + "x" * 40_000,
+    ],
+)
+async def test_wt_reads_again_when_the_first_read_is_too_small(
+    db_engine: Engine,
+    docker: FakeDocker,
+    reader: LogReader,
+    clock: FakeClock,
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+) -> None:
+    monkeypatch.setattr(reader_module, "FIRST_LINES", 4)
+    docker.log_lines["app"] = [log(10, "INFO first")]
+    await collect_at(reader, clock, 65)
+
+    docker.log_lines["app"] += [log(70 + index, text) for index in range(6)]
+    await collect_at(reader, clock, 125)
+
+    assert docker.log_calls[-2:] == [
+        ("app", reader_module.MAX_LINES),
+        ("traefik", 4),
+    ]
+    assert samples(db_engine)["app", at(60)].lines == 6
 
 
 async def test_a_docker_error_skips_the_read(

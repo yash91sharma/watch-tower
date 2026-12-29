@@ -726,7 +726,7 @@ async def test_mcp_logs_guardrails_concurrency_and_docker_errors(
     assert failed["isError"] is True
 
 
-async def test_mcp_rate_limits_are_isolated_from_web_login(
+async def test_wrong_mcp_tokens_do_not_block_a_correct_token(
     app: FastAPI, client: httpx.AsyncClient
 ) -> None:
     ctx: AppContext = app.state.ctx
@@ -742,15 +742,22 @@ async def test_mcp_rate_limits_are_isolated_from_web_login(
 
     blocked = await client.post(
         "/mcp",
-        headers={"Authorization": f"Bearer {secret}"},
+        headers={"Authorization": "Bearer wtm_wrong"},
         json=_rpc("ping"),
     )
     assert blocked.status_code == 429
     assert "retry-after" in blocked.headers
     assert ctx.login_limit.retry_after() is None
 
+    # Nobody can guess an MCP token, so the correct one always works.
+    correct = await client.post(
+        "/mcp",
+        headers={"Authorization": f"Bearer {secret}"},
+        json=_rpc("ping"),
+    )
+    assert correct.status_code == 200
+
     # Test call-rate WindowLimit independently.
-    ctx.mcp_limit.success()
     app.state.ctx = replace(
         ctx, mcp_call_limit=WindowLimit(max_calls=1, window=timedelta(minutes=1))
     )

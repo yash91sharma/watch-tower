@@ -301,6 +301,28 @@ async def test_script_push_send_rate_limits_failed_tokens(
     assert int(blocked.headers["retry-after"]) >= 1
 
 
+async def test_wrong_push_tokens_do_not_block_a_long_correct_token(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    """Nobody can guess a long token. A short one stays blocked (the test above)."""
+    token = "t" * 32
+    ctx: AppContext = app.state.ctx
+    env = ctx.env.model_copy(update={"push_token": SecretStr(token)})
+    app.state.ctx = replace(ctx, env=env)
+
+    async def send(value: str) -> int:
+        response = await client.post(
+            "/api/push/send",
+            json={"title": "Hi", "body": "Body"},
+            headers={"Authorization": f"Bearer {value}"},
+        )
+        return response.status_code
+
+    assert [await send("wrong") for _ in range(6)] == [401] * 5 + [429]
+    # 409: the token is correct, but there is no device.
+    assert await send(token) == 409
+
+
 @pytest.mark.parametrize(
     ("header", "status"),
     [

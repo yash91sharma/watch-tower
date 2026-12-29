@@ -31,6 +31,11 @@ from wt.docker.types import (
     docker_event,
 )
 
+# A call that gets no answer in this time (seconds) is an error. Without a limit, 1
+# container that hangs stops the metrics and the alerts of all containers.
+CALL_SECONDS = 30.0
+STATS_SECONDS = 10.0
+
 
 @contextmanager
 def _errors() -> Generator[None]:
@@ -44,7 +49,9 @@ def _errors() -> Generator[None]:
             f"Docker error {error.status}: {error.message}"
         ) from None
     except (aiohttp.ClientError, OSError, TimeoutError) as error:
-        raise DockerUnavailableError(f"Cannot connect to Docker: {error}") from None
+        # A timeout has no text.
+        reason = str(error) or "no answer in time"
+        raise DockerUnavailableError(f"Cannot connect to Docker: {reason}") from None
 
 
 class DockerClient:
@@ -54,7 +61,12 @@ class DockerClient:
         self._connector: aiohttp.TCPConnector | None = None
         if docker_host and docker_host.startswith(("tcp://", "http://")):
             self._connector = aiohttp.TCPConnector(socket_factory=_keepalive_socket)
-        self._docker = aiodocker.Docker(url=docker_host, connector=self._connector)
+        # aiodocker has no limit for the event stream, also with this value.
+        self._docker = aiodocker.Docker(
+            url=docker_host,
+            connector=self._connector,
+            timeout=aiohttp.ClientTimeout(total=CALL_SECONDS),
+        )
 
     async def ping(self) -> None:
         # The proxy allows GET /version. aiodocker has no ping call.
@@ -76,7 +88,9 @@ class DockerClient:
         params = {"stream": "false", "one-shot": "true"}
         with _errors():
             data = await self._docker._query_json(  # pyright: ignore[reportPrivateUsage]
-                f"containers/{container_id}/stats", params=params
+                f"containers/{container_id}/stats",
+                params=params,
+                timeout=aiohttp.ClientTimeout(total=STATS_SECONDS),
             )
         return container_stats(data)
 
@@ -131,9 +145,15 @@ class DockerClient:
             params["tail"] = "all"
             newest = deque(maxlen=tail)
         decoder = LogDecoder(tty=tty)
+        # A live log can be silent, and Docker can search a full log for a long time. The
+        # last lines come at once, so there a long silence is a fault.
+        can_be_silent = follow or params["tail"] == "all"
+        timeout = aiohttp.ClientTimeout(
+            sock_read=None if can_be_silent else CALL_SECONDS
+        )
         # aiodocker drops the stream type of each line, so WT reads the raw response.
         query = self._docker._query(  # pyright: ignore[reportPrivateUsage]
-            f"containers/{container_id}/logs", params=params, timeout=None
+            f"containers/{container_id}/logs", params=params, timeout=timeout
         )
         with _errors():
             async with query as response:

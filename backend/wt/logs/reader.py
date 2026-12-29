@@ -1,11 +1,12 @@
 """The log reader: each minute, it reads the new log lines of each container and the
 Traefik access log, and saves the counts of the minutes that are over.
 
-WT asks Docker for the lines after the last line that it read (`since` = that time +
-1 µs, because Docker also gives a line with the same time as `since`). No connection
-stays open. WT does not read lines from before its start. A container that stopped
-since the last read gets one last read, so that WT does not lose the lines before a
-crash.
+WT asks Docker for the lines after the last line that it read. No connection stays open.
+WT does not read lines from before its start. A container that stopped since the last
+read gets one last read, so that WT does not lose the lines before a crash.
+
+Docker reads all lines of `tail` from the disk, also the old ones that it does not send.
+So WT asks for a few lines first, and for many only if it needs them (see _few_lines).
 
 A line goes into the minute of its time. A line of a minute that WT already saved (a
 late line) goes into the oldest minute that is still open.
@@ -49,6 +50,8 @@ log = logging.getLogger(__name__)
 
 # The most lines that WT reads from one container in one read.
 MAX_LINES = 10_000
+# The `tail` of the first try. This is enough for most containers.
+FIRST_LINES = 500
 # WT parses the lines of a read in batches of this many characters. Thus many long lines
 # do not fill the memory.
 BATCH_CHARS = 4_000_000
@@ -173,10 +176,15 @@ class LogReader:
         """Read the new lines of one container. False if Docker gave an error: then WT
         keeps the batches that it parsed, and the next read starts after them.
         """
+        # Docker also gives a line with the same time as `since`.
         since = self._last_line.get(info.name, self._started) + _SINCE_STEP
         count = size = 0
         batch: list[tuple[datetime, str]] = []
         try:
+            few = await self._few_lines(docker, info)
+            if few is not None:
+                await asyncio.to_thread(self._parse, info, few, book)
+                return True
             async with aclosing(
                 docker.logs(
                     info.id, tail=MAX_LINES, since=since, follow=False, tty=info.tty
@@ -202,6 +210,32 @@ class LogReader:
                 MAX_LINES,
             )
         return True
+
+    async def _few_lines(
+        self, docker: DockerApi, info: ContainerInfo
+    ) -> list[tuple[datetime, str]] | None:
+        """The new lines of one container, from a small read. None: WT is not sure that
+        these are all new lines.
+
+        The number of lines does not show this: Docker counts each 16 KB of a long line
+        as a line of `tail`. So WT also asks for the last line that it read. If the
+        answer starts with this line, no line is missing between them.
+        """
+        last = self._last_line.get(info.name)
+        since = last or self._started + _SINCE_STEP
+        async with aclosing(
+            docker.logs(
+                info.id, tail=FIRST_LINES, since=since, follow=False, tty=info.tty
+            )
+        ) as stream:
+            lines = [line async for line in stream]
+        if lines and (last is None or lines[0].time != last):
+            return None
+        return [
+            (line.time, line.text)
+            for line in lines
+            if line.time is not None and line.time > since
+        ]
 
     def _parse(
         self, info: ContainerInfo, lines: list[tuple[datetime, str]], book: AddressBook

@@ -16,6 +16,18 @@ from wt.docker.types import (
 # None: the stream ends. An error: the stream fails.
 type _EventQueue = asyncio.Queue[DockerEvent | DockerUnavailableError | None]
 
+# Docker saves a longer line in parts of this size. `tail` counts the parts.
+_PART_CHARS = 16_384
+
+
+def _last_lines(lines: list[LogLine], tail: int) -> list[LogLine]:
+    """The last lines that fit in `tail` parts."""
+    for index in range(len(lines) - 1, -1, -1):
+        tail -= len(lines[index].text) // _PART_CHARS + 1
+        if tail < 0:
+            return lines[index + 1 :]
+    return lines
+
 
 class FakeDocker:
     def __init__(self) -> None:
@@ -31,6 +43,8 @@ class FakeDocker:
         self.log_lines: dict[str, list[LogLine]] = {}
         # Container name -> its log stream fails after this many lines.
         self.log_fail_after: dict[str, int] = {}
+        # The container name and the `tail` of each logs call.
+        self.log_calls: list[tuple[str, int | None]] = []
         # Container name -> its stats sample.
         self.stats_values: dict[str, ContainerStats] = {}
 
@@ -108,13 +122,14 @@ class FakeDocker:
         tty: bool | None = None,
     ) -> AsyncGenerator[LogLine]:
         info = await self.inspect(container_id)
+        self.log_calls.append((info.name, tail))
         lines = self.log_lines.get(info.name, [])
         if since is not None:
             lines = [line for line in lines if line.time is None or line.time >= since]
         if until is not None:
             lines = [line for line in lines if line.time is None or line.time <= until]
         if tail is not None:
-            lines = lines[-tail:] if tail else []
+            lines = _last_lines(lines, tail)
         fail_after = self.log_fail_after.get(info.name)
         for index, line in enumerate(lines):
             if index == fail_after:

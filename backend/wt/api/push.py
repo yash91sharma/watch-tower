@@ -30,6 +30,9 @@ from wt.notify.webpush import (
 
 log = logging.getLogger(__name__)
 
+# Nobody can guess a push token with this many characters or more.
+STRONG_TOKEN_CHARS = 32
+
 router = APIRouter(prefix="/push", tags=["push"])
 public_router = APIRouter(prefix="/push", tags=["push"])
 
@@ -77,14 +80,14 @@ async def _require_push_token(
     ctx: Ctx,
     authorization: Annotated[str | None, Header()] = None,
 ) -> None:
-    stop_if_limited(ctx.push_limit.retry_after())
-    expected = ctx.env.push_token
-    token = bearer_token(authorization)
-    if (
-        expected is None
-        or token is None
-        or not hmac.compare_digest(token.encode(), expected.get_secret_value().encode())
-    ):
+    expected = ctx.env.push_token.get_secret_value() if ctx.env.push_token else ""
+    token = bearer_token(authorization) or ""
+    correct = bool(expected) and hmac.compare_digest(token.encode(), expected.encode())
+    # Wrong tokens must not block a strong token. A short token stays blocked, because
+    # the limit stops the guesses.
+    if not correct or len(expected) < STRONG_TOKEN_CHARS:
+        stop_if_limited(ctx.push_limit.retry_after())
+    if not correct:
         ctx.push_limit.failure()
         raise HTTPException(401, "Invalid or missing push token")
     ctx.push_limit.success()

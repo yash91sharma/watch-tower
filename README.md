@@ -96,7 +96,7 @@ Set these values in `.env`. All are optional.
 | --- | --- |
 | `WT_SECRET_KEY` | Encrypts the TOTP key and the Web Push keys in the database. Keep a copy with your backups. |
 | `WT_GITHUB_TOKEN` | A GitHub token with no scopes, for a higher API rate limit. |
-| `WT_PUSH_TOKEN` | Lets scripts send notifications through the HTTP API. |
+| `WT_PUSH_TOKEN` | Lets scripts send notifications through the HTTP API. Use 32 characters or more (`openssl rand -base64 32`): then wrong tokens from other clients cannot block your scripts. |
 | `WT_LLM_API_KEY` | The API key of the LLM server, if it needs one. |
 | `WT_LOG_LEVEL` | `DEBUG`, `INFO` (default), `WARNING` or `ERROR`. |
 
