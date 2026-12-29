@@ -149,3 +149,25 @@ async def test_gives_up_when_the_call_after_the_third_wait_is_limited(
             await wait_on_rate_limit(lambda: github.latest("owner/app", etag=None))
 
     assert route.call_count == 4
+
+
+@pytest.mark.parametrize(
+    ("headers", "seconds"),
+    [
+        ({"Retry-After": "7200"}, 3600),
+        ({"x-ratelimit-remaining": "0", "x-ratelimit-reset": "99999999999"}, 3600),
+        # Not a number that WT can use: 1 minute, as with no header.
+        ({"Retry-After": "9" * 20}, 60),
+        ({"x-ratelimit-remaining": "0", "x-ratelimit-reset": "9" * 20}, 60),
+    ],
+)
+async def test_the_wait_is_at_most_one_hour(
+    github: GitHub, clock: FakeClock, headers: dict[str, str], seconds: int
+) -> None:
+    with respx.mock:
+        respx.get(LATEST).mock(return_value=httpx.Response(429, headers=headers))
+
+        with pytest.raises(RateLimitedError) as error:
+            await github.latest("owner/app", etag=None)
+
+    assert error.value.reset_at == clock.now() + timedelta(seconds=seconds)

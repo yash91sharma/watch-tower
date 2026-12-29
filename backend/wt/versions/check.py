@@ -25,9 +25,9 @@ from wt.llm.client import llm_target
 from wt.llm.summary import SummaryResult, summarize
 from wt.versions.cache import (
     cache_key,
-    load_caches,
+    load_cache,
     refresh_one_cache,
-    save_caches,
+    save_cache,
     status_caches,
     update_repo_cache,
     update_tags_cache,
@@ -44,6 +44,8 @@ log = logging.getLogger(__name__)
 CHECK_STATUS_KEY = "check_status"
 MAX_STEP_SECONDS = 300
 BUSY_RETRY_SECONDS = 5
+# The most repos that WT checks at the same time, for each service.
+MAX_REPOS = 4
 
 
 class Runner(Protocol):
@@ -143,9 +145,9 @@ class CheckRunner:
                 key = cache_key(row.release_source, row.tag)
                 targets[key] = (source, row.tag)
         if targets:
-            ordered_keys = sorted(targets)
-            caches = await asyncio.to_thread(load_caches, self._engine, ordered_keys)
-            limit = asyncio.Semaphore(4)
+            # One limit for each service: a rate limit of GitHub (WT waits up to 1 hour)
+            # does not hold back Docker Hub.
+            limits = {kind: asyncio.Semaphore(MAX_REPOS) for kind in SourceKind}
             async with (
                 GitHub(self._env.github_api_url, self._env.github_token) as github,
                 DockerHub(self._env.dockerhub_api_url) as hub,
@@ -153,8 +155,8 @@ class CheckRunner:
 
                 async def _refresh_key(key: str) -> None:
                     source, tag = targets[key]
-                    cache = caches[key]
-                    async with limit:
+                    async with limits[source.kind]:
+                        cache = await asyncio.to_thread(load_cache, self._engine, key)
                         if source.kind is SourceKind.GITHUB:
                             await refresh_one_cache(
                                 cache, lambda c: update_repo_cache(c, github, key)
@@ -164,9 +166,10 @@ class CheckRunner:
                                 cache,
                                 lambda c: update_tags_cache(c, hub, source.name, tag),
                             )
+                        # Save it now, so that it does not wait for the other repos.
+                        await asyncio.to_thread(save_cache, self._engine, cache)
 
-                await asyncio.gather(*(_refresh_key(key) for key in ordered_keys))
-            await asyncio.to_thread(save_caches, self._engine, caches.values())
+                await asyncio.gather(*(_refresh_key(key) for key in sorted(targets)))
         await self._update_rows(rows)
         await asyncio.to_thread(_save_status, self._engine, live, names is None)
         if self._after_run is not None:

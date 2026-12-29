@@ -1,8 +1,9 @@
 """Shared parts of the release source clients (GitHub, Docker Hub): HTTP, JSON and rate limits."""
 
 import logging
+import re
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from importlib.metadata import version
 from types import TracebackType
 from typing import Self
@@ -15,6 +16,9 @@ from wt import clock
 TIMEOUT_SECONDS = 30
 # A run waits for the rate limit this many times, then fails.
 MAX_RATE_LIMIT_WAITS = 3
+# The longest wait (seconds). The GitHub limit is for each hour.
+MAX_RATE_LIMIT_SECONDS = 3600
+_NUMBER = re.compile(r"[0-9]{1,15}")
 # The version of the installed WT package (pyproject.toml).
 USER_AGENT = f"watch-tower/{version('wt')}"
 
@@ -35,14 +39,18 @@ class RateLimitedError(FetchError):
 
 
 def parse_rate_limit_reset(response: httpx.Response) -> datetime:
-    """When a rate limit ends: Retry-After, else X-RateLimit-Reset, else in 1 minute."""
+    """When a rate limit ends: Retry-After, else X-RateLimit-Reset, else in 1 minute.
+    At most MAX_RATE_LIMIT_SECONDS from now.
+    """
+    now = clock.now()
+    seconds = 60.0
     retry_after = response.headers.get("Retry-After", "")
-    if retry_after.isdigit():
-        return clock.now() + timedelta(seconds=int(retry_after))
     reset = response.headers.get("X-RateLimit-Reset", "")
-    if reset.isdigit():
-        return datetime.fromtimestamp(int(reset), UTC)
-    return clock.now() + timedelta(minutes=1)
+    if _NUMBER.fullmatch(retry_after):
+        seconds = int(retry_after)
+    elif _NUMBER.fullmatch(reset):
+        seconds = int(reset) - now.timestamp()
+    return now + timedelta(seconds=min(seconds, MAX_RATE_LIMIT_SECONDS))
 
 
 async def request_get(

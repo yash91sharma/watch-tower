@@ -13,9 +13,9 @@ from wt.db.models import RepoCache
 from wt.versions.cache import (
     cache_key,
     cached_releases,
-    load_caches,
+    load_cache,
     refresh_one_cache,
-    save_caches,
+    save_cache,
     status_caches,
     update_repo_cache,
     update_tags_cache,
@@ -33,18 +33,18 @@ RELEASES = f"{API}/repos/owner/app/releases"
 
 async def refresh_repo(engine: Engine, github: GitHub, repo: str) -> None:
     """One GitHub fetch for the cache row of `repo` (as the check run does)."""
-    cache = load_caches(engine, [repo])[repo]
+    cache = load_cache(engine, repo)
     await refresh_one_cache(cache, lambda c: update_repo_cache(c, github, repo))
-    save_caches(engine, [cache])
+    save_cache(engine, cache)
 
 
 async def refresh_tags(
     engine: Engine, hub: DockerHub, key: str, repo: str, running: str
 ) -> None:
     """One Docker Hub fetch for the cache row `key` (as the check run does)."""
-    cache = load_caches(engine, [key])[key]
+    cache = load_cache(engine, key)
     await refresh_one_cache(cache, lambda c: update_tags_cache(c, hub, repo, running))
-    save_caches(engine, [cache])
+    save_cache(engine, cache)
 
 
 def release_json(tag: str) -> dict[str, object]:

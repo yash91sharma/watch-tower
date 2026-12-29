@@ -5,7 +5,6 @@ errors retry once after 5 seconds. On any final error, WT logs a warning and giv
 result.
 """
 
-import asyncio
 import logging
 import re
 import time
@@ -23,7 +22,7 @@ from pydantic import (
 from wt import clock
 from wt.config import Settings, StripText
 from wt.db.models import Severity
-from wt.net import is_safe_outbound_url, safe_async_client
+from wt.net import is_safe_outbound_url, run_in_dns_thread, safe_async_client
 
 log = logging.getLogger(__name__)
 
@@ -183,7 +182,7 @@ async def _url_error(
 ) -> str | None:
     if (error := https_error(url, api_key)) is not None:
         return error
-    if not await asyncio.to_thread(is_safe_outbound_url, url, docker_host):
+    if not await run_in_dns_thread(is_safe_outbound_url, url, docker_host):
         return "The LLM host is not allowed."
     return None
 

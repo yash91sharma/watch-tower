@@ -27,12 +27,16 @@ class Stream:
         return (await asyncio.wait_for(self._chunks.get(), timeout)).decode()
 
 
-def _scope(path: str, cookie: str, authorization: str) -> dict[str, Any]:
+def _scope(
+    path: str, cookie: str, authorization: str, accept_encoding: str = ""
+) -> dict[str, Any]:
     headers = [(b"host", b"wt")]
     if cookie:
         headers.append((b"cookie", cookie.encode()))
     if authorization:
         headers.append((b"authorization", authorization.encode()))
+    if accept_encoding:
+        headers.append((b"accept-encoding", accept_encoding.encode()))
     return {
         "type": "http",
         # As Uvicorn: with spec 2.3, Starlette stops a stream when receive() gives a disconnect.
@@ -51,7 +55,11 @@ def _scope(path: str, cookie: str, authorization: str) -> dict[str, Any]:
 
 @asynccontextmanager
 async def open_stream(
-    app: FastAPI, path: str, cookie: str = "", authorization: str = ""
+    app: FastAPI,
+    path: str,
+    cookie: str = "",
+    authorization: str = "",
+    accept_encoding: str = "",
 ) -> AsyncGenerator[Stream]:
     stream = Stream()
     started = asyncio.Event()
@@ -79,7 +87,8 @@ async def open_stream(
             if not message.get("more_body", False):
                 stream.closed.set()
 
-    task = asyncio.create_task(app(_scope(path, cookie, authorization), receive, send))
+    scope = _scope(path, cookie, authorization, accept_encoding)
+    task = asyncio.create_task(app(scope, receive, send))
     try:
         await asyncio.wait_for(started.wait(), 2)
         yield stream

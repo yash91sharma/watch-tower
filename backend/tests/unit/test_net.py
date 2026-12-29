@@ -1,12 +1,16 @@
 """Tests for wt.net: outbound URL safety and origin matching."""
 
+import asyncio
 import socket
+import threading
+from collections.abc import Iterator
 from ipaddress import IPv4Address
 
 import httpcore
 import httpx
 import pytest
 
+from wt import clock
 from wt.net import (
     OriginError,
     _SafeNetworkBackend,  # pyright: ignore[reportPrivateUsage]
@@ -205,6 +209,59 @@ async def test_safe_network_backend_dials_pinned_ip_and_blocks_unsafe(
         await backend.connect_tcp("rebind.example", 80)
     with pytest.raises(httpcore.ConnectError, match="Unknown outbound host"):
         await backend.connect_tcp("missing.example", 80)
+
+
+@pytest.fixture
+def dead_dns(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A DNS server that does not answer for ".lan". The other names resolve at once."""
+    stop = threading.Event()
+    resolve = fake_resolve({"ollama": ["172.18.0.4"]})
+
+    def getaddrinfo(host: str, port: object, **kwargs: object) -> AddrInfo:
+        if host.endswith(".lan"):
+            stop.wait(10)
+        return resolve(host, port)
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    yield
+    stop.set()
+
+
+class _Dialed(httpcore.AsyncNetworkBackend):
+    """The connect ends with an error that shows the IP."""
+
+    async def connect_tcp(
+        self, host: str, *args: object, **kwargs: object
+    ) -> httpcore.AsyncNetworkStream:
+        raise httpcore.ConnectError(f"dialed {host}")
+
+
+@pytest.mark.anyio
+async def test_slow_dns_lookups_do_not_hold_up_other_work(dead_dns: None) -> None:
+    """The pages and the DB jobs use the shared threads (asyncio.to_thread, max 32)."""
+    backend = _SafeNetworkBackend(_Dialed())
+    lookups = [
+        asyncio.create_task(backend.connect_tcp(f"app{index}.lan", 80, timeout=5))
+        for index in range(40)
+    ]
+    await clock.sleep(0)
+
+    await asyncio.wait_for(asyncio.to_thread(threading.get_ident), 2)
+    # Another lookup does not wait either.
+    with pytest.raises(httpcore.ConnectError, match="dialed 172.18.0.4"):
+        await asyncio.wait_for(backend.connect_tcp("ollama", 80, timeout=5), 2)
+
+    for task in lookups:
+        task.cancel()
+    await asyncio.gather(*lookups, return_exceptions=True)
+
+
+@pytest.mark.anyio
+async def test_the_connect_timeout_includes_the_dns_lookup(dead_dns: None) -> None:
+    backend = _SafeNetworkBackend(_Dialed())
+
+    with pytest.raises(httpcore.ConnectTimeout):
+        await asyncio.wait_for(backend.connect_tcp("app.lan", 80, timeout=0.05), 2)
 
 
 def test_unix_docker_host_does_not_block_http_targets(

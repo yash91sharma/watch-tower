@@ -8,7 +8,8 @@ the configured Docker socket proxy host are blocked.
 import asyncio
 import re
 import socket
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, ip_address
 from typing import Literal
 from urllib.parse import SplitResult, urlsplit
@@ -19,6 +20,10 @@ import httpx
 DEFAULT_PORTS = {"http": 80, "https": 443}
 _DOCKER_TCP_SCHEMES = frozenset({"tcp", "http", "https"})
 _THIS_NETWORK = IPv4Network("0.0.0.0/8")
+# DNS lookups have their own threads. When the DNS server does not answer, a lookup takes
+# some seconds. In the shared threads, the pages and the DB jobs then wait too. The number
+# is large enough for one uptime check of each app at the same time.
+_DNS_THREADS = ThreadPoolExecutor(max_workers=100, thread_name_prefix="dns")
 _BAD_URL_CHAR = re.compile(r"[\s\x00-\x1f]")
 
 _IpAddress = IPv4Address | IPv6Address
@@ -106,6 +111,11 @@ def is_safe_outbound_url(
     return result != "blocked"
 
 
+async def run_in_dns_thread[*Args, T](func: Callable[[*Args], T], *args: *Args) -> T:
+    """Run a function that does a DNS lookup, not in the shared threads."""
+    return await asyncio.get_running_loop().run_in_executor(_DNS_THREADS, func, *args)
+
+
 def resolve_safe_ip(
     host: str, docker_host: str | None = None
 ) -> _IpAddress | HostProblem:
@@ -119,7 +129,8 @@ def resolve_safe_ip(
 class _SafeNetworkBackend(httpcore.AsyncNetworkBackend):
     """Connects TCP only to a DNS-resolved IP that passes SSRF checks (no rebinding).
 
-    It wraps the default backend of the pool and gives it the checked IP.
+    It wraps the default backend of the pool and gives it the checked IP. The timeout is
+    for the DNS lookup and the connect together.
     """
 
     def __init__(
@@ -136,18 +147,24 @@ class _SafeNetworkBackend(httpcore.AsyncNetworkBackend):
         local_address: str | None = None,
         socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
     ) -> httpcore.AsyncNetworkStream:
-        result = await asyncio.to_thread(resolve_safe_ip, host, self._docker_host)
-        if result == "not_found":
-            raise httpcore.ConnectError(f"Unknown outbound host: {host}")
-        if result == "blocked":
-            raise httpcore.ConnectError(f"Blocked outbound host: {host}")
-        return await self._inner.connect_tcp(
-            str(result),
-            port,
-            timeout=timeout,
-            local_address=local_address,
-            socket_options=socket_options,
-        )
+        try:
+            async with asyncio.timeout(timeout):
+                result = await run_in_dns_thread(
+                    resolve_safe_ip, host, self._docker_host
+                )
+                if result == "not_found":
+                    raise httpcore.ConnectError(f"Unknown outbound host: {host}")
+                if result == "blocked":
+                    raise httpcore.ConnectError(f"Blocked outbound host: {host}")
+                return await self._inner.connect_tcp(
+                    str(result),
+                    port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+        except TimeoutError:
+            raise httpcore.ConnectTimeout(f"No connection in time: {host}") from None
 
     async def sleep(self, seconds: float) -> None:
         await self._inner.sleep(seconds)

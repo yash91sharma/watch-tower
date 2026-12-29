@@ -9,7 +9,7 @@ Docker Hub: one row per repo and tag kind (see cache_key). The row keeps the tag
 that kind, with no release notes.
 """
 
-from collections.abc import Awaitable, Callable, Collection, Iterable
+from collections.abc import Awaitable, Callable, Collection
 from typing import Any, cast
 
 from sqlalchemy import Engine
@@ -131,24 +131,16 @@ async def refresh_one_cache(
     cache.fetched_at = clock.now()
 
 
-def load_caches(engine: Engine, keys: Iterable[str]) -> dict[str, RepoCache]:
-    """Load existing `RepoCache` rows for `keys`, creating blank rows for missing keys."""
-    key_list = list(keys)
+def load_cache(engine: Engine, key: str) -> RepoCache:
+    """The `RepoCache` row for `key`, or a new blank row."""
     with Session(engine) as session:
-        existing = {
-            row.repo: row
-            for row in session.exec(
-                select(RepoCache).where(col(RepoCache.repo).in_(key_list))
-            ).all()
-        }
-    return {key: existing.get(key) or RepoCache(repo=key) for key in key_list}
+        return session.get(RepoCache, key) or RepoCache(repo=key)
 
 
-def save_caches(engine: Engine, caches: Iterable[RepoCache]) -> None:
-    """Merge and commit a batch of `RepoCache` rows in one transaction."""
+def save_cache(engine: Engine, cache: RepoCache) -> None:
+    """Add or change the row."""
     with Session(engine) as session:
-        for cache in caches:
-            session.merge(cache)
+        session.merge(cache)
         session.commit()
 
 

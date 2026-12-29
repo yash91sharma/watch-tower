@@ -16,13 +16,14 @@ from wt.bus import Bus
 from wt.clock import FakeClock
 from wt.config import Env
 from wt.db import LOCAL_HOST_ID
-from wt.db.models import Container, Setting, Update
+from wt.db.models import Container, RepoCache, Setting, Update
 from wt.docker.inventory import Inventory
 from wt.versions.check import CheckRunner, load_check_status
 
 pytestmark = pytest.mark.anyio
 
 API = "http://github.test"
+HUB = "http://hub.test"
 
 
 def latest(tag: str) -> httpx.Response:
@@ -98,6 +99,48 @@ async def test_a_second_run_during_a_run_does_not_start(
         gate.set()
         assert await first is True
     assert runner.running is False
+
+
+def saved_repos(engine: Engine) -> set[str]:
+    with Session(engine) as session:
+        return set(session.exec(select(RepoCache.repo)).all())
+
+
+async def test_repos_that_wait_do_not_hold_back_the_other_results(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    """For example a GitHub rate limit: WT waits up to 1 hour for it."""
+    inventory = Inventory(db_engine)
+    await add(inventory, "fast", "nginx:1.26", "nginx/nginx")
+    for index in range(4):
+        await add(inventory, f"slow{index}", "app:1.0", f"slow/app{index}")
+    await add(inventory, "hub", "postgres:16.4", "dockerhub:library/postgres")
+    env = Env(data_dir=Path("."), github_api_url=API, dockerhub_api_url=HUB)
+    runner = CheckRunner(db_engine, env, inventory, Bus())
+    gate = asyncio.Event()
+
+    async def wait(request: httpx.Request) -> httpx.Response:
+        await gate.wait()
+        return httpx.Response(404)
+
+    with respx.mock:
+        respx.get(f"{API}/repos/nginx/nginx/releases/latest").respond(404)
+        respx.get(url__regex=rf"{API}/repos/slow/.*").mock(side_effect=wait)
+        respx.get(url__startswith=HUB).respond(json={"results": [{"name": "17.1"}]})
+        run = asyncio.create_task(runner.run())
+
+        try:
+            await wait_until(lambda: len(saved_repos(db_engine)) == 2)
+            assert runner.running
+            assert saved_repos(db_engine) == {
+                "nginx/nginx",
+                "dockerhub:library/postgres@2",
+            }
+        finally:
+            gate.set()
+            await run
+
+    assert len(saved_repos(db_engine)) == 6
 
 
 async def test_no_run_yet_gives_an_empty_status(db_engine: Engine) -> None:
@@ -202,9 +245,6 @@ async def test_a_partial_run_keeps_the_last_full_run_time(
         await runner.run(["db"])
 
     assert load_check_status(db_engine).last_run == first
-
-
-HUB = "http://hub.test"
 
 
 async def test_docker_hub_sources_get_one_call_per_tag_kind(

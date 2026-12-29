@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.middleware.gzip import GZipMiddleware
 
 from wt import api, clock
 from wt.alerts.monitor import AlertMonitor, run_alerts
@@ -40,6 +41,10 @@ log = logging.getLogger(__name__)
 
 # The wait before WT starts a worker again after it stopped with an error.
 WORKER_RESTART_SECONDS = 60
+# Smaller answers (bytes) are not compressed.
+GZIP_MIN_BYTES = 1000
+# The fastest level: the other levels make the chart data only a little smaller.
+GZIP_LEVEL = 1
 
 
 async def cleanup_worker(ctx: AppContext) -> None:
@@ -197,6 +202,10 @@ def create_app(
     app.include_router(mcp_router)
     errors.install(app)
     static.install(app, static_dir)
+    # The chart data is large. Starlette does not compress the live streams (SSE).
+    app.add_middleware(
+        GZipMiddleware, minimum_size=GZIP_MIN_BYTES, compresslevel=GZIP_LEVEL
+    )
     app.add_middleware(SecurityHeadersMiddleware)
     return app
 
