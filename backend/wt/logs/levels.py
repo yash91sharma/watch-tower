@@ -136,8 +136,9 @@ _STEPS: tuple[tuple[_Matcher, ...], ...] = (
         _m(rf"\[ ?({_JOINED}) ?\]", _AI),
         _m(r"(?:^|[^\w])\[([EWIDFTV])\]", letter=True),
     ),
-    # 3. Signale and consola: the first word after the marker.
-    (_m(rf"\u203a[^a-z]*({_JOINED})(?:[^a-z0-9]|$)", _AI),),
+    # 3. Signale and consola: the first word after the marker. The class does not have the
+    #    marker: else a line with many markers takes quadratic time.
+    (_m(rf"\u203a[^a-z\u203a]*({_JOINED})(?:[^a-z0-9]|$)", _AI),),
     # 4. After a colon: "Zigbee2MQTT:info", "::INFO::", "[1]: INFO". A space after the
     #    colon only before capitals, so that "msg: error handling" does not match.
     (

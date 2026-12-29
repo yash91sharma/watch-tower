@@ -354,7 +354,74 @@ async def test_a_warning_when_a_container_writes_more_than_the_limit(
     with caplog.at_level(logging.WARNING):
         await collect_at(reader, clock, 65)
 
-    assert "app wrote more than 3 lines" in caplog.text
+    assert "app wrote 3 lines or more" in caplog.text
+
+
+async def test_wt_parses_the_lines_in_batches(
+    db_engine: Engine,
+    docker: FakeDocker,
+    reader: LogReader,
+    clock: FakeClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Many long lines must not fill the memory. When Docker stops in the middle, WT
+    keeps the batches that it parsed, and counts each line one time.
+    """
+    monkeypatch.setattr(reader_module, "BATCH_CHARS", 20)
+    docker.log_lines["app"] = [
+        log(1 + index, f"ERROR: {word}")
+        for index, word in enumerate(("one", "two", "three", "four", "five"))
+    ]
+    # The first batch has 2 lines. The third line is in a batch that is not full.
+    docker.log_fail_after["app"] = 3
+
+    await collect_at(reader, clock, 65)
+
+    row = samples(db_engine)["app", at(0)]
+    assert (row.lines, row.errors) == (2, 2)
+
+    docker.log_fail_after.clear()
+    await collect_at(reader, clock, 125)
+
+    assert error_types(db_engine) == {
+        f"ERROR: {word}": (ErrorSource.LOG, 1)
+        for word in ("one", "two", "three", "four", "five")
+    }
+
+
+async def test_wt_does_not_count_a_line_with_no_time(
+    db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
+) -> None:
+    docker.log_lines["app"] = [
+        LogLine(None, "stdout", "ERROR: no time"),
+        log(10, "INFO x"),
+    ]
+
+    await collect_at(reader, clock, 65)
+
+    row = samples(db_engine)["app", at(0)]
+    assert (row.lines, row.errors) == (1, 0)
+
+
+async def test_wt_counts_only_the_newest_lines(
+    db_engine: Engine,
+    docker: FakeDocker,
+    reader: LogReader,
+    clock: FakeClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(reader_module, "MAX_LINES", 3)
+    docker.log_lines["app"] = [
+        log(1, "ERROR: old"),
+        log(2, "INFO x"),
+        log(3, "INFO x"),
+        log(4, "INFO x"),
+    ]
+
+    await collect_at(reader, clock, 65)
+
+    row = samples(db_engine)["app", at(0)]
+    assert (row.lines, row.errors) == (3, 0)
 
 
 async def test_a_docker_error_skips_the_read(

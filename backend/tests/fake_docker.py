@@ -29,6 +29,8 @@ class FakeDocker:
         self._events: _EventQueue | None = None
         # Container name -> its log lines.
         self.log_lines: dict[str, list[LogLine]] = {}
+        # Container name -> its log stream fails after this many lines.
+        self.log_fail_after: dict[str, int] = {}
         # Container name -> its stats sample.
         self.stats_values: dict[str, ContainerStats] = {}
 
@@ -113,7 +115,10 @@ class FakeDocker:
             lines = [line for line in lines if line.time is None or line.time <= until]
         if tail is not None:
             lines = lines[-tail:] if tail else []
-        for line in lines:
+        fail_after = self.log_fail_after.get(info.name)
+        for index, line in enumerate(lines):
+            if index == fail_after:
+                raise DockerUnavailableError("The log stream is cut (fake)")
             yield line
         if follow and info.state == "running":
             # As Docker: the follow stream of a container that does not run ends at

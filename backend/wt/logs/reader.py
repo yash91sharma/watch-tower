@@ -11,12 +11,13 @@ A line goes into the minute of its time. A line of a minute that WT already save
 late line) goes into the oldest minute that is still open.
 
 The parsing runs in a thread, so that many or long lines do not stop the API and the
-other workers.
+other workers. WT parses the lines in batches, so that they do not fill the memory.
 """
 
 import asyncio
 import logging
 from collections.abc import Callable, Iterable
+from contextlib import aclosing
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -48,6 +49,9 @@ log = logging.getLogger(__name__)
 
 # The most lines that WT reads from one container in one read.
 MAX_LINES = 10_000
+# WT parses the lines of a read in batches of this many characters. Thus many long lines
+# do not fill the memory.
+BATCH_CHARS = 4_000_000
 _SINCE_STEP = timedelta(microseconds=1)
 # WT keeps the failed logins (with the client IP address) this long, for the alert text.
 FAILED_LOGIN_AGE = timedelta(minutes=15)
@@ -166,27 +170,37 @@ class LogReader:
     async def _read(
         self, docker: DockerApi, info: ContainerInfo, book: AddressBook
     ) -> bool:
-        """Read the new lines of one container. False if Docker gave an error."""
+        """Read the new lines of one container. False if Docker gave an error: then WT
+        keeps the batches that it parsed, and the next read starts after them.
+        """
         since = self._last_line.get(info.name, self._started) + _SINCE_STEP
+        count = size = 0
+        batch: list[tuple[datetime, str]] = []
         try:
-            lines = [
-                (line.time, line.text)
-                async for line in docker.logs(
-                    info.id, tail=MAX_LINES + 1, since=since, follow=False, tty=info.tty
+            async with aclosing(
+                docker.logs(
+                    info.id, tail=MAX_LINES, since=since, follow=False, tty=info.tty
                 )
-                if line.time is not None
-            ]
+            ) as lines:
+                async for line in lines:
+                    if line.time is None:
+                        continue
+                    count += 1
+                    size += len(line.text)
+                    batch.append((line.time, line.text))
+                    if size >= BATCH_CHARS:
+                        await asyncio.to_thread(self._parse, info, batch, book)
+                        batch, size = [], 0
         except ContainerNotFoundError, DockerUnavailableError:
             log.debug("WT cannot read the log of %s", info.name)
             return False
-        if len(lines) > MAX_LINES:
+        await asyncio.to_thread(self._parse, info, batch, book)
+        if count >= MAX_LINES:
             log.warning(
-                "%s wrote more than %d lines in a minute. WT counts only the newest.",
+                "%s wrote %d lines or more in a minute. WT counts only the newest.",
                 info.name,
                 MAX_LINES,
             )
-            lines = lines[-MAX_LINES:]
-        await asyncio.to_thread(self._parse, info, lines, book)
         return True
 
     def _parse(

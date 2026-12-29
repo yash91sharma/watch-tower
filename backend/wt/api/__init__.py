@@ -32,7 +32,13 @@ ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
     "default": {"model": ErrorBody, "description": "Error"},
 }
 
-router = APIRouter(prefix="/api", responses=ERROR_RESPONSES)
+# The most bytes of a request body. FastAPI reads the body before the login check, so a
+# large body with no login could fill the memory.
+MAX_BODY_BYTES = 65_536
+
+router = APIRouter(
+    prefix="/api", responses=ERROR_RESPONSES, max_body_size=MAX_BODY_BYTES
+)
 router.include_router(health.router)
 router.include_router(auth.router)
 router.include_router(push.public_router)

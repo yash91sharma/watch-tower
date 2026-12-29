@@ -42,6 +42,8 @@ router = APIRouter(prefix="/config", tags=["config"])
 
 FORMAT_VERSION = 1
 MAX_CONTAINERS = 1000
+# The most bytes of a config file. The largest valid file has about 1.4 MB.
+MAX_IMPORT_BYTES = 2 * 1024 * 1024
 
 # "owner/repo" (GitHub) or "dockerhub:namespace/repo" (Docker Hub).
 Repo = Annotated[str, StringConstraints(pattern=SOURCE_PATTERN)]
@@ -145,7 +147,7 @@ def _invalid_import(errors: list[FieldError]) -> ImportResult:
     )
 
 
-@router.post("/import")
+@router.post("/import", max_body_size=MAX_IMPORT_BYTES)
 def import_config(
     ctx: Ctx, body: Annotated[JsonValue, Body()], dry_run: bool = True
 ) -> ImportResult:

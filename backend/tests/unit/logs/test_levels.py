@@ -18,6 +18,8 @@ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN 
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 """
 
+import time
+
 import pytest
 
 from wt.logs.levels import Level, is_error, line_level
@@ -549,3 +551,21 @@ def test_error_and_fatal_are_errors() -> None:
 )
 def test_an_unusual_json_line_has_no_level(line: str) -> None:
     assert line_level(line) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "level"),
+    [
+        ("› ✖ error  Cannot connect", E),
+        ("[1] › › ⚠ warning  Slow", W),
+        ("›" * 8000 + " error", E),
+        ("›" * 8000, None),
+    ],
+)
+def test_a_line_with_many_markers_is_not_slow(text: str, level: Level | None) -> None:
+    """A visitor can put text into the log of an app. While `re` runs, all of WT waits."""
+    start = time.thread_time()
+
+    assert line_level(text) is level
+
+    assert time.thread_time() - start < 0.5
