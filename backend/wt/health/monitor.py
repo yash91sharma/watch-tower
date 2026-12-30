@@ -7,12 +7,13 @@ runs the uptime checks that are due. It reloads the settings on `settings`.
 
 The monitor saves each change at once. It puts the notification in a queue, and the
 health worker sends the queued notifications one at a time, in order. Thus a slow push
-relay does not stop the Docker events or the ticks.
+relay does not stop the Docker events or the ticks. When WT stops, `on_stop` gets the
+changes that still wait.
 """
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
 
 from sqlalchemy import Engine
@@ -37,6 +38,7 @@ TICK_SECONDS = 30
 
 # (container name, change, detail). The detail is the notification body, or None.
 OnChange = Callable[[str, EventKind, str | None], Awaitable[None]]
+OnStop = Callable[[Sequence[tuple[str, EventKind, str | None]]], Awaitable[None]]
 
 
 class HealthMonitor:
@@ -46,6 +48,7 @@ class HealthMonitor:
         settings: Settings,
         on_change: OnChange | None = None,
         probe: Probe | None = None,
+        on_stop: OnStop | None = None,
     ) -> None:
         self._engine = engine
         self._state = HealthState()
@@ -55,6 +58,8 @@ class HealthMonitor:
         self.settings = settings
         # Called for each change, after it is saved (health notification).
         self._on_change = on_change
+        # Called when WT stops, with the changes that `on_change` did not get.
+        self._on_stop = on_stop
         # The changes that send_notifications did not send yet: (name, change, detail).
         self._outbox: asyncio.Queue[tuple[str, EventKind, str | None]] = asyncio.Queue()
 
@@ -149,13 +154,18 @@ class HealthMonitor:
         on_change = self._on_change
         if on_change is None:
             return
-        while True:
-            name, kind, detail = await self._outbox.get()
-            try:
-                await on_change(name, kind, detail)
-            except Exception:
-                # A failed notification must not stop the next ones.
-                log.exception("The notification for %s stopped with an error", name)
+        try:
+            while True:
+                name, kind, detail = await self._outbox.get()
+                try:
+                    await on_change(name, kind, detail)
+                except Exception:
+                    # A failed notification must not stop the next ones.
+                    log.exception("The notification for %s stopped with an error", name)
+        finally:
+            waiting = [self._outbox.get_nowait() for _ in range(self._outbox.qsize())]
+            if waiting and self._on_stop is not None:
+                await self._on_stop(waiting)
 
 
 def _save_event(engine: Engine, name: str, kind: EventKind, time: datetime) -> None:

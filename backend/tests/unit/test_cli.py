@@ -1,15 +1,18 @@
 """Tests for the `wt` command."""
 
+import asyncio
 import logging
 import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
 
 import pytest
+import uvicorn
 from fastapi import FastAPI
 
+from wt.bus import Bus, Message, Topic
 from wt.cli import main
 
 SUBCOMMANDS = ["serve", "reset-admin", "revoke-sessions", "notify", "openapi"]
@@ -56,28 +59,76 @@ def restore_logging() -> Iterator[None]:
 
 @pytest.mark.usefixtures("restore_logging")
 def test_serve_runs_uvicorn(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    calls: list[tuple[Any, dict[str, Any]]] = []
+    configs: list[uvicorn.Config] = []
 
-    def fake_run(app: Any, **kwargs: Any) -> None:
-        calls.append((app, kwargs))
+    def fake_run(self: uvicorn.Server) -> None:
+        configs.append(self.config)
+        self.started = True
 
-    monkeypatch.setattr("wt.cli.uvicorn.run", fake_run)
+    monkeypatch.setattr("wt.cli.uvicorn.Server.run", fake_run)
     monkeypatch.setenv("WT_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("WT_LOG_LEVEL", "WARNING")
 
     main(["serve"])
 
-    [(app, kwargs)] = calls
-    assert isinstance(app, FastAPI)
-    assert kwargs == {
-        "host": "0.0.0.0",  # noqa: S104
-        "port": 8000,
-        "workers": 1,
-        "proxy_headers": False,
-        "server_header": False,
-        "log_config": None,
-    }
+    [config] = configs
+    assert isinstance(config.app, FastAPI)
+    assert (config.host, config.port, config.workers) == ("0.0.0.0", 8000, 1)  # noqa: S104
+    assert not config.proxy_headers
+    assert not config.server_header
+    assert config.log_config is None
+    # With a page open, WT stops before Docker kills it (10 s).
+    assert config.timeout_graceful_shutdown == 1
     assert logging.getLogger().level == logging.WARNING
+
+
+@pytest.mark.usefixtures("restore_logging")
+def test_serve_gives_an_exit_code_when_the_server_does_not_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fake_run(self: uvicorn.Server) -> None:
+        pass
+
+    monkeypatch.setattr("wt.cli.uvicorn.Server.run", fake_run)
+    monkeypatch.setenv("WT_DATA_DIR", str(tmp_path))
+
+    with pytest.raises(SystemExit) as exc:
+        main(["serve"])
+
+    assert exc.value.code == 3
+
+
+@pytest.mark.usefixtures("restore_logging")
+def test_a_stop_ends_the_live_streams(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An open page does not close its stream, and Docker kills WT after 10 s."""
+    messages: list[Message] = []
+
+    async def fake_shutdown(self: uvicorn.Server, sockets: object = None) -> None:
+        pass
+
+    def fake_run(self: uvicorn.Server) -> None:
+        self.started = True
+
+        async def stop() -> None:
+            app = self.config.app
+            assert isinstance(app, FastAPI)
+            bus = Bus()
+            app.state.ctx = SimpleNamespace(bus=bus)
+            with bus.subscribe([Topic.AUTH]) as subscription:
+                await self.shutdown()
+                messages.append(await subscription.get())
+
+        asyncio.run(stop())
+
+    monkeypatch.setattr("wt.cli.uvicorn.Server.shutdown", fake_shutdown)
+    monkeypatch.setattr("wt.cli.uvicorn.Server.run", fake_run)
+    monkeypatch.setenv("WT_DATA_DIR", str(tmp_path))
+
+    main(["serve"])
+
+    assert messages == [Message(Topic.AUTH, {"token_hash": None})]
 
 
 def test_revoke_sessions_deletes_sessions_and_keeps_admin(

@@ -1,5 +1,6 @@
 """Uptime probe: one HTTP GET. Status 200 to 399 is up. No redirects, no body read."""
 
+import asyncio
 import ssl
 from collections.abc import Awaitable, Callable
 
@@ -9,7 +10,8 @@ from wt import clock
 from wt.health.uptime import CheckResult
 from wt.net import safe_async_client
 
-# The time limit of one check.
+# The time limit of one check. The timeout of httpx is only for each read, so `probe` also
+# has a limit for the full check.
 TIMEOUT_SECONDS = 10.0
 _BLOCKED = "Blocked outbound host"
 _UNKNOWN = "Unknown outbound host"
@@ -23,9 +25,12 @@ def probe_client(docker_host: str | None) -> httpx.AsyncClient:
 async def probe(client: httpx.AsyncClient, url: str) -> CheckResult:
     """Send one GET to `url`. The detail is short and has no raw error text."""
     try:
-        async with client.stream("GET", url) as response:
+        async with (
+            asyncio.timeout(TIMEOUT_SECONDS),
+            client.stream("GET", url) as response,
+        ):
             status = response.status_code
-    except httpx.TimeoutException:
+    except httpx.TimeoutException, TimeoutError:
         return CheckResult(ok=False, detail="Timeout", time=clock.now())
     except httpx.HTTPError as exc:
         return CheckResult(ok=False, detail=_error_detail(exc), time=clock.now())

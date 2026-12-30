@@ -1,7 +1,9 @@
 """Tests for wt.llm.client (respx, clock)."""
 
+import asyncio
 import json
 import socket
+from collections.abc import AsyncIterator
 from datetime import timedelta
 from typing import Any
 
@@ -14,6 +16,7 @@ from wt.clock import FakeClock
 from wt.config import Settings
 from wt.db.models import Severity
 from wt.llm.client import (
+    MAX_ANSWER_BYTES,
     LlmConnectionError,
     LlmReply,
     LlmTarget,
@@ -475,3 +478,61 @@ def test_llm_target_needs_the_url_and_the_model() -> None:
     assert llm_target(Settings(llm_url=URL, llm_model="qwen3:4b")) == LlmTarget(
         url=URL, model="qwen3:4b"
     )
+
+
+class Chunks(httpx.AsyncByteStream):
+    """An answer that sends spaces with no end. It counts the chunks that WT reads."""
+
+    def __init__(self, size: int, *, wait: bool = False) -> None:
+        self.size = size
+        self.wait = wait
+        self.count = 0
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        while True:
+            self.count += 1
+            yield b" " * self.size
+            if self.wait:
+                await asyncio.sleep(0.01)  # noqa: TID251  (a slow server)
+
+
+async def test_a_very_large_answer_is_refused(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Else a bad server can fill the memory of WT."""
+    chunks = Chunks(MAX_ANSWER_BYTES // 4)
+    with respx.mock:
+        route = respx.post(ENDPOINT).mock(
+            return_value=httpx.Response(200, stream=chunks)
+        )
+
+        assert await complete(URL, "m", MESSAGES, api_key=None) is None
+
+    assert chunks.count == 5
+    assert route.call_count == 1
+    assert "LLM request failed: AnswerTooLargeError" in caplog.text
+
+
+async def test_the_time_limit_is_for_the_full_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A server that sends a few bytes now and then must not hold the call."""
+    monkeypatch.setattr("wt.llm.client.TEST_TIMEOUT_SECONDS", 0.1)
+    with respx.mock:
+        respx.post(ENDPOINT).mock(
+            return_value=httpx.Response(200, stream=Chunks(1, wait=True))
+        )
+
+        async with asyncio.timeout(5):
+            with pytest.raises(LlmConnectionError, match="timed out"):
+                await check_connection(URL, "m", api_key=None)
+
+
+async def test_the_connection_test_refuses_a_very_large_answer() -> None:
+    with respx.mock:
+        respx.post(ENDPOINT).mock(
+            return_value=httpx.Response(200, stream=Chunks(MAX_ANSWER_BYTES))
+        )
+
+        with pytest.raises(LlmConnectionError, match="expected JSON format"):
+            await check_connection(URL, "m", api_key=None)

@@ -21,6 +21,7 @@ from wt.versions.cache import (
     update_tags_cache,
 )
 from wt.versions.dockerhub import DockerHub
+from wt.versions.fetch import RateLimitedError
 from wt.versions.github import GitHub
 from wt.versions.rules import Release
 
@@ -309,3 +310,20 @@ async def test_docker_hub_error_is_saved(db_engine: Engine, hub: DockerHub) -> N
         )
 
     assert hub_row(db_engine).error == "The image is not on Docker Hub"
+
+
+async def test_a_rate_limit_does_not_change_the_cache(
+    github: GitHub, clock: FakeClock
+) -> None:
+    """The check run tries it again later. The old result stays until then."""
+    cache = RepoCache(repo="owner/app", latest_tag="v1.0", etag='"e1"')
+    with respx.mock:
+        respx.get(LATEST).respond(429, headers={"Retry-After": "60"})
+
+        with pytest.raises(RateLimitedError):
+            await refresh_one_cache(
+                cache, lambda c: update_repo_cache(c, github, "owner/app")
+            )
+
+    assert (cache.latest_tag, cache.etag, cache.error) == ("v1.0", '"e1"', None)
+    assert cache.fetched_at is None

@@ -98,7 +98,7 @@ async def test_lifespan_stops_an_active_check_run(
     # A run must not use the DB after the shutdown closes it.
     started = asyncio.Event()
 
-    async def hang(self: CheckRunner, names: object) -> None:
+    async def hang(self: CheckRunner, *_args: object) -> None:
         started.set()
         await asyncio.Event().wait()
 

@@ -3,14 +3,18 @@
 Only one run at a time. WT checks the containers that exist now, are not excluded, and
 have a version tag and a release source. Containers with the same cache row (see
 cache_key) share one call.
+
+A run does not wait for a rate limit. It finishes with the other repos, and WT checks the
+containers of the limited repos again after the limit.
 """
 
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Coroutine
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Protocol
+from typing import Any, Protocol
 
 from pydantic import BaseModel, field_serializer
 from sqlalchemy import Engine
@@ -33,6 +37,7 @@ from wt.versions.cache import (
     update_tags_cache,
 )
 from wt.versions.dockerhub import DockerHub
+from wt.versions.fetch import RateLimitedError
 from wt.versions.github import GitHub
 from wt.versions.rules import container_status, is_version_tag
 from wt.versions.source import Source, SourceKind, parse_source
@@ -46,6 +51,8 @@ MAX_STEP_SECONDS = 300
 BUSY_RETRY_SECONDS = 5
 # The most repos that WT checks at the same time, for each service.
 MAX_REPOS = 4
+# WT waits for a rate limit this many times, then saves the error.
+MAX_RATE_LIMIT_WAITS = 3
 
 
 class Runner(Protocol):
@@ -76,6 +83,15 @@ def load_check_status(engine: Engine) -> CheckStatus:
         return read_check_status(session)
 
 
+@dataclass(frozen=True)
+class _Limited:
+    """The containers that a run did not check, because of a rate limit."""
+
+    names: set[str]
+    # When the last limit ends. None: no limit.
+    reset_at: datetime | None
+
+
 class CheckRunner:
     def __init__(
         self,
@@ -95,6 +111,9 @@ class CheckRunner:
         # The background runs (start). Keep a reference, so that they are not garbage
         # collected.
         self._tasks: set[asyncio.Task[bool]] = set()
+        # The task that waits for a rate limit, and the containers that it checks then.
+        self._retry: asyncio.Task[bool] | None = None
+        self._retry_names: set[str] = set()
 
     @property
     def running(self) -> bool:
@@ -106,27 +125,66 @@ class CheckRunner:
         With `names`, check only these containers (one app). This partial run keeps the
         time of the last full run.
         """
+        return await self._run_locked(names, waits=0)
+
+    async def _run_locked(self, names: Collection[str] | None, waits: int) -> bool:
+        """One run. `waits`: how many times WT waited for a rate limit before it."""
         if self._lock.locked():
             return False
         async with self._lock:
             self._bus.publish(Topic.CHECK, {"running": True})
             try:
-                await self._run(names)
+                limited = await self._run(names, waits)
             finally:
                 self._bus.publish(Topic.CHECK, {"running": False})
+            self._plan_retry(limited, full=names is None, waits=waits)
         return True
+
+    def _plan_retry(self, limited: _Limited, *, full: bool, waits: int) -> None:
+        """Check the limited containers again after the rate limit. Only 1 task waits: a
+        new one also gets the containers of the old one. A full run replaces the old one.
+        """
+        if full:
+            self._drop_retry()
+        if limited.reset_at is None:
+            return
+        names = limited.names | self._retry_names
+        self._drop_retry()
+        seconds = max((limited.reset_at - clock.now()).total_seconds(), 0) + 1
+        log.warning(
+            "Rate limit. WT checks %d container(s) again in %d s.", len(names), seconds
+        )
+        self._retry_names = names
+        self._retry = self._add_task(self._run_after(seconds, waits + 1))
+
+    def _drop_retry(self) -> None:
+        if self._retry is not None:
+            self._retry.cancel()
+        self._retry, self._retry_names = None, set()
+
+    async def _run_after(self, seconds: float, waits: int) -> bool:
+        await clock.sleep(seconds)
+        while self.running:
+            await clock.sleep(BUSY_RETRY_SECONDS)
+        # This task does not wait now, so a new run must not cancel it.
+        names, self._retry, self._retry_names = self._retry_names, None, set()
+        return await self._run_locked(names, waits)
 
     def start(self, names: Collection[str] | None = None) -> None:
         """Start a run in the background ("Check now"). The lifespan stops it (stop)."""
-        task = asyncio.create_task(self.run(names))
+        self._add_task(self.run(names))
+
+    def _add_task(self, run: Coroutine[Any, Any, bool]) -> asyncio.Task[bool]:
+        task = asyncio.create_task(run)
         self._tasks.add(task)
         task.add_done_callback(self._done)
+        return task
 
     def _done(self, task: asyncio.Task[bool]) -> None:
         """Forget a finished background run. Log its error, if it has one."""
         self._tasks.discard(task)
         if not task.cancelled() and (error := task.exception()) is not None:
-            log.error("Check now stopped with an error", exc_info=error)
+            log.error("The version check stopped with an error", exc_info=error)
 
     async def stop(self) -> None:
         """Cancel the background runs. Call it at shutdown, before the DB closes."""
@@ -134,7 +192,7 @@ class CheckRunner:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
 
-    async def _run(self, names: Collection[str] | None) -> None:
+    async def _run(self, names: Collection[str] | None, waits: int) -> _Limited:
         live = await asyncio.to_thread(_live_rows, self._engine, self._inventory)
         rows = live if names is None else [row for row in live if row.name in names]
         # Cache key -> (parsed release source, running version tag).
@@ -144,9 +202,10 @@ class CheckRunner:
                 source = parse_source(row.release_source)
                 key = cache_key(row.release_source, row.tag)
                 targets[key] = (source, row.tag)
+        # Cache key -> the end of its rate limit.
+        limited: dict[str, datetime] = {}
         if targets:
-            # One limit for each service: a rate limit of GitHub (WT waits up to 1 hour)
-            # does not hold back Docker Hub.
+            # One limit for each service: a slow GitHub does not hold back Docker Hub.
             limits = {kind: asyncio.Semaphore(MAX_REPOS) for kind in SourceKind}
             async with (
                 GitHub(self._env.github_api_url, self._env.github_token) as github,
@@ -157,14 +216,26 @@ class CheckRunner:
                     source, tag = targets[key]
                     async with limits[source.kind]:
                         cache = await asyncio.to_thread(load_cache, self._engine, key)
-                        if source.kind is SourceKind.GITHUB:
-                            await refresh_one_cache(
-                                cache, lambda c: update_repo_cache(c, github, key)
-                            )
-                        else:
-                            await refresh_one_cache(
-                                cache,
-                                lambda c: update_tags_cache(c, hub, source.name, tag),
+                        try:
+                            if source.kind is SourceKind.GITHUB:
+                                await refresh_one_cache(
+                                    cache, lambda c: update_repo_cache(c, github, key)
+                                )
+                            else:
+                                await refresh_one_cache(
+                                    cache,
+                                    lambda c: update_tags_cache(
+                                        c, hub, source.name, tag
+                                    ),
+                                )
+                        except RateLimitedError as error:
+                            if waits < MAX_RATE_LIMIT_WAITS:
+                                limited[key] = error.reset_at
+                                return
+                            cache.fetched_at = clock.now()
+                            cache.error = (
+                                f"{error.service} rate limit: "
+                                f"WT stopped after {waits} waits"
                             )
                         # Save it now, so that it does not wait for the other repos.
                         await asyncio.to_thread(save_cache, self._engine, cache)
@@ -174,6 +245,14 @@ class CheckRunner:
         await asyncio.to_thread(_save_status, self._engine, live, names is None)
         if self._after_run is not None:
             await self._after_run()
+        return _Limited(
+            names={
+                row.name
+                for row in rows
+                if cache_key(row.release_source, row.tag) in limited
+            },
+            reset_at=max(limited.values(), default=None),
+        )
 
     async def _update_rows(self, rows: list[Container]) -> None:
         """Add or change the update row of each container with an update."""

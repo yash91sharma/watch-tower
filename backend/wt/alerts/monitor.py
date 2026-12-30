@@ -41,7 +41,12 @@ from wt.alerts.traffic import (
     traffic_rules,
 )
 from wt.alerts.traffic_data import load_traffic_snapshot, with_failed_logins
-from wt.alerts.triage import AlertText, fetch_container_logs, push_text
+from wt.alerts.triage import (
+    AlertText,
+    PushText,
+    fetch_container_logs,
+    push_text,
+)
 from wt.bus import Bus, Topic
 from wt.config import Env, Settings, watch_settings
 from wt.db import LOCAL_HOST_ID
@@ -208,19 +213,32 @@ class AlertMonitor:
         )
         texts = [item.text for item in ordered]
         alert_ids = [item.alert_id for item in ordered]
-        reply = await push_text(
-            texts,
-            self.settings,
-            self._env.llm_api_key,
-            self._env.docker_host,
-            fetch_logs=lambda name: fetch_container_logs(
-                self._docker_factory, name, now
-            ),
-        )
+        try:
+            reply = await push_text(
+                texts,
+                self.settings,
+                self._env.llm_api_key,
+                self._env.docker_host,
+                fetch_logs=lambda name: fetch_container_logs(
+                    self._docker_factory, name, now
+                ),
+            )
+        except asyncio.CancelledError:
+            # WT stops. The alert is saved as open, so WT would not send it again.
+            await self._send(ordered, None, at_stop=True)
+            raise
         if reply is not None:
             await asyncio.to_thread(
                 save_llm_lines, self._engine, alert_ids, reply.lines
             )
+        await self._send(ordered, reply)
+
+    async def _send(
+        self, ordered: list[_Opened], reply: PushText | None, *, at_stop: bool = False
+    ) -> None:
+        """Send the push, with the LLM texts or (with no reply) the fixed texts."""
+        texts = [item.text for item in ordered]
+        alert_ids = [item.alert_id for item in ordered]
         if len(texts) == 1:
             title, container = texts[0].title, texts[0].container_name
             body = reply.lines[0] if reply is not None else texts[0].message
@@ -247,6 +265,7 @@ class AlertMonitor:
             engine=self._engine,
             bus=self._bus,
             on_sent=on_sent,
+            at_stop=at_stop,
         )
 
 

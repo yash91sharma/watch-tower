@@ -1,5 +1,6 @@
 """Tests for the uptime probe in wt.health.probe (httpx mock transport)."""
 
+import asyncio
 import socket
 import ssl
 from collections.abc import Callable
@@ -124,3 +125,22 @@ async def test_make_probe_uses_the_probe_client() -> None:
     result = await make_probe(None)("http://localhost:1/")
 
     assert (result.ok, result.detail) == (False, "Blocked address")
+
+
+async def test_the_time_limit_is_for_the_full_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The timeout of httpx starts again with each byte. A slow app must not hold the
+    check, because the crash alerts wait for it.
+    """
+
+    async def slow(_: httpx.Request) -> httpx.Response:
+        await asyncio.Event().wait()
+        raise AssertionError
+
+    monkeypatch.setattr("wt.health.probe.TIMEOUT_SECONDS", 0.05)
+    transport = httpx.MockTransport(slow)
+    async with asyncio.timeout(5), httpx.AsyncClient(transport=transport) as http:
+        result = await probe(http, URL)
+
+    assert (result.ok, result.detail) == (False, "Timeout")

@@ -1,8 +1,7 @@
 """Shared parts of the release source clients (GitHub, Docker Hub): HTTP, JSON and rate limits."""
 
-import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from importlib.metadata import version
 from types import TracebackType
@@ -14,15 +13,11 @@ from pydantic import ValidationError
 from wt import clock
 
 TIMEOUT_SECONDS = 30
-# A run waits for the rate limit this many times, then fails.
-MAX_RATE_LIMIT_WAITS = 3
 # The longest wait (seconds). The GitHub limit is for each hour.
 MAX_RATE_LIMIT_SECONDS = 3600
 _NUMBER = re.compile(r"[0-9]{1,15}")
 # The version of the installed WT package (pyproject.toml).
 USER_AGENT = f"watch-tower/{version('wt')}"
-
-log = logging.getLogger(__name__)
 
 
 class FetchError(Exception):
@@ -30,7 +25,7 @@ class FetchError(Exception):
 
 
 class RateLimitedError(FetchError):
-    """Rate limit: wait until `reset_at`, then try again."""
+    """Rate limit: the check run tries again after `reset_at`."""
 
     def __init__(self, service: str, reset_at: datetime) -> None:
         super().__init__(f"{service} rate limit until {reset_at.isoformat()}")
@@ -103,24 +98,3 @@ class AsyncApiClient:
 
     async def close(self) -> None:
         await self._client.aclose()
-
-
-async def wait_on_rate_limit[T](call: Callable[[], Awaitable[T]]) -> T:
-    """Run `call`. On a rate limit, wait until the reset (through clock) and run it again.
-
-    WT waits at most MAX_RATE_LIMIT_WAITS times. It stops when the call after the last
-    wait also gets the rate limit.
-    """
-    waits = 0
-    while True:
-        try:
-            return await call()
-        except RateLimitedError as error:
-            if waits == MAX_RATE_LIMIT_WAITS:
-                raise FetchError(
-                    f"{error.service} rate limit: WT stopped after {MAX_RATE_LIMIT_WAITS} waits"
-                ) from None
-            seconds = max((error.reset_at - clock.now()).total_seconds(), 0) + 1
-            log.warning("%s rate limit. WT waits %d s.", error.service, seconds)
-            await clock.sleep(seconds)
-            waits += 1

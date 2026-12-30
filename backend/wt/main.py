@@ -32,7 +32,11 @@ from wt.logs.reader import LogReader
 from wt.mcp.router import router as mcp_router
 from wt.metrics.sampler import Sampler
 from wt.metrics.worker import run_metrics
-from wt.notify.dispatch import notify_health, notify_updates
+from wt.notify.dispatch import (
+    notify_health,
+    notify_health_at_stop,
+    notify_updates,
+)
 from wt.notify.queue import PushQueue
 from wt.reseal import reseal_secrets
 from wt.versions.check import CheckRunner, run_scheduler
@@ -157,6 +161,9 @@ def create_app(
                     name, kind, push_queue, engine, env, bus, detail, docker_factory
                 ),
                 probe=make_probe(env.docker_host),
+                on_stop=lambda changes: notify_health_at_stop(
+                    changes, push_queue, engine
+                ),
             ),
             alerts=alerts,
             push_queue=push_queue,

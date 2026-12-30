@@ -5,6 +5,7 @@ errors retry once after 5 seconds. On any final error, WT logs a warning and giv
 result.
 """
 
+import asyncio
 import logging
 import re
 import time
@@ -32,6 +33,8 @@ TEST_TIMEOUT_SECONDS = 15
 MAX_TOKENS = 4096
 TRIAGE_MAX_TOKENS = 1024
 TEST_MAX_TOKENS = 512
+# The most bytes of an answer. The largest good answer (MAX_TOKENS) is much smaller.
+MAX_ANSWER_BYTES = 1_000_000
 MAX_RETRIES = 1
 RETRY_DELAY_SECONDS = 5.0
 RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
@@ -163,6 +166,10 @@ _PUSH_REQUEST = _Request(
 )
 
 
+class AnswerTooLargeError(httpx.DecodingError):
+    """The answer has more than MAX_ANSWER_BYTES. It could fill the memory of WT."""
+
+
 class LlmConnectionError(Exception):
     """Safe user-facing error from a short LLM connection test."""
 
@@ -211,6 +218,35 @@ def _chat_body(
     }
 
 
+async def _post(
+    client: httpx.AsyncClient,
+    url: str,
+    body: dict[str, Any],
+    headers: dict[str, str],
+    seconds: float,
+) -> httpx.Response:
+    """Send the request and read the answer, with a limit for the time and the size.
+
+    The timeout of httpx is only for each read: a server that sends a few bytes now and
+    then has no limit. `seconds` is for the full call.
+    """
+    content = bytearray()
+    try:
+        async with (
+            asyncio.timeout(seconds),
+            client.stream("POST", url, json=body, headers=headers) as response,
+        ):
+            async for chunk in response.aiter_bytes():
+                content += chunk
+                if len(content) > MAX_ANSWER_BYTES:
+                    raise AnswerTooLargeError("The LLM answer is too large")
+    except TimeoutError:
+        raise httpx.ReadTimeout("No full LLM answer in time") from None
+    return httpx.Response(
+        response.status_code, content=bytes(content), request=response.request
+    )
+
+
 def _clean_content(text: str) -> str:
     """Remove optional <think> blocks and outer markdown code fences."""
     cleaned = _THINK_RE.sub("", text).strip()
@@ -245,8 +281,12 @@ async def _complete_json[T: BaseModel](
     async with _http_client(request.timeout, docker_host) as client:
         for attempt in range(request.max_retries + 1):
             try:
-                response = await client.post(
-                    f"{url}/v1/chat/completions", json=body, headers=headers
+                response = await _post(
+                    client,
+                    f"{url}/v1/chat/completions",
+                    body,
+                    headers,
+                    request.timeout,
                 )
                 if response.status_code in RETRYABLE_STATUS_CODES:
                     if attempt < request.max_retries:
@@ -342,8 +382,12 @@ async def check_connection(
     started = time.monotonic()
     try:
         async with _http_client(TEST_TIMEOUT_SECONDS, docker_host) as client:
-            response = await client.post(
-                f"{url}/v1/chat/completions", json=body, headers=_headers(api_key)
+            response = await _post(
+                client,
+                f"{url}/v1/chat/completions",
+                body,
+                _headers(api_key),
+                TEST_TIMEOUT_SECONDS,
             )
     except httpx.TimeoutException:
         raise LlmConnectionError("The LLM server timed out.") from None

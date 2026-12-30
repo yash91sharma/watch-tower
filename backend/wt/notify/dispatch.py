@@ -1,8 +1,12 @@
-"""Event-driven notification dispatch: health changes and update summaries."""
+"""Event-driven notification dispatch: health changes and update summaries.
+
+WT can stop while messages wait for the LLM text. Then they get the fixed text: WT adds
+them to the bell, and tries to send them for STOP_SECONDS.
+"""
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 from sqlalchemy import Engine
@@ -29,6 +33,13 @@ from wt.versions.cache import status_caches
 from wt.versions.updates import current_updates
 
 log = logging.getLogger(__name__)
+
+# The time for the last pushes when WT stops. Docker kills WT 10 s after the stop starts:
+# the open requests, the health messages and the alerts use this time one after the other.
+STOP_SECONDS = 2
+
+# (container name, change, detail). The detail is the notification body, or None.
+HealthChange = tuple[str, EventKind, str | None]
 
 
 @dataclass(frozen=True)
@@ -61,12 +72,38 @@ async def notify_health(
     """
     message = health_message(name, kind, detail)
     if docker_factory is not None:
-        text = await health_text(name, kind, detail, engine, env, docker_factory)
+        try:
+            text = await health_text(name, kind, detail, engine, env, docker_factory)
+        except asyncio.CancelledError:
+            await notify_health_at_stop([(name, kind, detail)], queue, engine)
+            raise
         if text is not None:
             message = replace(message, body=text)
     await _record(NotificationKind.HEALTH, message, engine, bus)
     if await queue.send(message) == "failed":
         log.warning("The health message for %s is not sent (%s)", name, kind.value)
+
+
+async def notify_health_at_stop(
+    changes: Sequence[HealthChange], queue: PushQueue, engine: Engine
+) -> None:
+    """WT stops: record and send these messages with the fixed text."""
+    messages = [health_message(*change) for change in changes]
+    # The bell first: it needs no network.
+    for message in messages:
+        await _record(NotificationKind.HEALTH, message, engine, None)
+    await _send_at_stop(messages, queue)
+
+
+async def _send_at_stop(
+    messages: Sequence[Message], queue: PushQueue, on_sent: OnSent | None = None
+) -> None:
+    try:
+        async with asyncio.timeout(STOP_SECONDS):
+            for message in messages:
+                await queue.send(message, on_sent=on_sent)
+    except TimeoutError:
+        log.warning("WT stops. It did not send all push messages. The bell has them.")
 
 
 async def notify_resource_alert(
@@ -79,12 +116,16 @@ async def notify_resource_alert(
     engine: Engine,
     bus: Bus | None = None,
     on_sent: OnSent | None = None,
+    at_stop: bool = False,
 ) -> None:
     """Record a resource alert notification and send Web Push. `on_sent` runs when the
-    first device gets it.
+    first device gets it. `at_stop`: WT stops, so there is not much time.
     """
     message = resource_alert_message(title, body, severity, container_name)
     await _record(NotificationKind.ALERT, message, engine, bus)
+    if at_stop:
+        await _send_at_stop([message], queue, on_sent)
+        return
     if await queue.send(message, on_sent=on_sent) == "failed":
         log.warning("The resource alert message %r is not sent", title)
 

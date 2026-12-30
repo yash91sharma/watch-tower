@@ -20,7 +20,7 @@ from sqlmodel import Session, col, select
 from wt import clock
 from wt.db.models import RepoCache
 from wt.versions.dockerhub import DockerHub
-from wt.versions.fetch import FetchError, wait_on_rate_limit
+from wt.versions.fetch import FetchError, RateLimitedError
 from wt.versions.github import Fetched, GitHub, NoRelease, NotModified
 from wt.versions.rules import (
     Release,
@@ -88,7 +88,7 @@ def load_releases(session: Session, repos: Collection[str]) -> dict[str, list[Re
 
 async def update_repo_cache(cache: RepoCache, github: GitHub, repo: str) -> None:
     """Fetch the latest release of `repo` and mutate `cache` in place."""
-    latest = await wait_on_rate_limit(lambda: github.latest(repo, cache.etag))
+    latest = await github.latest(repo, cache.etag)
     match latest:
         case NotModified():
             cache.error = None
@@ -102,7 +102,7 @@ async def update_repo_cache(cache: RepoCache, github: GitHub, repo: str) -> None
             # Fetched with a valid version tag.
             tag = latest.release.tag
             if tag != cache.latest_tag or not cache.releases:
-                releases = await wait_on_rate_limit(lambda: github.releases(repo))
+                releases = await github.releases(repo)
                 cache.releases = [item.to_dict() for item in releases]
             cache.latest_tag, cache.etag, cache.error = tag, latest.etag, None
 
@@ -111,7 +111,7 @@ async def update_tags_cache(
     cache: RepoCache, hub: DockerHub, repo: str, running: str
 ) -> None:
     """Fetch Docker Hub tags of `repo` and mutate `cache` in place."""
-    tags = await wait_on_rate_limit(lambda: hub.tags(repo))
+    tags = await hub.tags(repo)
     latest, matched = filter_flavor(tags, running)
     if latest is None:
         _set_error(cache, "Docker Hub has no tag of the same kind as the running tag")
@@ -123,9 +123,14 @@ async def update_tags_cache(
 async def refresh_one_cache(
     cache: RepoCache, update: Callable[[RepoCache], Awaitable[None]]
 ) -> None:
-    """Run `update(cache)`, turning `FetchError` into `cache.error` and stamping time."""
+    """Run `update(cache)`, turning `FetchError` into `cache.error` and stamping time.
+
+    A rate limit is not a result: the cache does not change, and the caller gets the error.
+    """
     try:
         await update(cache)
+    except RateLimitedError:
+        raise
     except FetchError as error:
         cache.error = str(error)
     cache.fetched_at = clock.now()

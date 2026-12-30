@@ -3,20 +3,32 @@
 import argparse
 import asyncio
 import json
+import socket
 import sys
 from collections.abc import Callable, Generator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import uvicorn
 from pydantic import ValidationError
 from sqlalchemy import Engine
 
 from wt.auth import admin, sessions
+from wt.bus import Topic
 from wt.config import Env, configure_logging
 from wt.db import open_db
 
+if TYPE_CHECKING:
+    from fastapi import FastAPI
+
+    from wt.context import AppContext
+
 PORT = 8000
+# The exit code when the server cannot start (as in uvicorn.run).
+START_FAILED = 3
+# At a stop, open requests get this time. Docker kills WT after 10 s.
+STOP_REQUESTS_SECONDS = 1
 
 
 @contextmanager
@@ -28,14 +40,30 @@ def _db(data_dir: Path) -> Generator[Engine]:
         engine.dispose()
 
 
+class _Server(uvicorn.Server):
+    """Ends the live streams (SSE) when WT stops. An open page does not close them, and
+    then Docker kills WT before WT sends the last messages.
+    """
+
+    def __init__(self, config: uvicorn.Config, app: FastAPI) -> None:
+        super().__init__(config)
+        self._wt = app
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        ctx: AppContext = self._wt.state.ctx
+        ctx.bus.publish(Topic.AUTH, {"token_hash": None})
+        await super().shutdown(sockets)
+
+
 def serve(_args: argparse.Namespace) -> None:
     """Start the API and the workers."""
     from wt.main import create_app
 
     env = Env()
     configure_logging(env.log_level)
-    uvicorn.run(
-        create_app(env),
+    app = create_app(env)
+    config = uvicorn.Config(
+        app,
         # All interfaces in the container. Docker publishes the port.
         host="0.0.0.0",  # noqa: S104
         port=PORT,
@@ -45,7 +73,14 @@ def serve(_args: argparse.Namespace) -> None:
         server_header=False,
         # Use the WT log setup.
         log_config=None,
+        timeout_graceful_shutdown=STOP_REQUESTS_SECONDS,
     )
+    server = _Server(config, app)
+    # Ctrl+C: Uvicorn stops, then raises it again.
+    with suppress(KeyboardInterrupt):
+        server.run()
+    if not server.started:
+        raise SystemExit(START_FAILED)
 
 
 def reset_admin(_args: argparse.Namespace) -> None:
