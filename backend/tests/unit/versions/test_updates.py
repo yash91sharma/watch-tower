@@ -10,7 +10,7 @@ from wt.db import LOCAL_HOST_ID
 from wt.db.models import Container, RepoCache, Severity, SummaryStatus, Update
 from wt.llm.summary import SummaryResult
 from wt.versions.rules import Release
-from wt.versions.updates import UpdatePlan, plan_updates, save_updates
+from wt.versions.updates import UpdatePlan, plan_updates, save_update
 
 NOTES = "## 1.2\n\nNotes 1.2\n\n## 1.1\n\nNotes 1.1"
 
@@ -103,7 +103,7 @@ def test_a_saved_new_version_deletes_the_rows_of_older_versions(
     plan = UpdatePlan(web.id, "web", "1.0", "1.2", NOTES)
     summary = SummaryResult(Severity.NORMAL, "", "", SummaryStatus.NONE)
 
-    save_updates(db_engine, [(plan, summary)])
+    save_update(db_engine, plan, summary)
 
     with Session(db_engine) as session:
         rows = session.exec(select(Update)).all()

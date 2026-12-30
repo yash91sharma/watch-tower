@@ -74,7 +74,10 @@ def _save_counts(
         select_samples(LogSample, MetricTier.MINUTE, first, now)
     ).all():
         if (counts := totals.get((row.container_id, row.time))) is not None:
-            counts.add(sample_counts(row))
+            # A new object: the minute must not change, because a failed save comes again.
+            totals[row.container_id, row.time] = Counts.total(
+                [counts, sample_counts(row)]
+            )
     _upsert_counts(session, MetricTier.MINUTE, totals)
 
 

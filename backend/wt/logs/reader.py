@@ -23,11 +23,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import Engine, func
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, col, select
 
 from wt import clock
 from wt.db.models import ErrorSource, LogSample, MetricTier
-from wt.db.samples import HOUR, MINUTE, minute_start
+from wt.db.samples import HOUR, MINUTE, QUARTER, minute_start
 from wt.docker.inventory import Inventory
 from wt.docker.types import (
     ContainerInfo,
@@ -55,6 +56,12 @@ FIRST_LINES = 500
 # WT parses the lines of a read in batches of this many characters. Thus many long lines
 # do not fill the memory.
 BATCH_CHARS = 4_000_000
+# The most containers that WT reads at the same time. One that hangs does not hold back
+# the others.
+MAX_READS = 4
+# WT keeps the minutes of a failed save this long, to save them later. The rollup of each
+# quarter reads the last hour, so it still finds all these minutes.
+MAX_UNSAVED = 3 * QUARTER
 _SINCE_STEP = timedelta(microseconds=1)
 # WT keeps the failed logins (with the client IP address) this long, for the alert text.
 FAILED_LOGIN_AGE = timedelta(minutes=15)
@@ -93,6 +100,8 @@ class LogReader:
         self._running: set[str] = set()
         # The minutes that are not over.
         self._open: dict[MinuteKey, LogMinute] = {}
+        # Traefik lines change the counts of other containers: 1 parse at a time.
+        self._parse_lock = asyncio.Lock()
         # WT saved all minutes before this time.
         self._saved_until = minute_start(self._started)
         self._failed_logins: dict[str, list[FailedLogin]] = {}
@@ -158,17 +167,39 @@ class LogReader:
             ContainerAddresses(info.name, info.names, info.ips) for info in infos
         )
         read: list[str] = []
+        limit = asyncio.Semaphore(MAX_READS)
         docker = self._docker_factory()
-        try:
-            for info in targets:
+
+        async def read_one(info: ContainerInfo) -> None:
+            async with limit:
                 if await self._read(docker, info, book):
                     read.append(info.name)
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                for info in targets:
+                    group.create_task(read_one(info))
         finally:
             await docker.close()
         self._forget_old(now)
-        end = minute_start(now)
+        await self._save(read, minute_start(now))
+
+    async def _save(self, read: Iterable[str], end: datetime) -> None:
+        """Save the minutes before `end`. If this fails (for example the disk is full),
+        the next read saves them.
+        """
+        saved_until = self._saved_until
         closed = self._close_minutes(read, end)
-        await asyncio.to_thread(save_minutes, self._engine, closed, end)
+        try:
+            await asyncio.to_thread(save_minutes, self._engine, closed, end)
+        except OperationalError as error:
+            log.error("Cannot save the log counts: %s", error)
+            self._saved_until = max(saved_until, end - MAX_UNSAVED)
+            self._open |= {
+                key: minute
+                for key, minute in closed.items()
+                if key[1] >= self._saved_until
+            }
 
     async def _read(
         self, docker: DockerApi, info: ContainerInfo, book: AddressBook
@@ -183,7 +214,7 @@ class LogReader:
         try:
             few = await self._few_lines(docker, info)
             if few is not None:
-                await asyncio.to_thread(self._parse, info, few, book)
+                await self._parse_in_thread(info, few, book)
                 return True
             async with aclosing(
                 docker.logs(
@@ -197,12 +228,12 @@ class LogReader:
                     size += len(line.text)
                     batch.append((line.time, line.text))
                     if size >= BATCH_CHARS:
-                        await asyncio.to_thread(self._parse, info, batch, book)
+                        await self._parse_in_thread(info, batch, book)
                         batch, size = [], 0
         except ContainerNotFoundError, DockerUnavailableError:
             log.debug("WT cannot read the log of %s", info.name)
             return False
-        await asyncio.to_thread(self._parse, info, batch, book)
+        await self._parse_in_thread(info, batch, book)
         if count >= MAX_LINES:
             log.warning(
                 "%s wrote %d lines or more in a minute. WT counts only the newest.",
@@ -236,6 +267,12 @@ class LogReader:
             for line in lines
             if line.time is not None and line.time > since
         ]
+
+    async def _parse_in_thread(
+        self, info: ContainerInfo, lines: list[tuple[datetime, str]], book: AddressBook
+    ) -> None:
+        async with self._parse_lock:
+            await asyncio.to_thread(self._parse, info, lines, book)
 
     def _parse(
         self, info: ContainerInfo, lines: list[tuple[datetime, str]], book: AddressBook

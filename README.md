@@ -86,7 +86,7 @@ WT does not look for secrets in the logs. An error type can contain a secret tha
 - WT reads Docker through a read-only socket proxy. The proxy has no internet access.
 - No port is published. Both containers have a read-only file system and no Linux capabilities. WT runs as a non-root user.
 - Each browser tab has its own session. It locks after 5 minutes with no activity and ends after 12 hours.
-- After 5 failed logins, WT blocks all logins for 15 minutes. If WT is on the internet, add a Traefik rate limit on `/api/auth/`.
+- After 5 failed logins, WT blocks password logins for 15 minutes. Passkey login still works. If WT is on the internet, add a Traefik rate limit on `/api/auth/`.
 
 ## Configuration
 

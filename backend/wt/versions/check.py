@@ -26,7 +26,7 @@ from wt.config import Env, Settings, load_settings, read_settings
 from wt.db.models import Container, Setting
 from wt.docker.inventory import Inventory
 from wt.llm.client import llm_target
-from wt.llm.summary import SummaryResult, summarize
+from wt.llm.summary import summarize
 from wt.versions.cache import (
     cache_key,
     load_cache,
@@ -41,7 +41,7 @@ from wt.versions.fetch import RateLimitedError
 from wt.versions.github import GitHub
 from wt.versions.rules import container_status, is_version_tag
 from wt.versions.source import Source, SourceKind, parse_source
-from wt.versions.updates import UpdatePlan, plan_updates, save_updates
+from wt.versions.updates import plan_updates, save_update
 
 log = logging.getLogger(__name__)
 
@@ -255,16 +255,20 @@ class CheckRunner:
         )
 
     async def _update_rows(self, rows: list[Container]) -> None:
-        """Add or change the update row of each container with an update."""
+        """Add or change the update row of each container with an update.
+
+        WT saves each row at once, so that a stop loses no summary. When the LLM gives no
+        answer, WT does not ask it for the other updates of this run: each try can take 2
+        minutes. The shortest notes go first, so that a slow answer for long notes does
+        not stop the others.
+        """
         settings = await asyncio.to_thread(load_settings, self._engine)
         llm_enabled = llm_target(settings) is not None
         plans = await asyncio.to_thread(
             plan_updates, self._engine, rows, llm_enabled=llm_enabled
         )
-        if not plans:
-            return
-        results: list[tuple[UpdatePlan, SummaryResult]] = []
-        for plan in plans:
+        ask_llm = True
+        for plan in sorted(plans, key=lambda plan: len(plan.notes)):
             summary = await summarize(
                 plan.notes,
                 settings,
@@ -273,9 +277,14 @@ class CheckRunner:
                 app=plan.container_name,
                 from_version=plan.from_version,
                 to_version=plan.to_version,
+                ask_llm=ask_llm,
             )
-            results.append((plan, summary))
-        await asyncio.to_thread(save_updates, self._engine, results)
+            if summary.no_answer:
+                log.warning(
+                    "The LLM gives no answer. WT asks it again in the next check."
+                )
+                ask_llm = False
+            await asyncio.to_thread(save_update, self._engine, plan, summary)
 
 
 def _schedule_state(engine: Engine) -> tuple[Settings, CheckStatus]:

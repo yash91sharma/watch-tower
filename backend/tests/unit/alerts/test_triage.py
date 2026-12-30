@@ -259,3 +259,12 @@ async def test_health_summary_gives_none_with_no_llm_or_an_error() -> None:
     with respx.mock:
         respx.post(CHAT).mock(return_value=httpx.Response(500))
         assert await health_summary(FACTS, SETTINGS, None, None) is None
+
+
+async def test_the_texts_give_none_when_the_llm_server_is_off() -> None:
+    """Then WT sends the fixed texts."""
+    with respx.mock:
+        respx.post(CHAT).mock(side_effect=httpx.ConnectError("no server"))
+
+        assert await push_text([CPU], SETTINGS, None, None) is None
+        assert await health_summary(FACTS, SETTINGS, None, None) is None

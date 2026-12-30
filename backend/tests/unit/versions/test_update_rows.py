@@ -294,3 +294,77 @@ async def test_old_rows_are_not_current(
         await runner.run()
 
     assert current(db_engine) is None
+
+
+async def add_apps(inventory: Inventory, count: int) -> None:
+    """Watch the apps "app0", "app1" ... in place of "web". A higher number has longer
+    release notes.
+    """
+    assert inventory.remove("web", "id-1")
+    for index in range(count):
+        await inventory.update(
+            make_info(f"app{index}", f"o/app{index}:1.0", source=f"o/app{index}")
+        )
+        latest = release("1.1", "x" * (index + 1))
+        respx.get(f"{API}/repos/o/app{index}/releases/latest").respond(200, json=latest)
+        respx.get(f"{API}/repos/o/app{index}/releases").respond(200, json=[latest])
+
+
+async def test_each_summary_is_saved_at_once(
+    setup: tuple[CheckRunner, Inventory], db_engine: Engine, clock: FakeClock
+) -> None:
+    """A stop of WT in a long check must not lose the summaries that it has."""
+    runner, inventory = setup
+    saved: list[int] = []
+
+    def answer(_request: httpx.Request) -> httpx.Response:
+        saved.append(len(updates(db_engine)))
+        return llm_reply()
+
+    with respx.mock:
+        await add_apps(inventory, 3)
+        respx.post(f"{LLM}/v1/chat/completions").mock(side_effect=answer)
+        await runner.run()
+
+    assert saved == [0, 1, 2]
+
+
+async def test_wt_does_not_ask_an_llm_with_no_answer_for_each_update(
+    setup: tuple[CheckRunner, Inventory], db_engine: Engine, clock: FakeClock
+) -> None:
+    runner, inventory = setup
+    with respx.mock:
+        await add_apps(inventory, 3)
+        llm = respx.post(f"{LLM}/v1/chat/completions").mock(
+            side_effect=httpx.ConnectError("no server")
+        )
+        await runner.run()
+
+        # The first try and its retry, only for the update with the shortest notes.
+        assert llm.call_count == 2
+        assert "Container: app0" in llm.calls.last.request.content.decode()
+        assert [row.summary_status for row in updates(db_engine)] == [
+            SummaryStatus.FAILED
+        ] * 3
+
+        llm.mock(side_effect=None, return_value=llm_reply())
+        await runner.run()
+
+    assert [row.summary_status for row in updates(db_engine)] == [SummaryStatus.OK] * 3
+
+
+async def test_a_bad_answer_does_not_stop_the_other_summaries(
+    setup: tuple[CheckRunner, Inventory], db_engine: Engine, clock: FakeClock
+) -> None:
+    runner, inventory = setup
+    with respx.mock:
+        await add_apps(inventory, 2)
+        respx.post(f"{LLM}/v1/chat/completions").mock(
+            side_effect=[httpx.Response(200, json={}), llm_reply()]
+        )
+        await runner.run()
+
+    assert [row.summary_status for row in updates(db_engine)] == [
+        SummaryStatus.FAILED,
+        SummaryStatus.OK,
+    ]

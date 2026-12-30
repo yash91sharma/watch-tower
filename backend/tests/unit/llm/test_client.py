@@ -18,6 +18,7 @@ from wt.db.models import Severity
 from wt.llm.client import (
     MAX_ANSWER_BYTES,
     LlmConnectionError,
+    LlmNoAnswerError,
     LlmReply,
     LlmTarget,
     _http_client,  # pyright: ignore[reportPrivateUsage]
@@ -180,9 +181,12 @@ async def test_transient_errors_retry_once_after_5_seconds(
         else:
             route.mock(return_value=response)
 
-        result = await complete(URL, "m", MESSAGES, api_key=None)
+        if isinstance(response, Exception):
+            with pytest.raises(LlmNoAnswerError):
+                await complete(URL, "m", MESSAGES, api_key=None)
+        else:
+            assert await complete(URL, "m", MESSAGES, api_key=None) is None
 
-    assert result is None
     assert route.call_count == 2
     assert clock.now() - start == timedelta(seconds=5)
     assert "LLM" in caplog.text

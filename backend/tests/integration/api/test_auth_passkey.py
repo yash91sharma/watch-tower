@@ -131,7 +131,7 @@ async def test_passkey_login_sets_cookie_clears_failures_and_survives_revoke_ses
 
 
 @pytest.mark.anyio
-async def test_passkey_login_errors_and_rate_limit(
+async def test_passkey_login_errors(
     app: FastAPI, client: httpx.AsyncClient, clock: FakeClock
 ) -> None:
     ctx: AppContext = app.state.ctx
@@ -186,7 +186,7 @@ async def test_passkey_login_errors_and_rate_limit(
         concurrent = await client.post("/api/auth/passkey/finish", json=valid_assertion)
     assert concurrent.status_code == 429
 
-    # Unknown credential returns 404 (so client can call signalUnknownCredential) and counts failure 1.
+    # Unknown credential returns 404 (so client can call signalUnknownCredential).
     stranger = FakeAuthenticator()
     begin_404 = await client.post("/api/auth/passkey/begin", headers=ORIGIN_HEADERS)
     res_404 = await client.post(
@@ -199,8 +199,8 @@ async def test_passkey_login_errors_and_rate_limit(
     )
     assert res_404.status_code == 404
 
-    # 4 bad challenge / signature attempts reach the 5-failure limit -> 429 on begin and finish.
-    for _ in range(4):
+    # Bad passkeys do not block the password login.
+    for _ in range(5):
         bad = await client.post(
             "/api/auth/passkey/finish",
             json=auth.authenticate(
@@ -211,12 +211,7 @@ async def test_passkey_login_errors_and_rate_limit(
         )
         assert bad.status_code == 401
 
-    blocked_begin = await client.post("/api/auth/passkey/begin", headers=ORIGIN_HEADERS)
-    assert blocked_begin.status_code == 429
-    assert blocked_begin.headers["retry-after"] == "900"
-
-    blocked_finish = await client.post("/api/auth/passkey/finish", json=valid_assertion)
-    assert blocked_finish.status_code == 429
+    assert ctx.login_limit.retry_after() is None
 
 
 @pytest.mark.anyio
@@ -238,3 +233,28 @@ async def test_passkey_login_begin_is_rate_limited(
     clock.advance(60)
     recovered = await client.post("/api/auth/passkey/begin", headers=ORIGIN_HEADERS)
     assert recovered.status_code == 200
+
+
+@pytest.mark.anyio
+async def test_wrong_passwords_do_not_block_the_passkey_login(
+    app: FastAPI, client: httpx.AsyncClient, clock: FakeClock
+) -> None:
+    """Else each stranger can keep the admin out."""
+    seed_admin(app)
+    auth = FakeAuthenticator()
+    seed_passkey(app, clock, auth)
+    ctx: AppContext = app.state.ctx
+    for _ in range(5):
+        ctx.login_limit.failure()
+    login = {"password": "a long admin password", "totp_code": "000000"}
+    assert (await client.post("/api/auth/login", json=login)).status_code == 429
+
+    begin = await client.post("/api/auth/passkey/begin", headers=ORIGIN_HEADERS)
+    assert begin.status_code == 200
+    finish = await client.post(
+        "/api/auth/passkey/finish",
+        json=auth.authenticate(
+            challenge_b64=begin.json()["challenge"], rp_id="wt", origin="https://wt"
+        ),
+    )
+    assert finish.status_code == 200

@@ -45,6 +45,8 @@ class FakeDocker:
         self.log_lines: dict[str, list[LogLine]] = {}
         # Container name -> its log stream fails after this many lines.
         self.log_fail_after: dict[str, int] = {}
+        # Container name -> its logs call waits for this event, as if Docker does not answer.
+        self.log_hang: dict[str, asyncio.Event] = {}
         # The container name and the `tail` of each logs call.
         self.log_calls: list[tuple[str, int | None]] = []
         # Container name -> its stats sample.
@@ -127,6 +129,8 @@ class FakeDocker:
     ) -> AsyncGenerator[LogLine]:
         info = await self.inspect(container_id)
         self.log_calls.append((info.name, tail))
+        if (hang := self.log_hang.get(info.name)) is not None:
+            await hang.wait()
         lines = self.log_lines.get(info.name, [])
         if since is not None:
             lines = [line for line in lines if line.time is None or line.time >= since]

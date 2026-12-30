@@ -12,7 +12,7 @@ from pydantic import SecretStr
 
 from wt.config import Settings
 from wt.db.models import Severity, SummaryStatus
-from wt.llm.client import complete, llm_target
+from wt.llm.client import LlmNoAnswerError, complete, llm_target
 
 MAX_NOTES = 16_000
 CRITICAL_WORDS = ("cve-", "security")
@@ -51,6 +51,8 @@ class SummaryResult:
     summary: str
     reason: str
     status: SummaryStatus
+    # True: the LLM server gave no answer.
+    no_answer: bool = False
 
 
 def _is_urgent(text: str) -> bool:
@@ -149,20 +151,28 @@ async def summarize(
     app: str = "",
     from_version: str = "",
     to_version: str = "",
+    ask_llm: bool = True,
 ) -> SummaryResult:
-    """Use the LLM when configured and notes exist. Fall back to keywords on failure."""
+    """Use the LLM when configured and notes exist. Fall back to keywords on failure.
+
+    `ask_llm` False: the LLM gave no answer for an other update. The result is the same
+    as after a failure, so that the next check asks the LLM.
+    """
     # No notes (Docker Hub): the LLM has nothing to read.
     target = llm_target(settings) if notes else None
     if target is not None:
-        result = await complete(
-            target.url,
-            target.model,
-            build_messages(
+        result = None
+        no_answer = False
+        if ask_llm:
+            messages = build_messages(
                 notes, app=app, from_version=from_version, to_version=to_version
-            ),
-            api_key,
-            docker_host,
-        )
+            )
+            try:
+                result = await complete(
+                    target.url, target.model, messages, api_key, docker_host
+                )
+            except LlmNoAnswerError:
+                no_answer = True
         if result is not None:
             return SummaryResult(
                 severity=result.severity,
@@ -175,6 +185,7 @@ async def summarize(
             summary="",
             reason="",
             status=SummaryStatus.FAILED,
+            no_answer=no_answer,
         )
     return SummaryResult(
         severity=keyword_severity(notes),

@@ -1,4 +1,5 @@
-"""Login limit: after 5 failures, block setup and login for 15 minutes.
+"""Login limit: after 5 failures, block setup and password login for 15 minutes. Passkey
+login has no block.
 
 WT has one admin, so the count is for all clients together. The count is in memory:
 a restart of WT clears it.

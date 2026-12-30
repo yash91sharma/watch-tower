@@ -101,7 +101,7 @@ def auth_attempt(ctx: AppContext) -> Generator[None]:
 
 
 def check_limit(ctx: AppContext) -> None:
-    """While the login limit blocks: 429 with Retry-After."""
+    """While the login limit blocks setup and passwords: 429 with Retry-After."""
     stop_if_limited(ctx.login_limit.retry_after())
 
 
@@ -258,6 +258,9 @@ def _verify_passkey_assertion(
     kind: AuthChallengeKind,
     failure_status: int,
 ) -> None:
+    """Check a passkey. The login limit is not for passkeys: nobody can guess one, and
+    wrong passwords of a stranger must not keep the admin out.
+    """
     require_admin(ctx)
     try:
         finish_authentication(
@@ -267,10 +270,8 @@ def _verify_passkey_assertion(
             kind=kind,
         )
     except PasskeyNotFoundError:
-        ctx.login_limit.failure()
         raise HTTPException(404, "Passkey not found") from None
     except PasskeyError:
-        ctx.login_limit.failure()
         raise HTTPException(failure_status, PASSKEY_LOGIN_FAILED) from None
     ctx.login_limit.success()
 
@@ -310,7 +311,6 @@ def login(
 @router.post("/passkey/begin")
 def passkey_login_begin(request: Request, ctx: Ctx) -> PasskeyLoginOptionsOut:
     """Create a one-time WebAuthn challenge for passkey login."""
-    check_limit(ctx)
     stop_if_limited(ctx.passkey_begin_limit.take())
     return _begin_passkey_assertion(request, ctx, kind="login")
 
@@ -324,7 +324,6 @@ def passkey_login_finish(
 ) -> AuthSessionOut:
     """Verify a WebAuthn passkey assertion and log in."""
     with auth_attempt(ctx):
-        check_limit(ctx)
         _verify_passkey_assertion(ctx, body, kind="login", failure_status=401)
         return _issue_session(ctx, response, wt_browser, has_keys=True)
 
@@ -343,7 +342,6 @@ def reauth_password(body: LoginIn, ctx: Ctx, session: ActiveSession) -> ReauthOu
 @router.post("/reauth/passkey/begin", dependencies=[Depends(require_session)])
 def reauth_passkey_begin(request: Request, ctx: Ctx) -> PasskeyLoginOptionsOut:
     """Create a one-time WebAuthn challenge for step-up confirmation."""
-    check_limit(ctx)
     return _begin_passkey_assertion(request, ctx, kind="reauth")
 
 
@@ -353,7 +351,6 @@ def reauth_passkey_finish(
 ) -> ReauthOut:
     """Verify a WebAuthn assertion to confirm identity for the current tab."""
     with auth_attempt(ctx):
-        check_limit(ctx)
         _verify_passkey_assertion(ctx, body, kind="reauth", failure_status=403)
         return _complete_reauth(ctx, session)
 

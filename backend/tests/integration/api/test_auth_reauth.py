@@ -226,6 +226,11 @@ async def test_step_up_via_passkey_uses_isolated_pool_and_handles_errors(
     )
     assert not_found.status_code == 404
 
+    # Wrong passwords do not block the passkey.
+    for _ in range(5):
+        ctx.login_limit.failure()
+    assert ctx.login_limit.retry_after() is not None
+
     # Valid passkey assertion unlocks step-up and updates sign_count + last_used.
     reauth_begin = await user_client.post(
         "/api/auth/reauth/passkey/begin", headers=ORIGIN_HEADERS

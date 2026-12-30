@@ -168,33 +168,27 @@ def plan_updates(
     ]
 
 
-def save_updates(
-    engine: Engine, items: Iterable[tuple[UpdatePlan, SummaryResult]]
-) -> None:
-    """Add or update rows in one transaction. Changed rows keep notified_at.
+def save_update(engine: Engine, plan: UpdatePlan, summary: SummaryResult) -> None:
+    """Add or change the row of an update. A changed row keeps notified_at.
 
-    The other rows of each saved container are for older versions: WT deletes them.
+    The other rows of the container are for older versions: WT deletes them.
     """
-    batch = list(items)
     with Session(engine) as session:
-        saved = _saved_updates(session, [plan.container_id for plan, _ in batch])
-        latest = {plan.container_id: plan.to_version for plan, _ in batch}
-        for (container_id, to_version), old in saved.items():
-            if latest[container_id] != to_version:
-                session.delete(old)
-        for plan, summary in batch:
-            row = saved.get((plan.container_id, plan.to_version)) or Update(
-                container_id=plan.container_id,
-                from_version=plan.from_version,
-                to_version=plan.to_version,
-                severity=summary.severity,
-                release_notes=plan.notes,
-            )
-            row.from_version = plan.from_version
-            row.release_notes = plan.notes
-            row.severity = summary.severity
-            row.summary = summary.summary
-            row.summary_status = summary.status
-            row.severity_reason = summary.reason
-            session.add(row)
+        saved = _saved_updates(session, [plan.container_id])
+        row = saved.pop((plan.container_id, plan.to_version), None) or Update(
+            container_id=plan.container_id,
+            from_version=plan.from_version,
+            to_version=plan.to_version,
+            severity=summary.severity,
+            release_notes=plan.notes,
+        )
+        for old in saved.values():
+            session.delete(old)
+        row.from_version = plan.from_version
+        row.release_notes = plan.notes
+        row.severity = summary.severity
+        row.summary = summary.summary
+        row.summary_status = summary.status
+        row.severity_reason = summary.reason
+        session.add(row)
         session.commit()

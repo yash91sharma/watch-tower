@@ -3,16 +3,18 @@
 import asyncio
 import json
 import logging
+import sqlite3
 import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, event
 from sqlmodel import Session, col, select
 
 from tests.factories import make_info
 from tests.fake_docker import FakeDocker
+from tests.wait import wait_until
 from wt.clock import FakeClock
 from wt.db.models import (
     Container,
@@ -524,3 +526,121 @@ async def test_the_access_log_status_with_all_hosts_matched(
     assert reader.access_log_label() == (
         "Access log: found in traefik. 1 request in the last hour."
     )
+
+
+@pytest.fixture
+def disk(db_engine: Engine) -> dict[str, bool]:
+    """Set "full" to True: then each write to the DB fails, as on a full disk."""
+    state = {"full": False}
+
+    def set_mode(connection: sqlite3.Connection, _record: object) -> None:
+        connection.execute(f"PRAGMA query_only={'ON' if state['full'] else 'OFF'}")
+
+    event.listen(db_engine, "connect", set_mode)
+    return state
+
+
+async def test_a_failed_save_is_done_again_in_the_next_minute(
+    db_engine: Engine,
+    docker: FakeDocker,
+    reader: LogReader,
+    clock: FakeClock,
+    disk: dict[str, bool],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    docker.log_lines["app"] = [log(10, "ERROR: db down")]
+    disk["full"] = True
+    await collect_at(reader, clock, 65)
+    assert "Cannot save the log counts" in caplog.text
+    assert samples(db_engine) == {}
+
+    docker.log_lines["app"].append(log(70, "INFO ok"))
+    disk["full"] = False
+    await collect_at(reader, clock, 125)
+
+    rows = samples(db_engine)
+    assert (rows["app", at(0)].lines, rows["app", at(0)].errors) == (1, 1)
+    assert (rows["app", at(60)].lines, rows["app", at(60)].errors) == (1, 0)
+    assert rows["traefik", at(0)].lines == 0
+    assert error_types(db_engine) == {"ERROR: db down": (ErrorSource.LOG, 1)}
+
+
+async def test_a_failed_save_does_not_count_the_saved_lines_two_times(
+    db_engine: Engine,
+    docker: FakeDocker,
+    inventory: Inventory,
+    clock: FakeClock,
+    disk: dict[str, bool],
+) -> None:
+    """WT restarts in a minute that it already saved. Then the save of the rest fails."""
+    docker.log_lines["app"] = [log(10, "INFO one")]
+    clock.set(at(0))
+    first = LogReader(db_engine, inventory, lambda: docker)
+    second = LogReader(db_engine, inventory, lambda: docker)
+    await collect_at(first, clock, 65)
+
+    disk["full"] = True
+    await collect_at(second, clock, 65)
+    disk["full"] = False
+    await collect_at(second, clock, 125)
+
+    assert samples(db_engine)["app", at(0)].lines == 2
+
+
+async def test_wt_keeps_the_minutes_of_failed_saves_for_a_limited_time(
+    db_engine: Engine,
+    docker: FakeDocker,
+    reader: LogReader,
+    clock: FakeClock,
+    disk: dict[str, bool],
+) -> None:
+    """Else a disk that stays full fills the memory."""
+    docker.log_lines["app"] = [log(10, "INFO old"), log(130, "INFO new")]
+    disk["full"] = True
+    await collect_at(reader, clock, 125)
+    await collect_at(reader, clock, 47 * 60)
+
+    disk["full"] = False
+    await collect_at(reader, clock, 47 * 60 + 5)
+
+    rows = samples(db_engine)
+    assert min(time for _, time in rows) == at(120)
+    assert rows["app", at(120)].lines == 1
+
+
+async def test_a_container_that_hangs_does_not_stop_the_reads_of_the_others(
+    db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
+) -> None:
+    docker.log_lines["traefik"] = [log(10, "INFO x")]
+    docker.log_hang["app"] = asyncio.Event()
+    clock.set(at(65))
+    task = asyncio.create_task(reader.collect())
+    try:
+        await wait_until(
+            lambda: ("traefik", reader_module.FIRST_LINES) in docker.log_calls
+        )
+    finally:
+        docker.log_hang["app"].set()
+        await task
+
+    assert samples(db_engine)["traefik", at(0)].lines == 1
+
+
+async def test_wt_parses_one_container_at_a_time(
+    reader: LogReader, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The access log of Traefik changes the counts of the other containers."""
+    active = 0
+    most = 0
+
+    def slow_parse(*_args: object) -> None:
+        nonlocal active, most
+        active += 1
+        most = max(most, active)
+        threading.Event().wait(0.02)
+        active -= 1
+
+    monkeypatch.setattr(reader, "_parse", slow_parse)
+    await collect_at(reader, clock, 65)
+
+    assert most == 1

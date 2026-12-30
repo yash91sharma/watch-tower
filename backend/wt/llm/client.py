@@ -170,6 +170,10 @@ class AnswerTooLargeError(httpx.DecodingError):
     """The answer has more than MAX_ANSWER_BYTES. It could fill the memory of WT."""
 
 
+class LlmNoAnswerError(Exception):
+    """The LLM server gave no answer (no connection, or not in time)."""
+
+
 class LlmConnectionError(Exception):
     """Safe user-facing error from a short LLM connection test."""
 
@@ -271,7 +275,10 @@ async def _complete_json[T: BaseModel](
     api_key: SecretStr | None,
     docker_host: str | None,
 ) -> T | None:
-    """Send one structured JSON completion request with optional retry on transient errors."""
+    """Send one structured JSON completion request with optional retry on transient errors.
+
+    None: the answer is not usable. Raises LlmNoAnswerError if there is no answer.
+    """
     error_message = await _url_error(url, api_key, docker_host)
     if error_message is not None:
         log.warning("Blocked the LLM URL: %s", error_message)
@@ -323,7 +330,7 @@ async def _complete_json[T: BaseModel](
                 # JSON errors are ValueErrors.
                 log.warning("LLM reply is not usable: the reply is not valid")
                 return None
-    return None
+    raise LlmNoAnswerError
 
 
 async def complete(
@@ -333,7 +340,10 @@ async def complete(
     api_key: SecretStr | None,
     docker_host: str | None = None,
 ) -> LlmReply | None:
-    """Ask the LLM for an update summary. Retry transient errors once after 5 s."""
+    """Ask the LLM for an update summary. Retry transient errors once after 5 s.
+
+    Raises LlmNoAnswerError if there is no answer.
+    """
     reply = await _complete_json(
         _SUMMARY_REQUEST, url, model, messages, api_key, docker_host
     )
@@ -350,9 +360,12 @@ async def complete_triage(
     docker_host: str | None = None,
 ) -> TriageReply | None:
     """Ask the LLM for a 1-line anomaly triage (15 s timeout, no retry)."""
-    return await _complete_json(
-        _TRIAGE_REQUEST, url, model, messages, api_key, docker_host
-    )
+    try:
+        return await _complete_json(
+            _TRIAGE_REQUEST, url, model, messages, api_key, docker_host
+        )
+    except LlmNoAnswerError:
+        return None
 
 
 async def complete_push(
@@ -363,9 +376,12 @@ async def complete_push(
     docker_host: str | None = None,
 ) -> PushReply | None:
     """Ask the LLM for the text of an alert push (15 s timeout, no retry)."""
-    return await _complete_json(
-        _PUSH_REQUEST, url, model, messages, api_key, docker_host
-    )
+    try:
+        return await _complete_json(
+            _PUSH_REQUEST, url, model, messages, api_key, docker_host
+        )
+    except LlmNoAnswerError:
+        return None
 
 
 async def check_connection(
