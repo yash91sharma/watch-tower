@@ -7,12 +7,17 @@ from datetime import timedelta
 
 import pytest
 from sqlalchemy import Engine
+from sqlalchemy.exc import OperationalError
+from sqlmodel import Session
 
 from tests.factories import make_info
 from tests.fake_docker import FakeDocker
+from tests.wait import wait_until
 from wt.bus import Bus, Subscription, Topic
 from wt.clock import FakeClock
-from wt.docker import connection
+from wt.db import local_containers
+from wt.docker import connection, events
+from wt.docker import inventory as inventory_module
 from wt.docker.connection import DockerState, keep_connected
 from wt.docker.inventory import Inventory
 from wt.docker.types import ContainerInfo, DockerEvent
@@ -321,3 +326,67 @@ async def test_docker_that_does_not_answer_after_a_long_stream_gives_disconnecte
         await asyncio.sleep(0.05)  # noqa: TID251  (longer than the limit)
         fake.hang.set()
         assert await next_docker_state(sub) is True
+
+
+async def test_wt_tries_again_to_read_a_container_that_docker_could_not_read(
+    db_engine: Engine, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(events, "INCOMPLETE_RETRY", 0.05)
+    fake = FakeDocker()
+    fake.add(make_info("ok"))
+    fake.add(WEB)
+    fake.broken = {"id-1"}
+    async with connected_worker(db_engine, lambda: fake) as (sub, inventory, state):
+        assert inventory.running_names() == ["ok"]
+        fake.broken = set()
+
+        # WT stays "connected".
+        assert await next_docker_state(sub) is True
+        assert inventory.running_names() == ["ok", "web"]
+        assert state.connected
+
+
+async def test_wt_tries_again_to_save_a_new_container(
+    db_engine: Engine, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The disk is full when the container starts. Later, the disk has space again."""
+
+    def full_disk(_engine: Engine, _infos: list[ContainerInfo]) -> None:
+        raise OperationalError("INSERT", {}, Exception("database or disk is full"))
+
+    def saved_names() -> list[str]:
+        with Session(db_engine) as session:
+            return sorted(row.name for row in local_containers(session))
+
+    monkeypatch.setattr(events, "INCOMPLETE_RETRY", 0.05)
+    fake = FakeDocker()
+    fake.add(make_info("ok"))
+    async with connected_worker(db_engine, lambda: fake) as (sub, inventory, state):
+        with monkeypatch.context() as patch:
+            patch.setattr(inventory_module, "_save", full_disk)
+            fake.add(WEB)
+            fake.emit(DockerEvent("start", "id-1", "web", clock.now(), None))
+            await wait_until(lambda: inventory.get("web") is not None)
+        assert saved_names() == ["ok"]
+
+        assert await next_docker_state(sub) is True
+        assert saved_names() == ["ok", "web"]
+        assert state.connected
+
+
+async def test_wt_tries_again_to_read_a_new_container_after_its_start_event(
+    db_engine: Engine, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(events, "INCOMPLETE_RETRY", 0.05)
+    fake = FakeDocker()
+    fake.add(make_info("ok"))
+    async with connected_worker(db_engine, lambda: fake) as (sub, inventory, state):
+        fake.broken = {"id-1"}
+        fake.add(WEB)
+        fake.emit(DockerEvent("start", "id-1", "web", clock.now(), None))
+        await wait_until(lambda: inventory.incomplete)
+        fake.broken = set()
+
+        assert await next_docker_state(sub) is True
+        assert inventory.running_names() == ["ok", "web"]
+        assert state.connected

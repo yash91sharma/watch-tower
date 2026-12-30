@@ -10,7 +10,7 @@ from tests.factories import make_info
 from tests.fake_docker import FakeDocker
 from wt.bus import Bus, Message, Topic
 from wt.docker.events import follow_events, handle_event
-from wt.docker.inventory import Inventory
+from wt.docker.inventory import Inventory, LiveContainer
 from wt.docker.types import ContainerInfo, DockerEvent, EventAction
 
 pytestmark = pytest.mark.anyio
@@ -184,3 +184,42 @@ async def test_kill_of_a_container_that_wt_does_not_watch_is_skipped(
     await handle_event(event("kill"), docker, inventory, bus, listener)
 
     assert listener.events == []
+
+
+async def test_the_listener_gets_the_events_of_a_container_that_docker_cannot_read(
+    db_engine: Engine,
+) -> None:
+    """The crash alert must work, and the connection must stay open."""
+    docker, inventory, bus = FakeDocker(), Inventory(db_engine), Bus()
+    docker.add(WEB)
+    await inventory.sync_all(docker)
+    docker.broken = {"id-1", "id-new"}
+    got: list[str] = []
+
+    class Listener:
+        def on_sync(self, infos: list[ContainerInfo]) -> None:
+            return None
+
+        async def on_event(self, event: DockerEvent) -> None:
+            got.append(event.action)
+
+    await handle_event(event("die"), docker, inventory, bus, Listener())
+    assert got == ["die"]
+    # The next sync keeps the new state, not the state of the last inspect.
+    docker.add(make_info("ok"))
+    infos = await inventory.sync_all(docker)
+    assert [(item.name, item.state) for item in infos] == [
+        ("web", "exited"),
+        ("ok", "running"),
+    ]
+    await handle_event(
+        event("health_status", health="unhealthy"), docker, inventory, bus, Listener()
+    )
+    await handle_event(event("start"), docker, inventory, bus, Listener())
+    assert inventory.get("web") == LiveContainer("id-1", "web", "running", "unhealthy")
+    assert got == ["die", "health_status", "start"]
+
+    # WT does not know if a new container is excluded.
+    unknown = DockerEvent("start", "id-new", "new", T0, None)
+    await handle_event(unknown, docker, inventory, bus, Listener())
+    assert len(got) == 3

@@ -82,6 +82,10 @@ class ContainerStats:
     disk_write: int
 
 
+class ContainerUnreadableError(Exception):
+    """Docker works, but it cannot read this container (it is damaged or stuck)."""
+
+
 class DockerApi(Protocol):
     async def ping(self) -> None: ...
 

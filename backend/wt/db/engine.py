@@ -32,6 +32,8 @@ def create_db_engine(data_dir: Path) -> Engine:
             "timeout": BUSY_TIMEOUT_MS / 1000,
         },
         poolclass=NullPool,
+        # The errors go to the log. They must not show the values.
+        hide_parameters=True,
     )
     # journal_mode=WAL is stored in the DB header, so run it once per engine.
     wal_ready = False

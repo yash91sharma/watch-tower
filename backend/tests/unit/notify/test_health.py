@@ -12,8 +12,8 @@ from sqlalchemy import Engine
 from wt.clock import FakeClock
 from wt.config import Env
 from wt.db.models import EventKind
-from wt.notify.dispatch import notify_health
-from wt.notify.push import save_subscription
+from wt.notify.dispatch import notify_health, notify_health_at_stop
+from wt.notify.push import get_or_create_vapid, save_subscription
 from wt.notify.queue import PushQueue
 
 pytestmark = pytest.mark.anyio
@@ -105,3 +105,20 @@ async def test_the_detail_is_the_body(db_engine: Engine, clock: FakeClock) -> No
         "path": "/containers/web",
         "timestamp": START_MS,
     }
+
+
+async def test_a_message_that_wt_cannot_save_is_still_sent(
+    db_engine: Engine, clock: FakeClock, request: pytest.FixtureRequest
+) -> None:
+    _, pub, auth = make_subscriber()
+    save_subscription(db_engine, ENDPOINT, pub, auth, "Pixel", None)
+    get_or_create_vapid(db_engine, None)
+    queue = PushQueue(db_engine, ENV)
+    request.getfixturevalue("full_disk")
+    with respx.mock:
+        route = respx.post(ENDPOINT).mock(return_value=httpx.Response(201))
+
+        await notify_health("web", EventKind.CRASHED, queue, db_engine, ENV)
+        await notify_health_at_stop([("db", EventKind.CRASHED, None)], queue, db_engine)
+
+    assert route.call_count == 2

@@ -28,7 +28,7 @@ SYSTEM_STEP = 10_000_000_000
 
 
 @pytest.fixture
-async def docker(db_engine: Engine) -> FakeDocker:
+async def docker() -> FakeDocker:
     fake = FakeDocker()
     fake.add(make_info("web", project="site"))
     fake.add(make_info("db", project="site"))
@@ -474,3 +474,27 @@ async def test_cores_are_the_vm_cores_else_the_cores_that_the_containers_see(
     await sampler.poll(docker)
     assert sampler.vm is not None
     assert sampler.cores == sampler.vm.cores == 2
+
+
+async def test_a_minute_that_wt_cannot_save_does_not_stop_the_polls_and_the_check(
+    full_disk: Engine,
+    docker: FakeDocker,
+    vm_root: Path,
+    tmp_path: Path,
+    clock: FakeClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    checks: list[int] = []
+
+    async def on_saved(cores: int) -> None:
+        checks.append(cores)
+
+    sampler = Sampler(
+        full_disk, Inventory(full_disk), Bus(), tmp_path, vm_root, on_saved
+    )
+    for count in range(3):
+        assert await sampler.poll(docker) is True
+        await wait_until(lambda count=count: len(checks) == count)
+        clock.advance(60)
+
+    assert "Cannot save the metrics of the last minute" in caplog.text

@@ -10,6 +10,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 from sqlalchemy import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, col, update
 
 from wt import clock
@@ -51,8 +52,14 @@ class PendingUpdate:
 async def _record(
     kind: NotificationKind, message: Message, engine: Engine, bus: Bus | None
 ) -> None:
-    """Add the message to the bell."""
-    await asyncio.to_thread(record_notification, engine, kind=kind, message=message)
+    """Add the message to the bell. If this fails (for example the disk is full), the push
+    must still go out.
+    """
+    try:
+        await asyncio.to_thread(record_notification, engine, kind=kind, message=message)
+    except SQLAlchemyError as error:
+        log.error("Cannot add a message to the bell: %s", error)
+        return
     if bus is not None:
         bus.publish(Topic.NOTIFICATION)
 

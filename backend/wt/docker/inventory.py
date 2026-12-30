@@ -7,9 +7,10 @@ admin values stay after a recreate.
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session
 
 from wt import clock
@@ -23,10 +24,20 @@ from wt.docker.parse import (
     is_excluded,
     parse_image,
 )
-from wt.docker.types import ContainerInfo, ContainerNotFoundError, DockerApi
+from wt.docker.types import (
+    ContainerInfo,
+    ContainerNotFoundError,
+    ContainerUnreadableError,
+    DockerApi,
+    DockerEvent,
+    DockerUnavailableError,
+)
 from wt.versions.source import dockerhub_source, release_source
 
 log = logging.getLogger(__name__)
+
+# The max time (seconds) to read one container. Docker can hang for a stuck container.
+INSPECT_SECONDS = 10.0
 
 
 @dataclass(frozen=True)
@@ -59,6 +70,20 @@ class LiveGroup:
         return 1 if self.project is not None else len(self.members)
 
 
+async def read_container(docker: DockerApi, container_id: str) -> ContainerInfo:
+    """Inspect a container. If this fails, ask Docker for its version, to know if the
+    fault is only in this container (ContainerUnreadableError) or in Docker.
+    """
+    try:
+        async with asyncio.timeout(INSPECT_SECONDS):
+            return await docker.inspect(container_id)
+    except (DockerUnavailableError, TimeoutError) as error:
+        await docker.ping()
+        reason = str(error) or f"no answer in {INSPECT_SECONDS:.0f} s"
+        log.warning("Docker cannot read the container %s: %s", container_id, reason)
+        raise ContainerUnreadableError(reason) from None
+
+
 class Inventory:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -68,6 +93,8 @@ class Inventory:
         self._infos: dict[str, ContainerInfo] = {}
         # Set after the first sync_all. Before it, the live state is empty.
         self.synced = asyncio.Event()
+        # True if WT could not read or save a container after the start of the last sync_all.
+        self.incomplete = False
 
     def get(self, name: str) -> LiveContainer | None:
         return self._live.get(name)
@@ -128,20 +155,31 @@ class Inventory:
     async def sync_all(self, docker: DockerApi) -> list[ContainerInfo]:
         """List and inspect all containers. Save them in one transaction, then replace
         the live state at once, so that a reader never sees a part of it. Give the infos.
+
+        A container that Docker cannot read keeps its last state. WT skips it if it has
+        none. If Docker can read no container, the fault is in Docker.
         """
         ids = await docker.container_ids()
         limit = asyncio.Semaphore(10)
+        known = {info.id: info for info in self._infos.values()}
+        errors: list[str] = []
 
         async def _inspect_one(container_id: str) -> ContainerInfo | None:
             async with limit:
                 try:
-                    return await docker.inspect(container_id)
+                    return await read_container(docker, container_id)
                 except ContainerNotFoundError:
                     return None  # Removed after the list.
+                except ContainerUnreadableError as error:
+                    errors.append(str(error))
+                    return known.get(container_id)
 
         results = await asyncio.gather(*(_inspect_one(cid) for cid in ids))
+        if errors and len(errors) == len(ids):
+            raise DockerUnavailableError(errors[0])
         infos = [info for info in results if info is not None]
-        await asyncio.to_thread(_save, self._engine, infos)
+        self.incomplete = bool(errors)
+        await self._save(infos)
         live = [info for info in infos if not is_excluded(info.labels)]
         self._live = {info.name: _live(info) for info in live}
         self._infos = {info.name: info for info in live}
@@ -150,7 +188,7 @@ class Inventory:
 
     async def update(self, info: ContainerInfo) -> LiveContainer | None:
         """Save the container and its live state. None for an excluded container."""
-        await asyncio.to_thread(_save, self._engine, [info])
+        await self._save([info])
         if is_excluded(info.labels):
             self._live.pop(info.name, None)
             self._infos.pop(info.name, None)
@@ -158,6 +196,33 @@ class Inventory:
         self._infos[info.name] = info
         live = self._live[info.name] = _live(info)
         return live
+
+    def apply_event(self, event: DockerEvent) -> bool:
+        """Docker cannot read the container: change its last state with the event. Else
+        the next sync_all would use an old state. False if WT does not know the container.
+        """
+        info = self._infos.get(event.name)
+        if info is None:
+            return False
+        states = {"start": "running", "die": "exited"}
+        info = self._infos[event.name] = replace(
+            info,
+            id=event.container_id,
+            state=states.get(event.action, info.state),
+            health=event.health or info.health,
+        )
+        self._live[event.name] = _live(info)
+        return True
+
+    async def _save(self, infos: list[ContainerInfo]) -> None:
+        """Save the rows. If this fails (for example the disk is full), the live state and
+        the health messages must still work.
+        """
+        try:
+            await asyncio.to_thread(_save, self._engine, infos)
+        except SQLAlchemyError as error:
+            log.error("Cannot save the containers: %s", error)
+            self.incomplete = True
 
     def remove(self, name: str, docker_id: str) -> bool:
         """Remove the live state, only if `docker_id` is the current one for the name.

@@ -33,3 +33,18 @@ def test_a_save_does_not_change_the_rows_of_other_containers(
             .order_by(Container.name)
         ).all()
     assert [tuple(row) for row in rows] == [("app", 3), ("db", 5)]
+
+
+def test_a_container_with_no_row_does_not_stop_the_save_of_the_others(
+    db_engine: Engine,
+) -> None:
+    """The save of a new container can fail, for example on a full disk."""
+    with Session(db_engine) as session:
+        session.add(Container(host_id=LOCAL_HOST_ID, name="app"))
+        session.commit()
+    minutes = {(name, T0): LogMinute(Counts(lines=3)) for name in ("app", "new")}
+
+    save_minutes(db_engine, minutes, T0 + timedelta(minutes=1))
+
+    with Session(db_engine) as session:
+        assert session.exec(select(LogSample.lines)).all() == [3]

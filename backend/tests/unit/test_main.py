@@ -332,3 +332,16 @@ async def test_the_app_context_has_the_log_reader(tmp_path: Path) -> None:
     async with app.router.lifespan_context(app):
         ctx: AppContext = app.state.ctx
         assert ctx.logs.unknown_hosts() == []
+
+
+@pytest.mark.anyio
+async def test_a_db_connection_stays_open_while_wt_runs(tmp_path: Path) -> None:
+    """Else SQLite makes its -wal file again for each use: this is slow, and it fails on
+    a full disk.
+    """
+    app = create_app(make_env(tmp_path), workers=[])
+    wal = tmp_path / "wt.db-wal"
+
+    async with app.router.lifespan_context(app):
+        assert wal.exists()
+    assert not wal.exists()

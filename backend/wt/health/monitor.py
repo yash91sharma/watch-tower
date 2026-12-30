@@ -17,6 +17,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
 
 from sqlalchemy import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session
 
 from wt import clock
@@ -143,7 +144,11 @@ class HealthMonitor:
         self, name: str, kind: EventKind, time: datetime, detail: str | None = None
     ) -> None:
         log.info("Container %s: %s", name, kind.value)
-        await asyncio.to_thread(_save_event, self._engine, name, kind, time)
+        try:
+            await asyncio.to_thread(_save_event, self._engine, name, kind, time)
+        except SQLAlchemyError as error:
+            # For example a full disk. The notification must still go out.
+            log.error("Cannot save the %s event of %s: %s", kind.value, name, error)
         if self._on_change is not None:
             self._outbox.put_nowait((name, kind, detail))
 

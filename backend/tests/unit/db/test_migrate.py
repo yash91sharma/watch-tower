@@ -11,7 +11,7 @@ import pytest
 from alembic import command
 from alembic.autogenerate.api import AutogenContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import Engine, Integer, inspect, text
+from sqlalchemy import Engine, Integer, event, inspect, text
 from sqlmodel.sql.sqltypes import AutoString
 
 from wt.db.engine import create_db_engine
@@ -437,3 +437,27 @@ def test_alembic_command_upgrades_the_db_in_data_dir(tmp_path: Path) -> None:
         assert "container" in inspect(engine).get_table_names()
     finally:
         engine.dispose()
+
+
+def test_an_upgrade_that_stops_changes_nothing(tmp_path: Path) -> None:
+    """WT can stop during an upgrade (a kill, a full disk). The next start must work."""
+
+    class StopError(Exception):
+        pass
+
+    def stop_at_the_last_table(
+        _connection: object, _cursor: object, statement: str, *_: object
+    ) -> None:
+        if "CREATE TABLE error_type_count" in statement:
+            raise StopError
+
+    engine = create_db_engine(tmp_path)
+    event.listen(engine, "before_cursor_execute", stop_at_the_last_table)
+    with pytest.raises(StopError):
+        upgrade(engine)
+
+    assert inspect(engine).get_table_names() == []
+    event.remove(engine, "before_cursor_execute", stop_at_the_last_table)
+    upgrade(engine)
+    assert "error_type_count" in inspect(engine).get_table_names()
+    engine.dispose()

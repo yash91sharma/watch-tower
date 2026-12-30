@@ -128,6 +128,12 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         engine = open_db(env.data_dir)
+        # SQLite deletes its -wal file when the last connection closes, and makes it again
+        # for the next one. This is slow, and it fails on a full disk (also for a read).
+        # So 1 connection stays open, with no transaction. The read opens the files.
+        open_connection = engine.connect()
+        open_connection.exec_driver_sql("SELECT 1 FROM host").all()
+        open_connection.rollback()
         reseal_secrets(engine, env.secret_key)
         inventory = Inventory(engine)
         bus = Bus()
@@ -194,6 +200,7 @@ def create_app(
             await asyncio.gather(*tasks, return_exceptions=True)
             await ctx.checker.stop()
             await ctx.sampler.stop()
+            open_connection.close()
             engine.dispose()
 
     # No docs and no schema URL: they have no auth, and Swagger UI loads scripts from a CDN.

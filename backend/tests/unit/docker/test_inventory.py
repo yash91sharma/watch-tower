@@ -13,7 +13,11 @@ from wt import clock as wt_clock
 from wt.clock import FakeClock
 from wt.db.models import Container, Event, EventKind
 from wt.docker.inventory import Inventory, LiveContainer
-from wt.docker.types import ContainerInfo, ContainerNotFoundError
+from wt.docker.types import (
+    ContainerInfo,
+    ContainerNotFoundError,
+    DockerUnavailableError,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -406,3 +410,110 @@ async def test_live_groups_has_no_other_group_when_all_have_a_project(
 async def test_live_groups_is_empty_with_no_containers(db_engine: Engine) -> None:
     with Session(db_engine) as session:
         assert Inventory(db_engine).live_groups(session) == []
+
+
+async def test_a_container_that_docker_cannot_read_is_skipped(
+    db_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    docker = FakeDocker()
+    docker.add(info("web"))
+    docker.add(info("bad"))
+    docker.broken = {"id-bad"}
+    inventory = Inventory(db_engine)
+
+    infos = await inventory.sync_all(docker)
+
+    assert [item.name for item in infos] == ["web"]
+    assert inventory.running_names() == ["web"]
+    assert inventory.synced.is_set()
+    assert inventory.incomplete
+    assert "Docker cannot read the container id-bad" in caplog.text
+
+    docker.broken = set()
+    await inventory.sync_all(docker)
+    assert inventory.running_names() == ["bad", "web"]
+    assert not inventory.incomplete
+
+
+async def test_a_container_that_docker_cannot_read_now_keeps_its_last_state(
+    db_engine: Engine,
+) -> None:
+    docker = FakeDocker()
+    docker.add(info("web"))
+    docker.add(info("bad"))
+    inventory = Inventory(db_engine)
+    await inventory.sync_all(docker)
+
+    docker.broken = {"id-bad"}
+    infos = await inventory.sync_all(docker)
+
+    assert {item.name for item in infos} == {"web", "bad"}
+    assert inventory.running_names() == ["bad", "web"]
+
+
+async def test_a_container_with_no_answer_is_skipped(
+    db_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Slow(FakeDocker):
+        async def inspect(self, container_id: str) -> ContainerInfo:
+            if container_id == "id-bad":
+                await asyncio.Event().wait()
+            return await super().inspect(container_id)
+
+    monkeypatch.setattr("wt.docker.inventory.INSPECT_SECONDS", 0.01)
+    docker = Slow()
+    docker.add(info("web"))
+    docker.add(info("bad"))
+    inventory = Inventory(db_engine)
+
+    async with asyncio.timeout(5):
+        await inventory.sync_all(docker)
+
+    assert inventory.running_names() == ["web"]
+
+
+async def test_docker_that_can_read_no_container_is_not_available(
+    db_engine: Engine,
+) -> None:
+    docker = FakeDocker()
+    docker.add(info("web"))
+    docker.add(info("db"))
+    docker.broken = {"id-web", "id-db"}
+    inventory = Inventory(db_engine)
+
+    with pytest.raises(DockerUnavailableError, match="bad layer"):
+        await inventory.sync_all(docker)
+    assert not inventory.synced.is_set()
+
+
+async def test_docker_that_stops_during_the_sync_is_not_available(
+    db_engine: Engine,
+) -> None:
+    """Then the containers are not bad. WT must not remove them."""
+
+    class Stops(FakeDocker):
+        async def inspect(self, container_id: str) -> ContainerInfo:
+            result = await super().inspect(container_id)
+            self.fail = True
+            return result
+
+    docker = Stops()
+    docker.add(info("web"))
+    docker.add(info("db"))
+
+    with pytest.raises(DockerUnavailableError):
+        await Inventory(db_engine).sync_all(docker)
+
+
+async def test_the_live_state_works_when_wt_cannot_save_the_rows(
+    full_disk: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    docker = FakeDocker()
+    docker.add(info("web"))
+    inventory = Inventory(full_disk)
+
+    await inventory.sync_all(docker)
+    await inventory.update(info("db"))
+
+    assert inventory.running_names() == ["db", "web"]
+    assert caplog.text.count("Cannot save the containers") == 2

@@ -67,6 +67,9 @@ def upgrade(engine: Engine) -> None:
         connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
         connection.commit()
         with connection.begin():
+            # Python does not start a transaction for CREATE and ALTER. With this one, an
+            # upgrade that stops (a kill, a full disk) changes nothing.
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
             command.upgrade(alembic_config(connection), "head")
         connection.exec_driver_sql("PRAGMA foreign_keys=ON")
         connection.commit()

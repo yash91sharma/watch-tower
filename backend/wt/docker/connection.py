@@ -8,6 +8,9 @@ event during the list is not lost.
 The socket proxy cuts a stream that has no event for 10 minutes. This is not a fault. So
 when a stream of 1 minute or more stops, WT connects again at once and stays "connected".
 It is disconnected only if this connect fails. A shorter stream that stops is a fault.
+
+When WT cannot read or save a container, it continues with the others. It connects again
+after INCOMPLETE_RETRY (see follow_events), to try that container again.
 """
 
 import asyncio
@@ -19,7 +22,7 @@ from datetime import datetime
 from wt import clock
 from wt.bus import Bus, Topic
 from wt.docker.events import DockerListener, follow_events
-from wt.docker.inventory import Inventory
+from wt.docker.inventory import INSPECT_SECONDS, Inventory
 from wt.docker.types import (
     ContainerInfo,
     DockerApi,
@@ -33,8 +36,9 @@ FIRST_DELAY = 1.0
 MAX_DELAY = 60.0
 # A stream that is open for this time (seconds) worked. Its stop is not a fault.
 LONG_STREAM = 60.0
-# The max time (seconds) to connect again while WT still shows "connected".
-RECONNECT_LIMIT = 5.0
+# The max time (seconds) to connect again while WT still shows "connected". It must be
+# longer than INSPECT_SECONDS: a stuck container is not a fault of Docker.
+RECONNECT_LIMIT = INSPECT_SECONDS + 5
 
 
 @dataclass
@@ -68,6 +72,9 @@ async def keep_connected(
             _set(state, bus, connected=True)
             delay = FIRST_DELAY
             await follow_events(events, client, inventory, bus, listener)
+        except TimeoutError:
+            log.info("Connect again, to read and save all containers")
+            continue
         except DockerUnavailableError as error:
             reason = f"Docker is not available: {error}"
         except Exception:

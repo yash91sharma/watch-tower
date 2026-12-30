@@ -41,14 +41,17 @@ def save_minutes(
     engine: Engine, minutes: Mapping[MinuteKey, LogMinute], now: datetime
 ) -> None:
     """Save the minutes before `now`, their error types and the rollups that are due, in
-    one transaction. The inventory saved a row for each container before WT read its log.
+    one transaction. A container has no row if its save failed (for example a full disk): WT
+    skips it, and saves the others.
     """
     with Session(engine) as session:
         ids = {
             row.name: row.id for row in local_containers(session) if row.id is not None
         }
         by_id = {
-            (ids[name], start): minute for (name, start), minute in minutes.items()
+            (ids[name], start): minute
+            for (name, start), minute in minutes.items()
+            if name in ids
         }
         _save_counts(session, by_id, now)
         for (container_id, start), minute in by_id.items():

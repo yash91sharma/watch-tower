@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import Connection, Engine, text
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session
 
 from wt.db.engine import create_db_engine
@@ -131,3 +132,17 @@ def test_a_connection_is_closed_when_it_comes_back(
 
     assert is_closed(held)
     assert is_closed(after_dispose)
+
+
+def test_an_error_does_not_show_the_values(
+    make_engine: MakeEngine, tmp_path: Path
+) -> None:
+    """WT writes the error to its log. A value can be a secret or a message text."""
+    with (
+        make_engine(tmp_path).connect() as conn,
+        pytest.raises(OperationalError) as error,
+    ):
+        conn.execute(text("INSERT INTO no_table VALUES (:x)"), {"x": "my-secret"})
+
+    assert "no_table" in str(error.value)
+    assert "my-secret" not in str(error.value)

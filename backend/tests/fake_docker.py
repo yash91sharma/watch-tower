@@ -36,6 +36,8 @@ class FakeDocker:
         self.fail = False
         # Set: each ping waits for this event, as if Docker accepts but does not answer.
         self.hang: asyncio.Event | None = None
+        # The ids of the containers that Docker cannot read (an error for each inspect).
+        self.broken: set[str] = set()
         self.closed = False
         # The queue of the open event stream. None: no stream is open.
         self._events: _EventQueue | None = None
@@ -87,6 +89,8 @@ class FakeDocker:
 
     async def inspect(self, container_id: str) -> ContainerInfo:
         self._check()
+        if container_id in self.broken:
+            raise DockerUnavailableError("Docker error 500: bad layer (fake)")
         for info in self.containers.values():
             if container_id in (info.id, info.name):
                 return info

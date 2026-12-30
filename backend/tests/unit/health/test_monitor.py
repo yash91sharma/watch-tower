@@ -601,3 +601,23 @@ async def test_a_container_that_wt_does_not_watch_now_loses_its_check(
 
     assert monitor.uptime_status("web") is None
     assert fake.urls == []
+
+
+async def test_a_change_that_wt_cannot_save_is_still_sent(
+    db_engine: Engine, clock: FakeClock, request: pytest.FixtureRequest
+) -> None:
+    add_container(db_engine)
+    request.getfixturevalue("full_disk")
+    sent: list[tuple[str, EventKind]] = []
+
+    async def on_change(name: str, kind: EventKind, detail: str | None) -> None:
+        sent.append((name, kind))
+
+    monitor = HealthMonitor(db_engine, Settings(), on_change)
+    async with sending(monitor):
+        await monitor.on_event(
+            DockerEvent("health_status", "id-1", "web", clock.now(), "unhealthy")
+        )
+        await wait_until(lambda: bool(sent))
+
+    assert sent == [("web", EventKind.BECAME_UNHEALTHY)]

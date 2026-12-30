@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session
 
 from wt import clock
@@ -109,7 +110,11 @@ class Sampler:
         now = clock.now()
         start = minute_start(now)
         if self._minute is not None and self._minute.start != start:
-            await asyncio.to_thread(_save, self._engine, self._minute, start)
+            try:
+                await asyncio.to_thread(_save, self._engine, self._minute, start)
+            except SQLAlchemyError as error:
+                # For example a full disk. The polls and the alerts must continue.
+                log.error("Cannot save the metrics of the last minute: %s", error)
             self._bus.publish(Topic.METRICS, {"kind": "history"})
             self._minute = None
             if self._check is not None and not self._check.done():

@@ -1,5 +1,6 @@
 """Shared pytest fixtures."""
 
+import sqlite3
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import Engine
+from sqlalchemy import Engine, event
 
 from wt import clock as wt_clock
 from wt.auth import sessions
@@ -71,3 +72,14 @@ async def user_client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     ) as http:
         http.cookies.set(sessions.BROWSER_COOKIE, browser)
         yield http
+
+
+@pytest.fixture
+def full_disk(db_engine: Engine) -> Engine:
+    """`db_engine`, as on a full disk: WT can read, but each write fails."""
+
+    def stop_writes(connection: sqlite3.Connection, _record: object) -> None:
+        connection.execute("PRAGMA query_only=ON")
+
+    event.listen(db_engine, "connect", stop_writes)
+    return db_engine
