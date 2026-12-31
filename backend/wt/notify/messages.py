@@ -28,12 +28,14 @@ _HEALTH_TITLES = {
     EventKind.UP: "{name} is up again",
     EventKind.CRASHED: "{name} crashed",
     EventKind.CRASH_RECOVERED: "{name} runs again",
+    EventKind.OUT_OF_MEMORY: "{name} ran out of memory",
 }
 _PROBLEMS = {
     EventKind.BECAME_UNHEALTHY,
     EventKind.RESTART_LOOP,
     EventKind.DOWN,
     EventKind.CRASHED,
+    EventKind.OUT_OF_MEMORY,
 }
 
 

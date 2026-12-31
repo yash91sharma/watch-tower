@@ -25,12 +25,12 @@ export const FIELD_HELP: Record<keyof Settings, Help> = {
     why: "1 failed check can be a short network problem. Many failures in a row show a real problem.",
   },
   crash_alert: {
-    what: "WT sends an alert when a container stops with an error (an exit code that is not 0). A stop that you start is not a crash.",
+    what: "WT sends an alert when a container stops with an error (an exit code that is not 0). A stop that you start is not a crash. WT also sends an alert at once when the kernel kills a process of the container because of too little memory, a maximum of 1 time in 1 hour.",
     when: "Set it to Off if you do not want crash alerts. You can change it for one app on the page of the app.",
     why: "A crash can stop an app with no other sign. The alert tells you about it.",
   },
   crash_wait_minutes: {
-    what: "After a crash, WT waits this number of minutes before it sends the alert. If the container starts again in this time, WT sends no alert.",
+    what: "After a crash, WT waits this number of minutes before it sends the alert. If the container starts again in this time, WT sends no alert. The out-of-memory alert does not wait.",
     when: "Increase it if Docker restarts your apps (a restart policy) and they need more time to start again.",
     why: "You do not need an alert for a crash that Docker repairs in a short time.",
   },

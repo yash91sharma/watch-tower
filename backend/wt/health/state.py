@@ -8,6 +8,10 @@ stays after a recreate.
 Crash alert: a `die` with an exit code that is not 0 is a crash, if no `kill` or `stop`
 came in the `MANUAL_WINDOW` before it (a manual stop). `crashes` gives the crashes with no
 `start` in the wait of the container. The next `start` gives `CRASH_RECOVERED`.
+
+Out-of-memory alert: an `oom` is an alert at once, also if Docker starts the container
+again or the container continues to run (the kernel killed only a child process).
+`oom_alert` gives one alert for each container in `OOM_QUIET`.
 """
 
 from collections.abc import Mapping
@@ -19,6 +23,9 @@ from wt.docker.types import ContainerInfo, DockerEvent
 
 # A die this soon after a kill or stop is a manual stop (docker stop, compose down).
 MANUAL_WINDOW = timedelta(seconds=60)
+# After an out-of-memory alert, WT sends no more of them for the container for this time.
+# One problem can kill many processes, and Docker sends one oom event for each.
+OOM_QUIET = timedelta(hours=1)
 
 
 @dataclass
@@ -78,6 +85,8 @@ class _Container:
     manual_at: datetime | None = None
     # An oom event came. The next die uses it.
     oom: bool = False
+    # The time of the last out-of-memory alert.
+    oom_alerted_at: datetime | None = None
     # The open crash: the time, the exit code and the OOM mark of its die.
     crashed_at: datetime | None = None
     exit_code: int = 0
@@ -112,6 +121,9 @@ class HealthState:
             case "kill" | "stop":
                 container.manual_at = event.time
                 container.crashed_at = None
+            case "oom" if container.crashed_at is not None:
+                # Docker can send the oom some ms after the die.
+                container.crash_oom = True
             case "oom":
                 container.oom = True
             case "die":
@@ -123,6 +135,15 @@ class HealthState:
             case _:
                 pass
         return []
+
+    def oom_alert(self, name: str, time: datetime) -> bool:
+        """True if an oom event at `time` is an alert: the first one in `OOM_QUIET`."""
+        container = self._containers.setdefault(name, _Container(""))
+        last = container.oom_alerted_at
+        if last is not None and time - last < OOM_QUIET:
+            return False
+        container.oom_alerted_at = time
+        return True
 
     def running(self, name: str) -> bool:
         """True if the container runs (from its last start, die or inspect)."""

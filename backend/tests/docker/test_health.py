@@ -1,13 +1,22 @@
 """Docker test: health changes from the real test containers (task 7.5)."""
 
 import asyncio
+import contextlib
+import subprocess
 from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
-from tests.docker.env import CRASH_FILE, OK_FILE, PROXY_TCP_URL, docker, wait_healthy
+from tests.docker.env import (
+    CRASH_FILE,
+    OK_FILE,
+    OOM_FILE,
+    PROXY_TCP_URL,
+    docker,
+    wait_healthy,
+)
 from wt.bus import Bus, Topic
 from wt.clock import FakeClock
 from wt.config import Settings
@@ -18,6 +27,12 @@ from wt.docker.inventory import Inventory
 from wt.health.monitor import HealthMonitor
 
 pytestmark = [pytest.mark.docker, pytest.mark.anyio]
+# A child process uses 200 MB. With the score of 1000, the kernel always selects the child,
+# not the app.
+CHILD_OOM = (
+    "echo 1000 > /proc/self/oom_score_adj; "
+    "x=$(head -c 200000000 /dev/zero | tr '\\0' a)"
+)
 
 
 def rows(engine: Engine) -> list[tuple[str, EventKind, datetime]]:
@@ -89,4 +104,50 @@ async def test_unhealthy_and_restart_loop_give_the_changes(
         ("wt_test_unhealthy", EventKind.RECOVERED_HEALTH),
         ("wt_test_restart", EventKind.RESTART_LOOP),
         ("wt_test_restart", EventKind.RECOVERED_LOOP),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("command", "restarts"),
+    [
+        # The kernel kills the app (PID 1). Docker starts the container again at once.
+        (f"touch {OOM_FILE}", 1),
+        # The kernel kills only a child process. The container continues to run.
+        (CHILD_OOM, 0),
+    ],
+    ids=["app", "child"],
+)
+async def test_an_oom_kill_gives_one_alert_with_no_crash(
+    docker_env: dict[str, str], db_engine: Engine, command: str, restarts: int
+) -> None:
+    name = "wt_test_restart"
+    inventory, bus, state = Inventory(db_engine), Bus(), DockerState()
+    monitor = HealthMonitor(db_engine, Settings())
+    subscription = bus.subscribe([Topic.DOCKER])
+
+    def restart_count() -> int:
+        return int(docker("inspect", "-f", "{{.RestartCount}}", name))
+
+    before = restart_count()
+    task = asyncio.create_task(
+        keep_connected(
+            lambda: DockerClient(PROXY_TCP_URL), inventory, bus, state, monitor
+        )
+    )
+    try:
+        while not (await subscription.get()).data["connected"]:
+            pass
+        with contextlib.suppress(subprocess.CalledProcessError):
+            # The kill of the child also stops the exec with an error.
+            await asyncio.to_thread(docker, "exec", name, "sh", "-c", command)
+        await wait_for_row(db_engine, name, EventKind.OUT_OF_MEMORY)
+        await asyncio.sleep(2)  # noqa: TID251  (more events and the restart)
+        await asyncio.to_thread(wait_healthy, [name])
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    assert restart_count() - before == restarts
+    assert [(row_name, kind) for row_name, kind, _ in rows(db_engine)] == [
+        (name, EventKind.OUT_OF_MEMORY)
     ]

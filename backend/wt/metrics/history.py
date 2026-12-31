@@ -83,15 +83,19 @@ class ChartOut(BaseModel):
     note: str | None = None
 
 
-MarkerKind = Literal["update", "crash", "down", "restart_loop", "alert"]
+MarkerKind = Literal[
+    "update", "crash", "out_of_memory", "down", "restart_loop", "alert"
+]
 _EVENT_MARKERS: dict[EventKind, MarkerKind] = {
     EventKind.VERSION_CHANGED: "update",
     EventKind.CRASHED: "crash",
+    EventKind.OUT_OF_MEMORY: "out_of_memory",
     EventKind.DOWN: "down",
     EventKind.RESTART_LOOP: "restart_loop",
 }
 _MARKER_LABELS: dict[MarkerKind, str] = {
     "crash": "Crashed",
+    "out_of_memory": "Out of memory",
     "down": "Down",
     "restart_loop": "Restart loop",
 }
@@ -115,7 +119,8 @@ class HistoryOut(BaseModel):
     charts: list[ChartOut]
     # The text for the charts when the range has no values. Null: it has values.
     empty_label: str | None
-    # The container charts: the updates, crashes, down, restart loops and alerts.
+    # The container charts: the updates, crashes, out of memory, down, restart
+    # loops and alerts.
     markers: list[MarkerOut] = []
 
 

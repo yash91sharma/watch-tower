@@ -12,7 +12,8 @@ from typing import Any, Literal, Protocol, get_args
 from wt.docker.logs import LogLine
 from wt.docker.parse import container_name, docker_time
 
-# The container events that WT uses. kill, stop and oom: for the crash alert only.
+# The container events that WT uses. kill, stop and oom: for the crash and
+# out-of-memory alerts only.
 EventAction = Literal["start", "die", "health_status", "destroy", "kill", "stop", "oom"]
 EVENT_ACTIONS: tuple[EventAction, ...] = get_args(EventAction)
 

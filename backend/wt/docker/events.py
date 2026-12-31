@@ -18,7 +18,8 @@ from wt.docker.types import (
 
 log = logging.getLogger(__name__)
 
-# The events that do not change the container state (for the crash alert only).
+# The events that do not change the container state (for the crash and
+# out-of-memory alerts only).
 STATE_SAME_ACTIONS: frozenset[EventAction] = frozenset({"kill", "stop", "oom"})
 # The time (seconds) to the next try to read or save the containers of an incomplete
 # inventory.

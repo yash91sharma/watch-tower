@@ -21,6 +21,8 @@ services:
     <<: *app
     container_name: wt_test_e2e_restart
     restart: on-failure
+    mem_limit: 32m
+    memswap_limit: 32m
   json:
     <<: *app
     container_name: wt_test_e2e_json

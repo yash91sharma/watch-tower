@@ -36,6 +36,7 @@ SPEC_LABEL = "wt.test.spec"
 # Files in the test app container (see e2e/fakes/containers/app/app.sh).
 OK_FILE = "/tmp/ok"  # noqa: S108
 CRASH_FILE = "/tmp/crash"  # noqa: S108
+OOM_FILE = "/tmp/oom"  # noqa: S108
 
 DOCKER = shutil.which("docker") or "docker"
 
@@ -50,13 +51,15 @@ class TestContainer:
     )
     tty: bool = False
     restart: str = "no"
+    # For example "32m". None: no limit.
+    memory: str | None = None
     aliases: tuple[str, ...] = ()
 
 
 CONTAINERS = [
     TestContainer("wt_test_healthy"),
     TestContainer("wt_test_unhealthy"),
-    TestContainer("wt_test_restart", restart="on-failure"),
+    TestContainer("wt_test_restart", restart="on-failure", memory="32m"),
     TestContainer("wt_test_json", env={"MODE": "json"}),
     # No Compose project: WT shows it in the group "Other".
     TestContainer("wt_test_tty", tty=True, labels={}),
@@ -162,6 +165,8 @@ def start_container(spec: TestContainer) -> str:
     args = ["--restart", spec.restart]
     if spec.tty:
         args.append("-t")
+    if spec.memory is not None:
+        args += ["--memory", spec.memory, "--memory-swap", spec.memory]
     for alias in spec.aliases:
         args += ["--network-alias", alias]
     for key, value in spec.env.items():

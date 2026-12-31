@@ -86,6 +86,7 @@ def test_digest_with_no_critical_update() -> None:
         (EventKind.UP, "web is up again", "default"),
         (EventKind.CRASHED, "web crashed", "high"),
         (EventKind.CRASH_RECOVERED, "web runs again", "default"),
+        (EventKind.OUT_OF_MEMORY, "web ran out of memory", "high"),
     ],
 )
 def test_health_messages(kind: EventKind, title: str, priority: Priority) -> None:

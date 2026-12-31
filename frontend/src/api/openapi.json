@@ -5066,6 +5066,7 @@
           "up",
           "crashed",
           "crash_recovered",
+          "out_of_memory",
           "version_changed"
         ],
         "title": "EventKind",
@@ -5768,6 +5769,7 @@
             "enum": [
               "update",
               "crash",
+              "out_of_memory",
               "down",
               "restart_loop",
               "alert"

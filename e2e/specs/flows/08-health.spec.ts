@@ -1,6 +1,6 @@
 // Flow 8 (task 16.13): docker exec makes the test containers fail (see
-// fakes/containers/README.md). Unhealthy, restart loop and each recovery send one Web Push
-// message. The restart window M is 1 minute, so the loop recovery comes fast.
+// fakes/containers/README.md). Unhealthy, restart loop, each recovery and an out-of-memory
+// kill send one Web Push message. The restart window M is 1 minute, so the loop recovery comes fast.
 import { expect, test } from "@playwright/test";
 
 import { clearPushAfterAll, useSession } from "../../helpers/admin";
@@ -20,7 +20,7 @@ async function titles(): Promise<string[]> {
 test.beforeAll(() => {
   // Start healthy, also after a failed run.
   docker("exec", "wt_test_e2e_unhealthy", "touch", "/tmp/ok");
-  docker("exec", "wt_test_e2e_restart", "rm", "-f", "/tmp/crash");
+  docker("exec", "wt_test_e2e_restart", "rm", "-f", "/tmp/crash", "/tmp/oom");
 });
 
 test("unhealthy and the recovery send one message each", async ({ page }) => {
@@ -63,4 +63,23 @@ test("a restart loop and its end send one message each", async () => {
     "wt_test_e2e_restart restarts in a loop",
     "wt_test_e2e_restart does not restart now",
   ]);
+});
+
+test("an out-of-memory kill sends one message, also when Docker starts the container again", async ({ page }) => {
+  const before = (await titles()).length;
+  const state = () => docker("inspect", "-f", "{{.RestartCount}} {{.State.Status}}", "wt_test_e2e_restart").trim();
+  const restarts = Number(state().split(" ")[0]);
+
+  docker("exec", "wt_test_e2e_restart", "touch", "/tmp/oom");
+  await expect.poll(titles, { timeout: 30_000 }).toContain("wt_test_e2e_restart ran out of memory");
+  await expect.poll(state, { timeout: 30_000 }).toBe(`${String(restarts + 1)} running`);
+  // A second kill in the same hour sends no message.
+  docker("exec", "wt_test_e2e_restart", "touch", "/tmp/oom");
+  await expect.poll(state, { timeout: 30_000 }).toBe(`${String(restarts + 2)} running`);
+  await page.waitForTimeout(5000);
+
+  expect((await titles()).slice(before)).toEqual(["wt_test_e2e_restart ran out of memory"]);
+  await page.goto("/containers/wt_test_e2e_restart");
+  const events = page.getByRole("region", { name: "Events (last 30 days)" });
+  await expect(events.getByRole("listitem").first()).toHaveText(/Out of memory$/);
 });

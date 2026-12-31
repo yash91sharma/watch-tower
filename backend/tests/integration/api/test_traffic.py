@@ -245,6 +245,11 @@ async def test_markers_on_the_container_charts(
         ),
         Event(
             container_id=container_id,
+            kind=EventKind.OUT_OF_MEMORY,
+            time=END - timedelta(minutes=15),
+        ),
+        Event(
+            container_id=container_id,
             kind=EventKind.UP,
             time=END - timedelta(minutes=10),
         ),
@@ -287,6 +292,12 @@ async def test_markers_on_the_container_charts(
                 "time": int((END - timedelta(minutes=20)).timestamp()),
                 "kind": "crash",
                 "label": "Crashed",
+                "worse": False,
+            },
+            {
+                "time": int((END - timedelta(minutes=15)).timestamp()),
+                "kind": "out_of_memory",
+                "label": "Out of memory",
                 "worse": False,
             },
             {

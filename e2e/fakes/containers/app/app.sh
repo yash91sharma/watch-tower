@@ -7,6 +7,8 @@
 #   Crash K times (with restart: on-failure):
 #               docker exec <name> sh -c 'echo K > /tmp/crash'
 #               The app exits now and on the next K-1 starts, then runs.
+#   Out of memory (with a memory limit): docker exec <name> touch /tmp/oom
+#               The kernel kills the app 1 time.
 
 trap 'exit 0' TERM INT
 
@@ -18,6 +20,14 @@ crash_if_asked() {
       echo "crash, $((left - 1)) more" >&2
       exit 1
     fi
+  fi
+}
+
+use_memory_if_asked() {
+  if [ -f /tmp/oom ]; then
+    rm /tmp/oom
+    # 200 MB in the memory of this shell (PID 1).
+    x=$(head -c 200000000 /dev/zero | tr '\0' a)
   fi
 }
 
@@ -57,4 +67,5 @@ while true; do
   fi
   sleep 1
   crash_if_asked
+  use_memory_if_asked
 done

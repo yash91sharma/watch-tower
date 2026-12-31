@@ -8,7 +8,7 @@ import pytest
 from tests.factories import make_info
 from wt.db.models import EventKind
 from wt.docker.types import ContainerInfo, DockerEvent, EventAction
-from wt.health.state import Crash, HealthState, RestartWindow
+from wt.health.state import OOM_QUIET, Crash, HealthState, RestartWindow
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 N = 3
@@ -354,6 +354,28 @@ def test_an_oom_mark_is_for_the_next_die_only() -> None:
     ]
 
 
+def test_an_oom_after_the_die_marks_the_crash() -> None:
+    # Docker does not always send the oom before the die.
+    state = HealthState()
+    handle(state, die(code=137))
+    handle(state, event("oom", timedelta(milliseconds=2)))
+
+    assert crashes(state, X) == [Crash("web", exit_code=137, oom=True, wait=X)]
+
+
+def test_an_oom_after_the_die_is_not_for_the_next_crash() -> None:
+    state = HealthState()
+    handle(state, die(code=137))
+    handle(state, event("oom", timedelta(milliseconds=2)))
+    handle(state, event("start", timedelta(seconds=1)))
+
+    handle(state, die(timedelta(seconds=2), code=1))
+
+    assert crashes(state, X + timedelta(seconds=2)) == [
+        Crash("web", exit_code=1, oom=False, wait=X)
+    ]
+
+
 def test_no_crash_when_the_crash_alert_is_off() -> None:
     state = HealthState()
     handle(state, die())
@@ -409,6 +431,56 @@ def test_baseline_keeps_the_crash_of_a_container_that_is_not_running() -> None:
     state.baseline([make_info("web", docker_id="id-1", state="exited")])
 
     assert crashes(state, X) == [Crash("web", exit_code=1, oom=False, wait=X)]
+
+
+# Out-of-memory alert.
+
+
+def test_an_oom_gives_one_alert_in_the_quiet_time() -> None:
+    state = HealthState()
+
+    # One problem can kill many processes: Docker sends one oom for each.
+    assert state.oom_alert("web", T0) is True
+    assert state.oom_alert("web", T0 + timedelta(milliseconds=20)) is False
+    assert state.oom_alert("web", T0 + OOM_QUIET - timedelta(seconds=1)) is False
+    assert state.oom_alert("web", T0 + OOM_QUIET) is True
+
+
+def test_the_quiet_time_starts_at_the_alert_not_at_the_last_oom() -> None:
+    state = HealthState()
+    state.oom_alert("web", T0)
+    state.oom_alert("web", T0 + timedelta(minutes=59))
+
+    assert state.oom_alert("web", T0 + timedelta(minutes=61)) is True
+
+
+def test_each_container_has_its_own_oom_quiet_time() -> None:
+    state = HealthState()
+
+    assert state.oom_alert("web", T0) is True
+    assert state.oom_alert("db", T0) is True
+
+
+def test_a_restart_and_a_resync_keep_the_oom_quiet_time() -> None:
+    state = HealthState()
+    handle(state, event("oom"))
+    state.oom_alert("web", T0)
+    handle(state, die(code=137))
+    handle(state, event("start", timedelta(seconds=1)))
+    state.baseline([make_info("web", docker_id="id-1", state="running")])
+
+    assert state.oom_alert("web", T0 + timedelta(minutes=1)) is False
+
+
+def test_a_removed_container_loses_its_oom_quiet_time() -> None:
+    # For example a recreate with a new memory limit.
+    state = HealthState()
+    handle(state, event("oom"))
+    state.oom_alert("web", T0)
+    handle(state, event("destroy", timedelta(minutes=1)))
+    handle(state, event("start", timedelta(minutes=2), docker_id="id-2"))
+
+    assert state.oom_alert("web", T0 + timedelta(minutes=3)) is True
 
 
 # Running: the uptime check runs only while the container runs.

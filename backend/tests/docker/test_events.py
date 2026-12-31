@@ -74,39 +74,41 @@ def start_event_container(name: str) -> None:
 
 
 async def events_until(
-    client: DockerClient, name: str, last: EventAction
+    client: DockerClient, name: str, wanted: set[EventAction]
 ) -> list[DockerEvent]:
-    """The events of `name` up to and with the first `last` event."""
+    """The events of `name`, until each of the `wanted` events came."""
     found: list[DockerEvent] = []
     async with asyncio.timeout(30):
         async for item in client.events():
             if item.name == name:
                 found.append(item)
-                if item.action == last:
+                if wanted <= {event.action for event in found}:
                     return found
-    raise AssertionError(f"The stream stopped before {last}")
+    raise AssertionError(f"The stream stopped before {wanted}")
 
 
 @pytest.mark.parametrize(
     ("name", "expected"),
     [
-        ("wt_test_ev_crash", [("start", None), ("die", 3)]),
-        ("wt_test_ev_oom", [("start", None), ("oom", None), ("die", 137)]),
+        ("wt_test_ev_crash", {("start", None), ("die", 3)}),
+        # Docker sends the oom before the die, or some ms after it.
+        ("wt_test_ev_oom", {("start", None), ("oom", None), ("die", 137)}),
     ],
 )
 async def test_a_crash_and_an_oom_kill_give_die_with_the_exit_code(
-    docker_env: dict[str, str], name: str, expected: list[tuple[str, int | None]]
+    docker_env: dict[str, str], name: str, expected: set[tuple[EventAction, int | None]]
 ) -> None:
     client = DockerClient(PROXY_TCP_URL)
     try:
-        task = asyncio.create_task(events_until(client, name, "die"))
+        wanted: set[EventAction] = {action for action, _ in expected}
+        task = asyncio.create_task(events_until(client, name, wanted))
         await asyncio.sleep(0.5)  # noqa: TID251  (let the stream connect)
         await asyncio.to_thread(start_event_container, name)
         found = await task
     finally:
         await client.close()
 
-    assert [(item.action, item.exit_code) for item in found] == expected
+    assert {(item.action, item.exit_code) for item in found} == expected
 
 
 async def test_docker_stop_gives_kill_before_die(
@@ -116,7 +118,7 @@ async def test_docker_stop_gives_kill_before_die(
     client = DockerClient(PROXY_TCP_URL)
     try:
         await asyncio.to_thread(start_event_container, name)
-        task = asyncio.create_task(events_until(client, name, "die"))
+        task = asyncio.create_task(events_until(client, name, {"die"}))
         await asyncio.sleep(0.5)  # noqa: TID251  (let the stream connect)
         await asyncio.to_thread(docker, "stop", "-t", "1", name)
         found = await task

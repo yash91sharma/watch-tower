@@ -17,7 +17,8 @@ from wt.config import Settings, save_settings
 from wt.db import LOCAL_HOST_ID
 from wt.db.models import Container, Event, EventKind
 from wt.docker.types import DockerEvent
-from wt.health.monitor import TICK_SECONDS, HealthMonitor, run_health
+from wt.health.monitor import OOM_DETAIL, TICK_SECONDS, HealthMonitor, run_health
+from wt.health.state import OOM_QUIET
 from wt.health.uptime import (
     DOWN_INTERVAL,
     RETRY_DELAY,
@@ -384,6 +385,101 @@ async def test_the_crash_alert_uses_the_new_settings(
     await monitor.tick()
 
     assert event_rows(db_engine) == [("web", EventKind.CRASHED)]
+
+
+# Out-of-memory alert.
+
+
+async def oom(monitor: HealthMonitor, clock: FakeClock) -> None:
+    await monitor.on_event(DockerEvent("oom", "id-1", "web", clock.now(), None))
+
+
+async def test_an_oom_with_a_fast_restart_gives_one_alert_at_once(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    add_container(db_engine)
+    changes = Changes()
+    monitor = HealthMonitor(db_engine, Settings(), on_change=changes)
+    async with sending(monitor):
+        for _ in range(2):
+            await oom(monitor, clock)
+            await crash(monitor, clock, code=137)
+            await monitor.on_event(
+                DockerEvent("start", "id-1", "web", clock.now(), None)
+            )
+            clock.advance(60)
+        await monitor.tick()
+        await wait_until(lambda: len(changes.calls) > 0)
+
+    assert changes.calls == [("web", EventKind.OUT_OF_MEMORY, OOM_DETAIL)]
+    assert event_rows(db_engine) == [("web", EventKind.OUT_OF_MEMORY)]
+
+
+async def test_an_oom_of_a_child_process_gives_an_alert(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    # The container continues to run: there is no die.
+    add_container(db_engine)
+    monitor = HealthMonitor(db_engine, Settings())
+
+    await oom(monitor, clock)
+    clock.advance(OOM_QUIET.total_seconds())
+    await oom(monitor, clock)
+
+    assert event_rows(db_engine) == [("web", EventKind.OUT_OF_MEMORY)] * 2
+
+
+async def test_an_oom_with_no_restart_also_gives_the_crash_alert(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    add_container(db_engine)
+    changes = Changes()
+    monitor = HealthMonitor(db_engine, Settings(), on_change=changes)
+    async with sending(monitor):
+        await oom(monitor, clock)
+        await monitor.on_event(
+            DockerEvent("die", "id-1", "web", clock.now(), None, exit_code=137)
+        )
+        clock.advance(timedelta(minutes=5).total_seconds())
+        await monitor.tick()
+        await wait_until(lambda: len(changes.calls) == 2)
+
+    assert changes.calls == [
+        ("web", EventKind.OUT_OF_MEMORY, OOM_DETAIL),
+        (
+            "web",
+            EventKind.CRASHED,
+            "Exit code 137. It did not start in 5 min. Out of memory.",
+        ),
+    ]
+
+
+async def test_the_crash_alert_switch_also_stops_the_oom_alert(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    add_container(db_engine)
+    monitor = HealthMonitor(db_engine, Settings(crash_alert=False))
+
+    await oom(monitor, clock)
+    assert event_rows(db_engine) == []
+
+    # An oom with no alert does not start the quiet time.
+    monitor.settings = Settings(crash_alert=True)
+    await oom(monitor, clock)
+    assert event_rows(db_engine) == [("web", EventKind.OUT_OF_MEMORY)]
+
+
+@pytest.mark.parametrize(("override", "count"), [(True, 1), (False, 0)])
+async def test_the_oom_alert_uses_the_container_override(
+    db_engine: Engine, clock: FakeClock, override: bool, count: int
+) -> None:
+    row = Container(host_id=LOCAL_HOST_ID, name="web", crash_alert=override)
+    add_row(db_engine, row)
+    monitor = HealthMonitor(db_engine, Settings(crash_alert=not override))
+
+    await oom(monitor, clock)
+
+    assert len(event_rows(db_engine)) == count
 
 
 # Uptime check.

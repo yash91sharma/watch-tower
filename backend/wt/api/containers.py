@@ -310,6 +310,7 @@ EVENT_LABELS = {
     EventKind.UP: "Up again",
     EventKind.CRASHED: "Crashed",
     EventKind.CRASH_RECOVERED: "Runs again",
+    EventKind.OUT_OF_MEMORY: "Out of memory",
     EventKind.VERSION_CHANGED: "New version",
 }
 

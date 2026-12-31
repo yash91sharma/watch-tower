@@ -1,7 +1,8 @@
 """Health monitor: applies Docker events to the health state and saves each change.
 
 The Docker workers call it directly (not through the bus, which can drop items):
-`on_sync` after each connect, `on_event` for each event. The health worker calls `tick`
+`on_sync` after each connect, `on_event` for each event. An `oom` event is an alert at
+once, if the crash alert of the container is on. The health worker calls `tick`
 each 30 s: it finds the restart loops that ended and the crashes with no restart, and
 runs the uptime checks that are due. It reloads the settings on `settings`.
 
@@ -36,6 +37,11 @@ from wt.notify.messages import crash_detail
 log = logging.getLogger(__name__)
 
 TICK_SECONDS = 30
+# The body of an out-of-memory message. Also for the LLM, which gets the memory limit too.
+OOM_DETAIL = (
+    "The kernel killed a process of the container: the container used all of its memory "
+    "limit, or the server had no free memory."
+)
 
 # (container name, change, detail). The detail is the notification body, or None.
 OnChange = Callable[[str, EventKind, str | None], Awaitable[None]]
@@ -79,6 +85,21 @@ class HealthMonitor:
         changes = self._state.handle(event, self.settings.restart_count, self._window)
         for kind in changes:
             await self._record(event.name, kind, event.time)
+        if (
+            event.action == "oom"
+            and await self._crash_alert_on(event.name)
+            and self._state.oom_alert(event.name, event.time)
+        ):
+            await self._record(
+                event.name, EventKind.OUT_OF_MEMORY, event.time, OOM_DETAIL
+            )
+
+    async def _crash_alert_on(self, name: str) -> bool:
+        configs = await asyncio.to_thread(
+            load_health_configs, self._engine, self.settings
+        )
+        config = configs.get(name)
+        return config is not None and config.crash_wait is not None
 
     async def tick(self) -> None:
         now = clock.now()

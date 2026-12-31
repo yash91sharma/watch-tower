@@ -1,5 +1,5 @@
-"""The LLM text of a health message (unhealthy, restart loop, down, crashed and their
-"OK again" messages).
+"""The LLM text of a health message (unhealthy, restart loop, down, crashed, out of
+memory, and the "OK again" messages).
 
 WT gives the LLM the facts of the container: the event and its detail, the last log lines
 (error lines first), the counts of the last 10 minutes, the memory use and its limit, a

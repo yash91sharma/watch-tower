@@ -78,6 +78,8 @@ class EventKind(StrEnum):
     # Crash alert: a crash with no restart in X minutes, then the next start.
     CRASHED = "crashed"
     CRASH_RECOVERED = "crash_recovered"
+    # The kernel killed a process of the container. The container can continue to run.
+    OUT_OF_MEMORY = "out_of_memory"
     # The container runs a new image. The detail has the versions (for example 1.8.2 → 1.9.0).
     VERSION_CHANGED = "version_changed"
 
