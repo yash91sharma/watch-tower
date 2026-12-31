@@ -22,6 +22,7 @@ def access_json(**fields: object) -> str:
         "DownstreamStatus": 200,
         "Duration": 12_500_000,
         "OriginStatus": 200,
+        "RequestContentSize": 0,
         "RequestMethod": "GET",
         "RequestPath": "/api/ping?token=abc",
         "RouterName": "photos@docker",
@@ -44,6 +45,7 @@ def test_parse_an_access_line() -> None:
         path="/api/ping",
         client_ip="192.168.1.20",
         router="photos@docker",
+        upload_bytes=0,
     )
 
 
@@ -63,6 +65,16 @@ def test_parse_an_access_line() -> None:
 )
 def test_other_lines_are_not_access_lines(text: str) -> None:
     assert parse_access_line(text, TIME) is None
+
+
+@pytest.mark.parametrize(
+    ("size", "upload_bytes"), [(4_200_000, 4_200_000), (None, 0), ("12", 0)]
+)
+def test_the_size_of_an_upload(size: object, upload_bytes: int) -> None:
+    line = parse_access_line(access_json(RequestContentSize=size), TIME)
+
+    assert line is not None
+    assert line.upload_bytes == upload_bytes
 
 
 def test_a_line_with_no_path_or_client() -> None:

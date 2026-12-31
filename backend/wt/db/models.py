@@ -187,6 +187,7 @@ class Container(SQLModel, table=True):
     alert_auth: bool | None = None
     alert_error_percent: float | None = None
     alert_min_requests: int | None = None
+    # The limit of the p75 (the name is from an older version, which used the p95).
     alert_p95_ms: int | None = None
     alert_error_lines: int | None = None
     alert_failed_logins: int | None = None
@@ -457,8 +458,8 @@ metadata = SQLModel.metadata
 
 # The upper limits of the response time ranges (ms). The last range has no limit.
 DURATION_LIMITS_MS = (100, 250, 500, 1000, 2500, 5000)
-# The longest p95 that WT can measure: the last range has no upper limit.
-MAX_P95_MS = DURATION_LIMITS_MS[-1]
+# The longest p75 or p95 that WT can measure: the last range has no upper limit.
+MAX_PERCENTILE_MS = DURATION_LIMITS_MS[-1]
 
 
 def empty_durations() -> list[int]:
@@ -492,7 +493,8 @@ class LogSample(SQLModel, table=True):
     failed_logins: int = 0
     # 502, 503 and 504 responses (also in status_5xx).
     gateway_errors: int = 0
-    # The number of requests in each response time range (DURATION_LIMITS_MS).
+    # The number of requests in each response time range (DURATION_LIMITS_MS). Some requests
+    # have no response time, for example WebSocket starts and large uploads (wt.logs.counts).
     durations: list[int] = Field(
         default_factory=empty_durations, sa_column=Column(JSON, nullable=False)
     )

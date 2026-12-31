@@ -48,14 +48,14 @@ export const ALERT_HELP: Record<keyof AlertConfigIn, Help> = {
     why: "With 2 requests, 1 failure is 50%, and that is not a real problem. If the app gets fewer requests than this number, WT sends no alert.",
   },
   alert_slow: {
-    what: "WT sends an alert when this app answers many requests slowly, in 3 different minutes or more of the last 10. WT reads the response times from the Traefik access log.",
+    what: "WT sends an alert when this app answers many requests slowly, in 3 different minutes or more of the last 10. WT reads the response times from the Traefik access log. It does not use the time of uploads above 1 MB.",
     when: "Select Off if slow responses are normal for this app, for example for large downloads.",
     why: "Slow responses can show a problem before the app stops. The number below and the minimum requests of the server errors alert set the limit.",
   },
   alert_p95_ms: {
-    what: "WT sends the alert when the p95 response time in 10 minutes is this number of milliseconds or more. The p95 is the time in which 95% of the requests are complete.",
-    when: "Enter a number if you know how fast this app must be, for example 800. The maximum is 5000, because WT does not measure a longer p95: a larger number becomes 5000. Leave it empty to use the default.",
-    why: "The default compares the app with its normal, which is its p95 in the last 24 hours. Your number replaces this rule with a fixed limit.",
+    what: "WT sends the alert when the p75 response time in 10 minutes is this number of milliseconds or more. The p75 is the time in which 75% of the requests are complete: 1 of 4 requests is slower.",
+    when: "Enter a number if you know how fast this app must be, for example 800. The maximum is 5000, because WT does not measure a longer time: a larger number becomes 5000. Leave it empty to use the default.",
+    why: "The default compares the app with its normal, which is its p75 in the last 24 hours. An app with fewer than 100 requests in this time has no normal, and gets a fixed limit. Your number replaces this rule with a fixed limit.",
   },
   alert_log_errors: {
     what: "WT sends an alert when this app writes too many error lines to its log.",

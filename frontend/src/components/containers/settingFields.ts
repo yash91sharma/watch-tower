@@ -23,7 +23,7 @@ export const LABELS: Record<ContainerSettingKey, string> = {
   alert_error_percent: "Server errors: limit (%)",
   alert_min_requests: "Server errors: minimum requests",
   alert_slow: "Slow responses alert",
-  alert_p95_ms: "Slow responses: p95 limit (ms)",
+  alert_p95_ms: "Slow responses: p75 limit (ms)",
   alert_auth: "Failed logins alert",
   alert_failed_logins: "Failed logins: limit in 10 min",
   alert_log_errors: "Error lines alert",

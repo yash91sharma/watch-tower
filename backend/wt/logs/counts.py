@@ -13,9 +13,12 @@ from wt.db.models import DURATION_LIMITS_MS, LogSample, empty_durations
 from wt.logs.levels import Level, is_error
 
 # WebSocket starts (101) and long requests (live updates, video streams) stay open for a
-# long time. They make the p95 wrong, so they have no response time.
+# long time. They make the percentiles wrong, so they have no response time.
 _NO_DURATION_STATUS = 101
 _MAX_DURATION_MS = 60_000
+# The time of a larger upload shows the speed of the network of the client, not of the app.
+# So it has no response time.
+_MAX_UPLOAD_BYTES = 1_000_000
 FAILED_LOGIN_STATUSES = frozenset({401, 403})
 _GATEWAY_ERRORS = frozenset({502, 503, 504})
 
@@ -51,7 +54,9 @@ class Counts:
         elif is_error(level):
             self.errors += 1
 
-    def add_request(self, status: int, duration_ms: float) -> None:
+    def add_request(
+        self, status: int, duration_ms: float, upload_bytes: int = 0
+    ) -> None:
         self.requests += 1
         group = status // 100
         if group == 2:
@@ -66,7 +71,11 @@ class Counts:
             self.failed_logins += 1
         if status in _GATEWAY_ERRORS:
             self.gateway_errors += 1
-        if status != _NO_DURATION_STATUS and duration_ms <= _MAX_DURATION_MS:
+        if (
+            status != _NO_DURATION_STATUS
+            and duration_ms <= _MAX_DURATION_MS
+            and upload_bytes <= _MAX_UPLOAD_BYTES
+        ):
             self.durations[duration_range(duration_ms)] += 1
 
     def add(self, other: Counts) -> None:
@@ -96,6 +105,11 @@ class Counts:
     def server_error_percent(self) -> float:
         """The part of the requests with a 5xx response (%). 0 with no requests."""
         return self.status_5xx / self.requests * 100 if self.requests else 0.0
+
+    @property
+    def p75_ms(self) -> float | None:
+        """The p75 response time, for the slow alert. None with no response times."""
+        return percentile(self.durations, 0.75)
 
     @property
     def p95_ms(self) -> float | None:

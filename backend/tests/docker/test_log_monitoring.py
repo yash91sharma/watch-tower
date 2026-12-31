@@ -21,6 +21,7 @@ from wt.db.models import Container, ErrorType, LogSample, MetricTier
 from wt.docker.client import DockerClient
 from wt.docker.inventory import Inventory
 from wt.docker.logs import LogLine
+from wt.logs.access import parse_access_line
 from wt.logs.reader import LogReader
 
 pytestmark = [pytest.mark.docker, pytest.mark.anyio]
@@ -140,6 +141,22 @@ async def test_traefik_writes_json_access_lines(client: DockerClient) -> None:
         assert data["Duration"] > 0
         assert data["ClientHost"]
         assert data["RouterName"]
+
+
+async def test_traefik_writes_the_size_of_an_upload(client: DockerClient) -> None:
+    since = clock.now()
+    async with httpx.AsyncClient() as http:
+        await http.post(
+            f"http://{TRAEFIK}/cgi-bin/upload",
+            headers={"Host": "ok.test"},
+            content=b"x" * 2_000_000,
+        )
+
+    [(line, _)] = await access_lines(client, since, count=1)
+
+    request = parse_access_line(line.text, line.time or since)
+    assert request is not None
+    assert request.upload_bytes == 2_000_000
 
 
 async def test_until_gives_the_lines_up_to_that_time(client: DockerClient) -> None:

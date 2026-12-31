@@ -28,6 +28,8 @@ class AccessLine:
     path: str
     client_ip: str
     router: str
+    # The bytes of the request body that the app read (RequestContentSize).
+    upload_bytes: int
 
 
 def _text(data: dict[str, Any], key: str, default: str = "") -> str:
@@ -66,6 +68,7 @@ def parse_access_line(text: str, time: datetime) -> AccessLine | None:
         path=_text(fields, "RequestPath", "/").split("?", 1)[0],
         client_ip=_text(fields, "ClientHost"),
         router=_text(fields, "RouterName"),
+        upload_bytes=_int(fields, "RequestContentSize") or 0,
     )
 
 

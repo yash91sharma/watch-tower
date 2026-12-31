@@ -593,8 +593,9 @@ MCP_TOOLS: tuple[ToolDef, ...] = (
         name="get_traffic_summary",
         title="Traffic Summary",
         description=(
-            "Get the requests, server errors (5xx), p95 response time, error log lines, "
-            "failed logins (401/403) and open traffic alerts of each container."
+            "Get the requests, server errors (5xx), p95 response time (without uploads "
+            "above 1 MB), error log lines, failed logins (401/403) and open traffic "
+            "alerts of each container."
         ),
         input_model=TrafficSummaryArgs,
         requires_logs=False,

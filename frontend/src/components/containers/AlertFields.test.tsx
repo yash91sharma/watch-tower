@@ -50,7 +50,7 @@ test("with no overrides the page shows the 4 alerts on and the defaults of the p
   }
   expect(form.getByLabelText("Server errors: limit (%)")).toHaveAttribute("placeholder", "Default (10%)");
   expect(form.getByLabelText("Server errors: minimum requests")).toHaveAttribute("placeholder", "Default (20)");
-  expect(form.getByLabelText("Slow responses: p95 limit (ms)")).toHaveAttribute(
+  expect(form.getByLabelText("Slow responses: p75 limit (ms)")).toHaveAttribute(
     "placeholder",
     "Default (3× normal, at least 1.0 s)",
   );
@@ -67,7 +67,7 @@ test("save sends the text of each input", async () => {
 
   await user.selectOptions(form.getByLabelText("Server errors alert"), "Off");
   await user.type(form.getByLabelText("Server errors: limit (%)"), "2.5");
-  await user.type(form.getByLabelText("Slow responses: p95 limit (ms)"), "800");
+  await user.type(form.getByLabelText("Slow responses: p75 limit (ms)"), "800");
   await user.click(form.getByRole("button", { name: "Save" }));
 
   expect(await form.findByText("Saved.")).toBeInTheDocument();
@@ -128,11 +128,11 @@ test("save shows the backend field errors", async () => {
   );
   const form = await page();
 
-  await user.type(form.getByLabelText("Slow responses: p95 limit (ms)"), "0");
+  await user.type(form.getByLabelText("Slow responses: p75 limit (ms)"), "0");
   await user.click(form.getByRole("button", { name: "Save" }));
 
   expect(
-    await form.findByText(/Slow responses: p95 limit \(ms\): Input should be greater than or equal to 1/),
+    await form.findByText(/Slow responses: p75 limit \(ms\): Input should be greater than or equal to 1/),
   ).toBeInTheDocument();
 });
 
@@ -153,7 +153,7 @@ test("each input has an (i) that tells what it does, when and why to change it, 
     ["Server errors: limit (%)", "Default (10%)"],
     ["Server errors: minimum requests", "Default (20)"],
     ["Slow responses alert", null],
-    ["Slow responses: p95 limit (ms)", "Default (3× normal, at least 1.0 s)"],
+    ["Slow responses: p75 limit (ms)", "Default (3× normal, at least 1.0 s)"],
     ["Error lines alert", null],
     ["Error lines: limit in 10 min", "Default (20, and 5× normal)"],
     ["Failed logins alert", null],

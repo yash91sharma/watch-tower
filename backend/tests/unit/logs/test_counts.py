@@ -51,6 +51,17 @@ def test_websocket_starts_and_long_requests_have_no_response_time() -> None:
     assert counts.durations[-1] == 1
 
 
+def test_a_large_upload_has_no_response_time() -> None:
+    counts = Counts()
+    counts.add_request(200, 8_000, upload_bytes=1_000_001)
+    counts.add_request(500, 8_000, upload_bytes=5_000_000)
+    counts.add_request(200, 8_000, upload_bytes=1_000_000)
+
+    # WT still counts the request and its status.
+    assert (counts.requests, counts.status_2xx, counts.status_5xx) == (3, 2, 1)
+    assert counts.durations == [0, 0, 0, 0, 0, 0, 1]
+
+
 @pytest.mark.parametrize(
     ("ms", "index"),
     [
@@ -97,6 +108,14 @@ def test_percentile_of_no_requests_and_of_the_last_range() -> None:
     assert percentile([0] * 7, 0.95) is None
     # More than 5 s has no upper limit: the percentile is 5 s.
     assert percentile([0, 0, 0, 0, 0, 0, 4], 0.95) == 5000
+
+
+def test_p75_and_p95() -> None:
+    counts = Counts(durations=[70, 0, 0, 0, 30, 0, 0])
+
+    assert counts.p75_ms == pytest.approx(1250)
+    assert counts.p95_ms == pytest.approx(2250)
+    assert Counts().p75_ms is None
 
 
 def test_slow_requests_are_in_the_range_of_the_limit_or_above() -> None:

@@ -77,6 +77,13 @@ Traefik writes the access log on stdout. Do not exclude Traefik from WT (`wt.ena
 
 Set the alerts in **Traffic and log alerts** on the Settings page (Off, Low, Medium or High). Change them for one app in **Traffic alerts** and **Log alerts** on the container page.
 
+A slow responses alert needs many slow requests, so that some slow requests of a quiet app give no alert. With Medium, in 10 minutes:
+
+- 1 of 4 requests is slower than the limit (the p75). The limit is 3 times the normal of the last 24 hours, and at least 1 s. An app with fewer than 100 requests in 24 hours has no normal: its limit is 2.5 s.
+- 10 or more requests are slow, in 3 or more different minutes.
+
+WT does not use the response time of WebSockets, requests longer than 60 s and uploads above 1 MB, also not in the charts.
+
 WT saves only counts and error types. An error type is an error line with `<*>` in place of the numbers, IDs and IP addresses. WT deletes error types after 7 days. The client IP addresses of failed logins stay in memory for 15 minutes.
 
 WT does not look for secrets in the logs. An error type can contain a secret that an app wrote to its log.

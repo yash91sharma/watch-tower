@@ -2,7 +2,7 @@
 # Test app. It writes one log line each second. Env MODE: "normal", "json",
 # "levels" (JSON, a warning with colors, and an error with a stack trace), "fast" (1,000
 # lines each second) or "http" (also an HTTP server on port 8080: / gives 200,
-# /cgi-bin/fail gives 500).
+# /cgi-bin/fail gives 500, /cgi-bin/upload reads the request body).
 #   Unhealthy:  docker exec <name> rm /tmp/ok        (back: touch /tmp/ok)
 #   Crash K times (with restart: on-failure):
 #               docker exec <name> sh -c 'echo K > /tmp/crash'
@@ -36,7 +36,10 @@ start_http() {
   echo ok > /tmp/www/index.html
   printf '#!/bin/sh\nprintf "Status: 500 Internal Server Error\\r\\n\\r\\nfail\\n"\n' \
     > /tmp/www/cgi-bin/fail
-  chmod +x /tmp/www/cgi-bin/fail
+  # Reads the full request body.
+  printf '#!/bin/sh\ncat > /dev/null\nprintf "Status: 200 OK\\r\\n\\r\\nok\\n"\n' \
+    > /tmp/www/cgi-bin/upload
+  chmod +x /tmp/www/cgi-bin/fail /tmp/www/cgi-bin/upload
   httpd -p 8080 -h /tmp/www
 }
 

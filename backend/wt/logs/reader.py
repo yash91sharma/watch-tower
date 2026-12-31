@@ -308,7 +308,9 @@ class LogReader:
             self._unknown_hosts[request.host] = time
             return
         minute = self._minute(name, time)
-        minute.counts.add_request(request.status, request.duration_ms)
+        minute.counts.add_request(
+            request.status, request.duration_ms, request.upload_bytes
+        )
         if request.status >= 500:
             minute.add_error(
                 ErrorSource.REQUEST,

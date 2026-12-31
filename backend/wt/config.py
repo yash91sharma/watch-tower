@@ -37,7 +37,7 @@ from sqlmodel import Session, col, select
 from wt.alerts.presets import AlertPreset
 from wt.bus import Bus, Topic
 from wt.crypto import KEYGEN_CMD, MIN_SECRET_KEY_LENGTH
-from wt.db.models import MAX_P95_MS, Setting
+from wt.db.models import MAX_PERCENTILE_MS, Setting
 from wt.net import parse_http_url
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
@@ -199,10 +199,11 @@ CrashWaitMinutes = Annotated[int, Field(ge=1, le=1440)]
 # The ranges of the traffic and log alert values of an app (10 minutes).
 AlertErrorPercent = Annotated[float, Field(gt=0, le=100)]
 AlertCount = Annotated[int, Field(ge=1, le=1_000_000)]
-# WT cannot measure a longer p95 than MAX_P95_MS. A larger number becomes MAX_P95_MS, and is
-# not an error: an old database or an old export file can have one.
+# The limit of the slow alert (p75). WT cannot measure more than MAX_PERCENTILE_MS. A larger
+# number becomes MAX_PERCENTILE_MS, and is not an error: an old database or an old export
+# file can have one.
 AlertP95Ms = Annotated[
-    int, Field(ge=1, le=600_000), AfterValidator(lambda ms: min(ms, MAX_P95_MS))
+    int, Field(ge=1, le=600_000), AfterValidator(lambda ms: min(ms, MAX_PERCENTILE_MS))
 ]
 
 

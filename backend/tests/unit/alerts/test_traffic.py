@@ -16,7 +16,7 @@ from wt.alerts.traffic import (
     normal,
     traffic_rules,
 )
-from wt.db.models import MAX_P95_MS, AlertKind, Container, Severity
+from wt.db.models import MAX_PERCENTILE_MS, AlertKind, Container, Severity
 from wt.logs.counts import Counts, format_ms
 
 MEDIUM = TRAFFIC_RULES["medium"]
@@ -51,7 +51,7 @@ def counts(
 
 
 def slow(requests: int) -> Counts:
-    """All requests take more than 5 s: p95 = 5,000 ms (the last range)."""
+    """All requests take more than 5 s: p75 = 5,000 ms (the last range)."""
     return counts(requests, durations=[0, 0, 0, 0, 0, 0, requests])
 
 
@@ -178,8 +178,10 @@ def test_slow_responses_with_no_normal() -> None:
 
     assert finding is not None
     assert finding.title == "photos is slow"
-    assert finding.message == "p95 response time 5.0 s in 10 min."
-    # Under 5 s with no normal: no alert.
+    assert finding.message == "1 of 4 requests took 5.0 s or more in 10 min."
+    # 2.5 to 5 s with no normal.
+    assert run([counts(40, durations=[0, 0, 0, 0, 0, 40, 0])])[SLOW] is not None
+    # Under 2.5 s with no normal: no alert.
     assert run([counts(40, durations=[0, 0, 0, 0, 40, 0, 0])])[SLOW] is None
     # Too few requests.
     assert run([slow(10)])[SLOW] is None
@@ -187,13 +189,16 @@ def test_slow_responses_with_no_normal() -> None:
 
 def test_slow_responses_against_the_normal() -> None:
     usual = Normal(360, counts(3600, durations=[0, 3600, 0, 0, 0, 0, 0]))
-    # 1 to 2.5 s: p95 = 2,425 ms. Normal p95 = 242.5 ms: limit max(3 x 242.5, 1 s).
+    # 1 to 2.5 s: p75 = 2,125 ms. Normal p75 = 212.5 ms: limit max(3 x 212.5, 1 s).
     window = counts(40, durations=[0, 0, 0, 0, 40, 0, 0])
 
     finding = run([window], usual)[SLOW]
 
     assert finding is not None
-    assert finding.message == "p95 response time 2.4 s in 10 min. Normal: 243 ms."
+    assert finding.message == (
+        "1 of 4 requests took 2.1 s or more in 10 min. Normal: 213 ms."
+    )
+    assert finding.detail == "p75 2.1 s of 40 requests (limit 1.0 s)"
     assert finding.limit == 1000
 
 
@@ -204,17 +209,27 @@ def test_each_preset_can_give_a_slow_alert_with_no_normal(rules: TrafficRules) -
     assert evals[SLOW].triggered is not None
 
 
-def test_a_slow_limit_above_the_longest_p95_is_the_longest_p95() -> None:
+def test_a_slow_limit_that_wt_cannot_measure_is_the_longest_time() -> None:
     # A number of the app that an older WT saved.
-    finding = run([slow(40)], app=AppSettings(p95_ms=8000))[SLOW]
+    finding = run([slow(40)], app=AppSettings(slow_ms=8000))[SLOW]
     assert finding is not None
-    assert finding.limit == MAX_P95_MS
+    assert finding.limit == MAX_PERCENTILE_MS
 
-    # Normal p95 = 2,425 ms: 3 x normal is more than WT can measure.
+    # Normal p75 = 2,125 ms: 3 x normal is more than WT can measure.
     usual = Normal(360, counts(3600, durations=[0, 0, 0, 0, 3600, 0, 0]))
     finding = run([slow(40)], usual)[SLOW]
     assert finding is not None
-    assert finding.limit == MAX_P95_MS
+    assert finding.limit == MAX_PERCENTILE_MS
+
+
+def test_a_slow_alert_needs_more_than_1_of_4_slow_requests() -> None:
+    def triggered(slow_requests: int) -> bool:
+        durations = [100 - slow_requests, 0, 0, 0, 0, 0, slow_requests]
+        return run([counts(100, durations=durations)])[SLOW] is not None
+
+    # The slowest 25 of 100 requests do not change the p75.
+    assert not triggered(25)
+    assert triggered(26)
 
 
 @pytest.mark.parametrize(
@@ -223,16 +238,17 @@ def test_a_slow_limit_above_the_longest_p95_is_the_longest_p95() -> None:
 def test_a_slow_alert_needs_a_minimum_of_slow_requests(
     preset: ActivePreset, limit: int
 ) -> None:
+    rules = TRAFFIC_RULES[preset]
+    total = rules.min_requests
+
     def triggered(slow_requests: int) -> bool:
         window = counts(
-            40, durations=[40 - slow_requests, 0, 0, 0, 0, 0, slow_requests]
+            total, durations=[total - slow_requests, 0, 0, 0, 0, 0, slow_requests]
         )
-        evals = evaluate(
-            "photos", [window], None, TRAFFIC_RULES[preset], AppSettings(), Extra()
-        )
+        evals = evaluate("photos", [window], None, rules, AppSettings(), Extra())
         return evals[SLOW].triggered is not None
 
-    # The p95 is 5 s in both cases.
+    # The p75 is 5 s in both cases.
     assert not triggered(limit - 1)
     assert triggered(limit)
 
@@ -247,8 +263,8 @@ def test_a_slow_alert_needs_slow_requests_in_3_minutes() -> None:
 
 
 def test_requests_with_no_response_time_are_not_slow() -> None:
-    # 15 of the 20 requests are WebSocket starts. 1 of the other 5 is slow.
-    window = counts(20, durations=[4, 0, 0, 0, 0, 0, 1])
+    # 15 of the 20 requests are WebSocket starts. 2 of the other 5 are slow.
+    window = counts(20, durations=[3, 0, 0, 0, 0, 0, 2])
 
     assert run([window])[SLOW] is None
 
@@ -259,12 +275,12 @@ def test_a_lower_minimum_of_requests_also_lowers_the_minimum_of_slow_requests() 
     assert run([window], app=AppSettings(min_requests=6))[SLOW] is None
     assert run([window], app=AppSettings(min_requests=5))[SLOW] is not None
     # A higher number does not change the 10 slow requests of the preset.
-    window = counts(60, durations=[50, 0, 0, 0, 0, 0, 10])
-    assert run([window], app=AppSettings(min_requests=60))[SLOW] is not None
+    window = counts(30, durations=[20, 0, 0, 0, 0, 0, 10])
+    assert run([window], app=AppSettings(min_requests=30))[SLOW] is not None
 
 
 def test_an_app_that_is_always_slow_gives_no_slow_alert() -> None:
-    # Normal p95 = 4,875 ms: WT cannot measure 2 times this value.
+    # Normal p75 = 4,375 ms: WT cannot measure 2 times this value.
     usual = Normal(360, counts(3600, durations=[0, 0, 0, 0, 0, 3600, 0]))
 
     evals = evaluate("photos", [slow(40)] * 3, usual, MEDIUM, AppSettings(), Extra())
@@ -277,7 +293,7 @@ def test_a_normal_needs_6_hours_and_100_requests() -> None:
     assert normal(counts(3600), 359) is None
     usual = normal(counts(90, error_lines=36), 360)
     assert usual is not None
-    assert usual.p95_ms is None
+    assert usual.p75_ms is None
     assert usual.per_window(usual.counts.errors) == 1
     assert usual.error_percent == 0
     assert Normal(360, Counts()).error_percent is None
@@ -342,7 +358,7 @@ def test_failed_logins_alert_with_the_top_client() -> None:
 def test_the_settings_of_an_app_replace_the_preset_and_the_normal() -> None:
     usual = Normal(360, counts(error_lines=3600))
     app = AppSettings(
-        error_percent=50, min_requests=5, p95_ms=200, error_lines=5, failed_logins=2
+        error_percent=50, min_requests=5, slow_ms=200, error_lines=5, failed_logins=2
     )
     window = counts(
         10, 4, error_lines=5, failed_logins=2, durations=[0, 10, 0, 0, 0, 0, 0]
@@ -378,7 +394,7 @@ def test_app_settings_from_the_container_row() -> None:
     app = AppSettings.from_row(row)
 
     assert (app.errors, app.slow, app.auth) == (False, True, True)
-    assert (app.error_percent, app.p95_ms, app.min_requests) == (25.0, 800, None)
+    assert (app.error_percent, app.slow_ms, app.min_requests) == (25.0, 800, None)
 
 
 def test_no_windows_gives_no_evals() -> None:

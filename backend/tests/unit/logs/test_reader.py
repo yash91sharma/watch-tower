@@ -207,6 +207,21 @@ async def test_requests_from_the_traefik_access_log(
     assert reader.failed_logins("app") == []
 
 
+async def test_a_large_upload_has_no_response_time(
+    db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
+) -> None:
+    docker.log_lines["traefik"] = [
+        access(5, "app", 200, RequestMethod="POST", RequestContentSize=4_200_000),
+        access(6, "app", 200, RequestMethod="POST", RequestContentSize=300),
+    ]
+
+    await collect_at(reader, clock, 65)
+
+    app = samples(db_engine)["app", at(0)]
+    assert app.requests == 2
+    assert sum(app.durations) == 1
+
+
 async def test_error_types_with_counts_for_each_hour(
     db_engine: Engine, docker: FakeDocker, reader: LogReader, clock: FakeClock
 ) -> None:

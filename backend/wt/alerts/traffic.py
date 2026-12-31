@@ -4,9 +4,10 @@ lines and failed logins.
 Each alert looks at the counts of the last 10 minutes. The preset (the setting "Traffic
 and log alerts") gives the limits. A number in the settings of the app replaces the limit
 of the preset and the "normal" rule. Error alerts need a minimum number of requests:
-with 2 requests, 1 failure is 50%, and that is not a real problem. A slow alert also needs
-a minimum number of slow requests, in different minutes: with few requests, the p95 is
-almost the slowest request, and 1 page load can send many slow requests at once.
+with 2 requests, 1 failure is 50%, and that is not a real problem. The slow alert uses the
+p75 (1 of 4 requests is slower): with few requests, the p95 is almost the slowest request.
+It also needs a minimum number of slow requests, in different minutes: 1 page load can send
+many slow requests at once.
 """
 
 from collections.abc import Sequence
@@ -14,7 +15,7 @@ from dataclasses import dataclass
 
 from wt.alerts.detect import alert_key
 from wt.alerts.presets import ActivePreset, AlertPreset, AlertPresetOut
-from wt.db.models import MAX_P95_MS, AlertKind, Container, Severity
+from wt.db.models import MAX_PERCENTILE_MS, AlertKind, Container, Severity
 from wt.logs.counts import Counts, format_ms
 
 TRAFFIC_KINDS = (
@@ -28,7 +29,7 @@ WINDOW_MINUTES = 10
 CLOSE_MINUTES = 3
 _CLOSE_FACTOR = 0.5
 _SLOW_CLOSE_FACTOR = 0.7
-# A slow alert always needs a p95 of at least this many times the normal.
+# A slow alert always needs a p75 of at least this many times the normal.
 _MIN_SLOW_FACTOR = 2
 # A slow alert needs slow requests in this many of the 10 minutes.
 _MIN_SLOW_MINUTES = 3
@@ -49,7 +50,7 @@ class TrafficRules:
     error_percent: float
     min_requests: int
     min_errors: int
-    # Slow responses: p95 at least `slow_factor` times the normal and at least
+    # Slow responses: p75 at least `slow_factor` times the normal and at least
     # `slow_min_ms`. With no normal: at least `slow_no_normal_ms`.
     slow_factor: float
     slow_min_ms: float
@@ -69,7 +70,7 @@ TRAFFIC_RULES: dict[ActivePreset, TrafficRules] = {
         min_errors=5,
         slow_factor=5,
         slow_min_ms=3000,
-        slow_no_normal_ms=MAX_P95_MS,
+        slow_no_normal_ms=MAX_PERCENTILE_MS,
         min_slow_requests=15,
         error_lines=50,
         failed_logins=100,
@@ -81,7 +82,7 @@ TRAFFIC_RULES: dict[ActivePreset, TrafficRules] = {
         min_errors=3,
         slow_factor=3,
         slow_min_ms=1000,
-        slow_no_normal_ms=MAX_P95_MS,
+        slow_no_normal_ms=2500,
         min_slow_requests=10,
         error_lines=20,
         failed_logins=50,
@@ -93,7 +94,7 @@ TRAFFIC_RULES: dict[ActivePreset, TrafficRules] = {
         min_errors=2,
         slow_factor=2,
         slow_min_ms=500,
-        slow_no_normal_ms=3000,
+        slow_no_normal_ms=2500,
         min_slow_requests=5,
         error_lines=10,
         failed_logins=20,
@@ -105,9 +106,11 @@ TRAFFIC_RULES: dict[ActivePreset, TrafficRules] = {
 def _preset_text(lead: str, rules: TrafficRules) -> str:
     return (
         f"{lead} in {WINDOW_MINUTES} min: {rules.error_percent:g}% server errors"
-        f" ({rules.min_requests} requests or more), p95 {rules.slow_factor:g}× normal"
-        f" and at least {format_ms(rules.slow_min_ms)} ({rules.min_slow_requests} slow"
-        f" requests or more, in {_MIN_SLOW_MINUTES} different minutes or more),"
+        f" ({rules.min_requests} requests or more), p75 {rules.slow_factor:g}× normal"
+        f" and at least {format_ms(rules.slow_min_ms)}, or"
+        f" {format_ms(rules.slow_no_normal_ms)} with no normal"
+        f" ({rules.min_slow_requests} slow requests or more, in {_MIN_SLOW_MINUTES}"
+        f" different minutes or more),"
         f" {rules.error_lines} error lines, {rules.failed_logins} failed logins."
     )
 
@@ -148,7 +151,7 @@ class AppSettings:
     auth: bool = True
     error_percent: float | None = None
     min_requests: int | None = None
-    p95_ms: int | None = None
+    slow_ms: int | None = None
     error_lines: int | None = None
     failed_logins: int | None = None
 
@@ -161,7 +164,7 @@ class AppSettings:
             auth=row.alert_auth is not False,
             error_percent=row.alert_error_percent,
             min_requests=row.alert_min_requests,
-            p95_ms=row.alert_p95_ms,
+            slow_ms=row.alert_p95_ms,
             error_lines=row.alert_error_lines,
             failed_logins=row.alert_failed_logins,
         )
@@ -183,10 +186,10 @@ class Normal:
         return self.counts.server_error_percent if self.counts.requests else None
 
     @property
-    def p95_ms(self) -> float | None:
+    def p75_ms(self) -> float | None:
         if self.counts.requests < _NORMAL_MIN_REQUESTS:
             return None
-        return self.counts.p95_ms
+        return self.counts.p75_ms
 
 
 def normal(history: Counts, minutes: int) -> Normal | None:
@@ -328,12 +331,12 @@ def _slow(
     app: AppSettings,
     min_requests: int,
 ) -> TrafficEval:
-    usual_p95 = usual.p95_ms if usual is not None else None
-    limit = _slow_limit(app.p95_ms, usual_p95, rules)
+    usual_p75 = usual.p75_ms if usual is not None else None
+    limit = _slow_limit(app.slow_ms, usual_p75, rules)
     now = windows[0]
-    value = now.p95_ms or 0.0
+    value = now.p75_ms or 0.0
     recovered = now.requests < min_requests or all(
-        (item.p95_ms or 0.0) < limit * _SLOW_CLOSE_FACTOR for item in windows
+        (item.p75_ms or 0.0) < limit * _SLOW_CLOSE_FACTOR for item in windows
     )
     slow_minutes = sum(item.slow_requests(limit) > 0 for item in minutes)
     if (
@@ -344,9 +347,9 @@ def _slow(
         or slow_minutes < _MIN_SLOW_MINUTES
     ):
         return TrafficEval(None, recovered)
-    text = f"p95 response time {format_ms(value)} in 10 min."
-    if usual_p95 is not None:
-        text += f" Normal: {format_ms(usual_p95)}."
+    text = f"1 of 4 requests took {format_ms(value)} or more in 10 min."
+    if usual_p75 is not None:
+        text += f" Normal: {format_ms(usual_p75)}."
     finding = TrafficFinding(
         kind=AlertKind.CONTAINER_SLOW,
         container_name=name,
@@ -355,7 +358,7 @@ def _slow(
         title=f"{name} is slow",
         message=text,
         detail=(
-            f"p95 {format_ms(value)} of {now.requests} requests "
+            f"p75 {format_ms(value)} of {now.requests} requests "
             f"(limit {format_ms(limit)})"
         ),
     )
@@ -429,19 +432,20 @@ def _failed_logins(
 
 
 def _slow_limit(
-    app_limit: int | None, usual_p95: float | None, rules: TrafficRules
+    app_limit: int | None, usual_p75: float | None, rules: TrafficRules
 ) -> float:
-    """The number of the app, or the preset limit. WT cannot measure a p95 above
-    MAX_P95_MS, so a higher limit becomes MAX_P95_MS. But an app that is always slow keeps
-    the higher limit: it gives no alert, because its normal is too near to MAX_P95_MS.
+    """The number of the app, or the preset limit. WT cannot measure a p75 above
+    MAX_PERCENTILE_MS, so a higher limit becomes MAX_PERCENTILE_MS. But an app that is
+    always slow keeps the higher limit: it gives no alert, because its normal is too near
+    to MAX_PERCENTILE_MS.
     """
     if app_limit is not None:
-        return float(min(app_limit, MAX_P95_MS))
-    if usual_p95 is None:
+        return float(min(app_limit, MAX_PERCENTILE_MS))
+    if usual_p75 is None:
         return rules.slow_no_normal_ms
-    limit = max(rules.slow_factor * usual_p95, rules.slow_min_ms)
-    if usual_p95 * _MIN_SLOW_FACTOR <= MAX_P95_MS:
-        return min(limit, MAX_P95_MS)
+    limit = max(rules.slow_factor * usual_p75, rules.slow_min_ms)
+    if usual_p75 * _MIN_SLOW_FACTOR <= MAX_PERCENTILE_MS:
+        return min(limit, MAX_PERCENTILE_MS)
     return limit
 
 
