@@ -159,7 +159,13 @@ class AlertMonitor:
             extra = with_failed_logins(app.extra, self._failed_logins(app.name))
             labels[app.name] = app.app_label
             for kind, result in evaluate_app(
-                app.name, app.windows, app.normal, rules, app.settings, extra
+                app.name,
+                app.windows,
+                app.minutes,
+                app.normal,
+                rules,
+                app.settings,
+                extra,
             ).items():
                 evals[alert_key(kind, app.name)] = result
         await self._resolve(snapshot.alerts, evals, now)

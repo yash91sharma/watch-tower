@@ -99,6 +99,17 @@ def test_percentile_of_no_requests_and_of_the_last_range() -> None:
     assert percentile([0, 0, 0, 0, 0, 0, 4], 0.95) == 5000
 
 
+def test_slow_requests_are_in_the_range_of_the_limit_or_above() -> None:
+    counts = Counts(durations=[1, 2, 4, 8, 16, 32, 64])
+
+    # The limit is the end of a range: only the ranges above it.
+    assert counts.slow_requests(1000) == 16 + 32 + 64
+    # WT does not know which requests of the range are above the limit: it counts all.
+    assert counts.slow_requests(800) == 8 + 16 + 32 + 64
+    assert counts.slow_requests(5000) == 64
+    assert counts.slow_requests(8000) == 64
+
+
 def test_counts_of_a_log_sample_row() -> None:
     row = LogSample(
         container_id=1,

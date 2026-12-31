@@ -76,8 +76,9 @@ async def test_get_gives_defaults_and_secret_state(
             "label": "Low",
             "description": (
                 "Alerts only on large problems in 10 min: 20% server errors (30"
-                " requests or more), p95 5× normal and at least 3.0 s, 50 error lines,"
-                " 100 failed logins."
+                " requests or more), p95 5× normal and at least 3.0 s (15 slow requests"
+                " or more, in 3 different minutes or more), 50 error lines, 100 failed"
+                " logins."
             ),
         },
         {
@@ -85,7 +86,8 @@ async def test_get_gives_defaults_and_secret_state(
             "label": "Medium",
             "description": (
                 "Balanced alerts in 10 min: 10% server errors (20 requests or more),"
-                " p95 3× normal and at least 1.0 s, 20 error lines, 50 failed logins."
+                " p95 3× normal and at least 1.0 s (10 slow requests or more, in 3"
+                " different minutes or more), 20 error lines, 50 failed logins."
             ),
         },
         {
@@ -93,7 +95,8 @@ async def test_get_gives_defaults_and_secret_state(
             "label": "High",
             "description": (
                 "Sensitive alerts in 10 min: 5% server errors (10 requests or more),"
-                " p95 2× normal and at least 500 ms, 10 error lines, 20 failed logins."
+                " p95 2× normal and at least 500 ms (5 slow requests or more, in 3"
+                " different minutes or more), 10 error lines, 20 failed logins."
             ),
         },
     ]

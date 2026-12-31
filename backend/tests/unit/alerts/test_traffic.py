@@ -2,11 +2,13 @@
 
 import pytest
 
+from wt.alerts.presets import ActivePreset
 from wt.alerts.traffic import (
     TRAFFIC_RULES,
     AppSettings,
     Extra,
     Normal,
+    TrafficEval,
     TrafficFinding,
     TrafficRules,
     alert_lines,
@@ -53,14 +55,49 @@ def slow(requests: int) -> Counts:
     return counts(requests, durations=[0, 0, 0, 0, 0, 0, requests])
 
 
+def spread(window: Counts, minutes: int = 10) -> list[Counts]:
+    """The response times of a window, spread evenly over this many minutes."""
+    return [
+        Counts(
+            durations=[
+                count // minutes + (minute < count % minutes)
+                for count in window.durations
+            ]
+        )
+        for minute in range(minutes)
+    ]
+
+
+def evaluate(
+    name: str,
+    windows: list[Counts],
+    usual: Normal | None,
+    rules: TrafficRules,
+    app: AppSettings,
+    extra: Extra,
+    minutes: list[Counts] | None = None,
+) -> dict[AlertKind, TrafficEval]:
+    """`evaluate_app`. With no `minutes`, the requests are in all 10 minutes."""
+    if minutes is None:
+        minutes = spread(windows[0]) if windows else []
+    return evaluate_app(name, windows, minutes, usual, rules, app, extra)
+
+
 def run(
     windows: list[Counts],
     normal_counts: Normal | None = None,
     app: AppSettings | None = None,
     extra: Extra | None = None,
+    minutes: list[Counts] | None = None,
 ) -> dict[AlertKind, TrafficFinding | None]:
-    evals = evaluate_app(
-        "photos", windows, normal_counts, MEDIUM, app or AppSettings(), extra or Extra()
+    evals = evaluate(
+        "photos",
+        windows,
+        normal_counts,
+        MEDIUM,
+        app or AppSettings(),
+        extra or Extra(),
+        minutes,
     )
     return {kind: value.triggered for kind, value in evals.items()}
 
@@ -73,7 +110,7 @@ def test_traffic_rules_of_each_preset() -> None:
 
 
 def test_no_alerts_for_normal_traffic() -> None:
-    evals = evaluate_app(
+    evals = evaluate(
         "photos", [counts(500, 2)] * 3, None, MEDIUM, AppSettings(), Extra()
     )
 
@@ -127,7 +164,7 @@ def test_the_text_says_when_most_failures_are_gateway_errors() -> None:
 
 def test_server_errors_close_below_half_the_limit_for_3_minutes() -> None:
     def recovered(windows: list[Counts]) -> bool:
-        evals = evaluate_app("photos", windows, None, MEDIUM, AppSettings(), Extra())
+        evals = evaluate("photos", windows, None, MEDIUM, AppSettings(), Extra())
         return evals[ERRORS].recovered
 
     assert recovered([counts(100, 4)] * 3)
@@ -162,7 +199,7 @@ def test_slow_responses_against_the_normal() -> None:
 
 @pytest.mark.parametrize("rules", TRAFFIC_RULES.values(), ids=TRAFFIC_RULES.keys())
 def test_each_preset_can_give_a_slow_alert_with_no_normal(rules: TrafficRules) -> None:
-    evals = evaluate_app("photos", [slow(40)], None, rules, AppSettings(), Extra())
+    evals = evaluate("photos", [slow(40)], None, rules, AppSettings(), Extra())
 
     assert evals[SLOW].triggered is not None
 
@@ -180,13 +217,57 @@ def test_a_slow_limit_above_the_longest_p95_is_the_longest_p95() -> None:
     assert finding.limit == MAX_P95_MS
 
 
+@pytest.mark.parametrize(
+    ("preset", "limit"), [("low", 15), ("medium", 10), ("high", 5)]
+)
+def test_a_slow_alert_needs_a_minimum_of_slow_requests(
+    preset: ActivePreset, limit: int
+) -> None:
+    def triggered(slow_requests: int) -> bool:
+        window = counts(
+            40, durations=[40 - slow_requests, 0, 0, 0, 0, 0, slow_requests]
+        )
+        evals = evaluate(
+            "photos", [window], None, TRAFFIC_RULES[preset], AppSettings(), Extra()
+        )
+        return evals[SLOW].triggered is not None
+
+    # The p95 is 5 s in both cases.
+    assert not triggered(limit - 1)
+    assert triggered(limit)
+
+
+def test_a_slow_alert_needs_slow_requests_in_3_minutes() -> None:
+    # One page load sends many requests at once.
+    window = slow(40)
+
+    assert run([window], minutes=spread(window, 1))[SLOW] is None
+    assert run([window], minutes=spread(window, 2))[SLOW] is None
+    assert run([window], minutes=spread(window, 3))[SLOW] is not None
+
+
+def test_requests_with_no_response_time_are_not_slow() -> None:
+    # 15 of the 20 requests are WebSocket starts. 1 of the other 5 is slow.
+    window = counts(20, durations=[4, 0, 0, 0, 0, 0, 1])
+
+    assert run([window])[SLOW] is None
+
+
+def test_a_lower_minimum_of_requests_also_lowers_the_minimum_of_slow_requests() -> None:
+    window = slow(5)
+
+    assert run([window], app=AppSettings(min_requests=6))[SLOW] is None
+    assert run([window], app=AppSettings(min_requests=5))[SLOW] is not None
+    # A higher number does not change the 10 slow requests of the preset.
+    window = counts(60, durations=[50, 0, 0, 0, 0, 0, 10])
+    assert run([window], app=AppSettings(min_requests=60))[SLOW] is not None
+
+
 def test_an_app_that_is_always_slow_gives_no_slow_alert() -> None:
     # Normal p95 = 4,875 ms: WT cannot measure 2 times this value.
     usual = Normal(360, counts(3600, durations=[0, 0, 0, 0, 0, 3600, 0]))
 
-    evals = evaluate_app(
-        "photos", [slow(40)] * 3, usual, MEDIUM, AppSettings(), Extra()
-    )
+    evals = evaluate("photos", [slow(40)] * 3, usual, MEDIUM, AppSettings(), Extra())
 
     assert evals[SLOW].triggered is None
     assert evals[SLOW].recovered
@@ -204,9 +285,9 @@ def test_a_normal_needs_6_hours_and_100_requests() -> None:
 
 def test_slow_responses_close_below_70_percent_of_the_limit() -> None:
     fast = counts(40, durations=[0, 0, 0, 40, 0, 0, 0])
-    evals = evaluate_app("photos", [fast] * 3, None, MEDIUM, AppSettings(), Extra())
+    evals = evaluate("photos", [fast] * 3, None, MEDIUM, AppSettings(), Extra())
     assert evals[SLOW].recovered
-    evals = evaluate_app(
+    evals = evaluate(
         "photos", [fast, fast, slow(40)], None, MEDIUM, AppSettings(), Extra()
     )
     assert not evals[SLOW].recovered
@@ -279,7 +360,7 @@ def test_the_settings_of_an_app_replace_the_preset_and_the_normal() -> None:
 def test_an_alert_that_is_off_for_the_app_has_no_eval() -> None:
     app = AppSettings(errors=False, slow=False, log_errors=False, auth=False)
 
-    evals = evaluate_app("photos", [counts(100, 90)], None, MEDIUM, app, Extra())
+    evals = evaluate("photos", [counts(100, 90)], None, MEDIUM, app, Extra())
 
     assert evals == {}
 
@@ -301,7 +382,7 @@ def test_app_settings_from_the_container_row() -> None:
 
 
 def test_no_windows_gives_no_evals() -> None:
-    assert evaluate_app("photos", [], None, MEDIUM, AppSettings(), Extra()) == {}
+    assert evaluate("photos", [], None, MEDIUM, AppSettings(), Extra()) == {}
 
 
 @pytest.mark.parametrize(

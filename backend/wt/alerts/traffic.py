@@ -4,7 +4,9 @@ lines and failed logins.
 Each alert looks at the counts of the last 10 minutes. The preset (the setting "Traffic
 and log alerts") gives the limits. A number in the settings of the app replaces the limit
 of the preset and the "normal" rule. Error alerts need a minimum number of requests:
-with 2 requests, 1 failure is 50%, and that is not a real problem.
+with 2 requests, 1 failure is 50%, and that is not a real problem. A slow alert also needs
+a minimum number of slow requests, in different minutes: with few requests, the p95 is
+almost the slowest request, and 1 page load can send many slow requests at once.
 """
 
 from collections.abc import Sequence
@@ -28,6 +30,8 @@ _CLOSE_FACTOR = 0.5
 _SLOW_CLOSE_FACTOR = 0.7
 # A slow alert always needs a p95 of at least this many times the normal.
 _MIN_SLOW_FACTOR = 2
+# A slow alert needs slow requests in this many of the 10 minutes.
+_MIN_SLOW_MINUTES = 3
 # Half or more of the requests fail: a critical alert (a high-priority push).
 _CRITICAL_ERROR_PERCENT = 50.0
 # WT uses a normal only with this much data.
@@ -50,6 +54,7 @@ class TrafficRules:
     slow_factor: float
     slow_min_ms: float
     slow_no_normal_ms: float
+    min_slow_requests: int
     # Error lines and failed logins: at least this many, and `normal_factor` times the
     # normal.
     error_lines: int
@@ -65,6 +70,7 @@ TRAFFIC_RULES: dict[ActivePreset, TrafficRules] = {
         slow_factor=5,
         slow_min_ms=3000,
         slow_no_normal_ms=MAX_P95_MS,
+        min_slow_requests=15,
         error_lines=50,
         failed_logins=100,
         normal_factor=10,
@@ -76,6 +82,7 @@ TRAFFIC_RULES: dict[ActivePreset, TrafficRules] = {
         slow_factor=3,
         slow_min_ms=1000,
         slow_no_normal_ms=MAX_P95_MS,
+        min_slow_requests=10,
         error_lines=20,
         failed_logins=50,
         normal_factor=5,
@@ -87,6 +94,7 @@ TRAFFIC_RULES: dict[ActivePreset, TrafficRules] = {
         slow_factor=2,
         slow_min_ms=500,
         slow_no_normal_ms=3000,
+        min_slow_requests=5,
         error_lines=10,
         failed_logins=20,
         normal_factor=3,
@@ -98,8 +106,9 @@ def _preset_text(lead: str, rules: TrafficRules) -> str:
     return (
         f"{lead} in {WINDOW_MINUTES} min: {rules.error_percent:g}% server errors"
         f" ({rules.min_requests} requests or more), p95 {rules.slow_factor:g}× normal"
-        f" and at least {format_ms(rules.slow_min_ms)}, {rules.error_lines} error lines,"
-        f" {rules.failed_logins} failed logins."
+        f" and at least {format_ms(rules.slow_min_ms)} ({rules.min_slow_requests} slow"
+        f" requests or more, in {_MIN_SLOW_MINUTES} different minutes or more),"
+        f" {rules.error_lines} error lines, {rules.failed_logins} failed logins."
     )
 
 
@@ -238,13 +247,15 @@ def alert_lines(lines: Sequence[str]) -> str:
 def evaluate_app(
     name: str,
     windows: Sequence[Counts],
+    minutes: Sequence[Counts],
     usual: Normal | None,
     rules: TrafficRules,
     app: AppSettings,
     extra: Extra,
 ) -> dict[AlertKind, TrafficEval]:
     """Check the alerts of one app that are on. `windows`: the counts of the 10 minutes
-    that end now, 1 minute ago and 2 minutes ago (the newest first).
+    that end now, 1 minute ago and 2 minutes ago (the newest first). `minutes`: the
+    counts of each minute of the newest window.
     """
     if not windows:
         return {}
@@ -256,7 +267,7 @@ def evaluate_app(
         )
     if app.slow:
         evals[AlertKind.CONTAINER_SLOW] = _slow(
-            name, windows, usual, rules, app, min_requests
+            name, windows, minutes, usual, rules, app, min_requests
         )
     if app.log_errors:
         evals[AlertKind.CONTAINER_LOG_ERRORS] = _log_errors(
@@ -311,6 +322,7 @@ def _errors(
 def _slow(
     name: str,
     windows: Sequence[Counts],
+    minutes: Sequence[Counts],
     usual: Normal | None,
     rules: TrafficRules,
     app: AppSettings,
@@ -323,7 +335,14 @@ def _slow(
     recovered = now.requests < min_requests or all(
         (item.p95_ms or 0.0) < limit * _SLOW_CLOSE_FACTOR for item in windows
     )
-    if now.requests < min_requests or value < limit:
+    slow_minutes = sum(item.slow_requests(limit) > 0 for item in minutes)
+    if (
+        now.requests < min_requests
+        or value < limit
+        # A lower minimum of requests in the settings of the app is also the limit here.
+        or now.slow_requests(limit) < min(rules.min_slow_requests, min_requests)
+        or slow_minutes < _MIN_SLOW_MINUTES
+    ):
         return TrafficEval(None, recovered)
     text = f"p95 response time {format_ms(value)} in 10 min."
     if usual_p95 is not None:

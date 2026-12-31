@@ -48,6 +48,8 @@ class AppTraffic:
     settings: AppSettings
     # The counts of the 10 minutes that end now, 1 and 2 minutes ago.
     windows: list[Counts]
+    # The counts of each minute of the newest window.
+    minutes: list[Counts]
     normal: Normal | None
     extra: Extra
 
@@ -120,6 +122,7 @@ def load_traffic(
                 app_label=row.app_label,
                 settings=AppSettings.from_row(row),
                 windows=windows,
+                minutes=[counts for time, counts in recent if time >= end - WINDOW],
                 normal=normal(
                     Counts.total(counts for _, counts in history),
                     len(history) * 15,

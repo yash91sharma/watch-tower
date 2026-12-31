@@ -5,6 +5,7 @@ An average of the p95 of each minute is not the p95 of the hour. The counts of t
 ranges give a correct p95 for any time, as Prometheus histograms do.
 """
 
+from bisect import bisect_right
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
@@ -100,6 +101,12 @@ class Counts:
     def p95_ms(self) -> float | None:
         """The p95 response time. None with no response times."""
         return percentile(self.durations, 0.95)
+
+    def slow_requests(self, limit_ms: float) -> int:
+        """The number of requests in the range that contains the limit and in the ranges
+        above it. WT has only the ranges, so some of them can be a little below the limit.
+        """
+        return sum(self.durations[bisect_right(DURATION_LIMITS_MS, limit_ms) :])
 
 
 def sample_counts(row: LogSample) -> Counts:

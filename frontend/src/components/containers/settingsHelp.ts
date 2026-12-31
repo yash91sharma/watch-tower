@@ -48,7 +48,7 @@ export const ALERT_HELP: Record<keyof AlertConfigIn, Help> = {
     why: "With 2 requests, 1 failure is 50%, and that is not a real problem. If the app gets fewer requests than this number, WT sends no alert.",
   },
   alert_slow: {
-    what: "WT sends an alert when this app answers slowly. WT reads the response times from the Traefik access log.",
+    what: "WT sends an alert when this app answers many requests slowly, in 3 different minutes or more of the last 10. WT reads the response times from the Traefik access log.",
     when: "Select Off if slow responses are normal for this app, for example for large downloads.",
     why: "Slow responses can show a problem before the app stops. The number below and the minimum requests of the server errors alert set the limit.",
   },

@@ -49,9 +49,17 @@ TRAFFIC_ONLY = Settings(alert_preset="off", traffic_alert_preset="medium")
 
 
 def add_minutes(
-    engine: Engine, clock: FakeClock, name: str, count: int, **values: int
+    engine: Engine,
+    clock: FakeClock,
+    name: str,
+    count: int,
+    *,
+    slow: bool = False,
+    **values: int,
 ) -> None:
-    """`count` minute rows before the current minute, each with `values`."""
+    """`count` minute rows before the current minute, each with `values`. The requests
+    take up to 100 ms, or more than 5 s when `slow`.
+    """
     end = clock.now().replace(second=0, microsecond=0)
     _add_rows(
         engine,
@@ -59,6 +67,7 @@ def add_minutes(
         MetricTier.MINUTE,
         [end - timedelta(minutes=count - index) for index in range(count)],
         values,
+        slow=slow,
     )
 
 
@@ -77,8 +86,11 @@ def _add_rows(
     tier: MetricTier,
     times: list[datetime],
     values: dict[str, int],
+    *,
+    slow: bool = False,
 ) -> None:
     requests = values.get("requests", 0)
+    durations = [0] * 6 + [requests] if slow else [requests] + [0] * 6
     with Session(engine) as session:
         row = find_container(session, name)
         assert row is not None
@@ -89,7 +101,7 @@ def _add_rows(
                     container_id=row.id,
                     tier=tier,
                     time=time,
-                    durations=[requests, 0, 0, 0, 0, 0, 0],
+                    durations=durations,
                     **values,
                 )
             )
@@ -180,6 +192,26 @@ async def test_server_errors_open_close_and_cool_down(
     with Session(db_engine) as session:
         assert active_alerts(session) == []
     assert len(notifications(db_engine)) == 1
+
+
+async def test_slow_responses_need_3_slow_minutes_of_the_last_10(
+    db_engine: Engine, clock: FakeClock, inventory: Inventory
+) -> None:
+    monitor = monitor_for(db_engine, inventory)
+    # Slow requests 11 and 12 minutes ago, and in the last 2 minutes.
+    add_minutes(db_engine, clock, "photos", 12, requests=20, slow=True)
+    add_minutes(db_engine, clock, "photos", 10, requests=1)
+    add_minutes(db_engine, clock, "photos", 2, requests=20, slow=True)
+    await evaluate(monitor)
+    with Session(db_engine) as session:
+        assert active_alerts(session) == []
+
+    add_minutes(db_engine, clock, "photos", 3, requests=20, slow=True)
+    await evaluate(monitor)
+
+    with Session(db_engine) as session:
+        [alert] = active_alerts(session)
+    assert alert.alert_key == "container:slow:photos"
 
 
 async def test_all_alerts_of_a_minute_go_into_1_push(
