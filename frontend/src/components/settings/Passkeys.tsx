@@ -17,16 +17,9 @@ import { HelpButton } from "@/components/ui/HelpButton";
 import { MutedText } from "@/components/ui/MutedText";
 import { QueryPending } from "@/components/ui/QueryPending";
 import { Section } from "@/components/ui/Section";
-import {
-  createBrowserPasskey,
-  devicePasskeyId,
-  PasskeyCancelledError,
-  rememberDevicePasskey,
-  signalUnknownPasskey,
-  syncAcceptedPasskeys,
-  useAutoPasskey,
-  usePasskeySupported,
-} from "@/lib/passkeys";
+import { devicePasskeyId, rememberDevicePasskey, useAutoPasskey } from "@/lib/passkeyDevice";
+import { createBrowserPasskey, PasskeyCancelledError, usePasskeySupported } from "@/lib/passkeys";
+import { signalUnknownPasskey, syncAcceptedPasskeys } from "@/lib/passkeySignal";
 import { defaultDeviceLabel } from "@/lib/push";
 
 function visibleError(error: Error | null): Error | null {

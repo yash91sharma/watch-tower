@@ -5,7 +5,7 @@ import { Link } from "react-router";
 import type { Status, Update } from "@/api/types";
 import { SeverityBadge } from "@/components/containers/badges";
 import { ReleaseLink } from "@/components/containers/ReleaseLink";
-import { RELEASE_SOURCE_ID } from "@/components/containers/releaseSourceId";
+import { RELEASE_SOURCE_ID } from "@/components/containers/sections";
 import { DetailList } from "@/components/ui/DetailList";
 import { MutedText } from "@/components/ui/MutedText";
 import { Section } from "@/components/ui/Section";

@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 
 import { api, unwrap } from "@/api/client";
 import type { AuthenticationCredentialIn } from "@/api/types";
-import { PasskeyCancelledError, rememberDevicePasskey, setAutoPasskeyEnabled, signInWithPasskey } from "@/lib/passkeys";
-import { saveLogin } from "@/lib/sessionLock";
+import { rememberDevicePasskey, setAutoPasskeyEnabled } from "@/lib/passkeyDevice";
+import { PasskeyCancelledError, signInWithPasskey } from "@/lib/passkeys";
+import { saveLogin } from "@/lib/session";
 
 /** Logs in with a passkey. With `autoStart`, the prompt opens one time, when the page is visible. */
 export function usePasskeyLogin(autoStart: boolean) {

@@ -11,8 +11,7 @@ import type { AlertConfigIn, ContainerDetail, HealthConfigIn } from "@/api/types
 import { AlertFields } from "@/components/containers/AlertFields";
 import { HealthFields } from "@/components/containers/HealthFields";
 import { ReleaseSource } from "@/components/containers/ReleaseSource";
-import { RELEASE_SOURCE_ID } from "@/components/containers/releaseSourceId";
-import { CONTAINER_SECTIONS, type ContainerSectionId } from "@/components/containers/sections";
+import { CONTAINER_SECTIONS, type ContainerSectionId, RELEASE_SOURCE_ID } from "@/components/containers/sections";
 import {
   ALERT_KEYS,
   ALERTS,

@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter, RouterProvider } from "react-router";
 
 import { onUnauthorized, shouldRetry } from "@/api/client";
-import { lockToLogin, safeReturnPath } from "@/lib/sessionLock";
+import { lockToLogin, safeReturnPath } from "@/lib/session";
 import { routes } from "@/routes";
 
 // A return to the tab opens the event stream again, which refetches all data (useEventStream). So the

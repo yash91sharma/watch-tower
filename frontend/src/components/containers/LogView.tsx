@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, use
 
 import { LogBar } from "@/components/containers/LogBar";
 import { LogRow } from "@/components/containers/LogRow";
-import { hasMatch, type LogGroup } from "@/lib/logs";
+import { countAfter, hiddenMatch, type LogGroup } from "@/lib/logs";
 import { isToday } from "@/lib/time";
 
 const ROW_HEIGHT = 24;
@@ -13,26 +13,6 @@ const ROW_HEIGHT = 24;
 const START_HEIGHT = 48;
 // Ask for older lines when the user is this near to the start (px).
 const NEAR_START = 200;
-
-/** Count the records with id > pausedAfter in O(log N) because line ids always go up. */
-function countAfter(groups: LogGroup[], pausedAfter: number): number {
-  let low = 0;
-  let high = groups.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    const group = groups[mid];
-    if (group !== undefined && group.line.id <= pausedAfter) low = mid + 1;
-    else high = mid;
-  }
-  return groups.length - low;
-}
-
-/** The closed part of a record that has the match: the stack trace, or the details (the original line). */
-function hiddenMatch({ line, more }: LogGroup, query: string): "trace" | "details" | null {
-  if (more.some((part) => hasMatch(part.text, query))) return "trace";
-  if (hasMatch(line.message, query) || hasMatch(line.summary, query)) return null;
-  return hasMatch(line.text, query) ? "details" : null;
-}
 
 interface LogViewProps {
   groups: LogGroup[];

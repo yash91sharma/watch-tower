@@ -1,6 +1,8 @@
 // The settings sections of the container page, in page order. All start closed, and the browser keeps the open
 // ones in localStorage, for all containers together.
-import { RELEASE_SOURCE_ID } from "@/components/containers/releaseSourceId";
+
+/** The id of the "Release source" section, for a link to it. */
+export const RELEASE_SOURCE_ID = "release-source";
 
 export const CONTAINER_SECTIONS = [
   { id: "health", title: "Health checks" },

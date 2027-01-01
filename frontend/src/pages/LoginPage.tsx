@@ -11,9 +11,10 @@ import { type Credentials, LoginForm } from "@/components/shell/LoginForm";
 import { Button } from "@/components/ui/button";
 import { CheckboxField } from "@/components/ui/Field";
 import { usePageTitle } from "@/lib/pageTitle";
+import { isAutoPasskeyEnabled, setAutoPasskeyEnabled, useAutoPasskey } from "@/lib/passkeyDevice";
 import { usePasskeyLogin } from "@/lib/passkeyLogin";
-import { isAutoPasskeyEnabled, setAutoPasskeyEnabled, useAutoPasskey, usePasskeySupported } from "@/lib/passkeys";
-import { readLoginState, saveLogin } from "@/lib/sessionLock";
+import { usePasskeySupported } from "@/lib/passkeys";
+import { readLoginState, saveLogin } from "@/lib/session";
 
 export function LoginPage() {
   usePageTitle("Log in");

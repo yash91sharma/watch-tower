@@ -27,7 +27,7 @@ const SIZES = {
   "icon-sm": "size-7 rounded-[min(var(--radius-md),12px)] pointer-coarse:size-11 pointer-coarse:[&_svg:not([class*='size-'])]:size-5",
 } as const;
 
-export type ButtonVariant = keyof typeof VARIANTS;
+type ButtonVariant = keyof typeof VARIANTS;
 export type ButtonSize = keyof typeof SIZES;
 
 /** Classes for a button or a link that looks like a button. */
@@ -51,9 +51,7 @@ export function Button({
 }: ComponentProps<"button"> & { variant?: ButtonVariant; size?: ButtonSize }) {
   return (
     <button
-      data-slot="button"
       data-variant={variant}
-      data-size={size}
       className={buttonClass({ variant, size, className })}
       {...props}
     />

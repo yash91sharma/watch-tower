@@ -1,5 +1,4 @@
-// Browser WebAuthn passkey helpers: feature check, native create/get ceremonies
-// and WebAuthn Signal API synchronization.
+// Browser WebAuthn passkey helpers: the feature check and the native create/get ceremonies.
 import { useEffect, useState } from "react";
 
 import { ApiError } from "@/api/client";
@@ -9,19 +8,7 @@ import type {
   PasskeyRegisterOptions,
   RegistrationCredentialIn,
 } from "@/api/types";
-import { readStored, writeStored } from "@/lib/storage";
-
-interface SignalPublicKeyCredential {
-  signalAllAcceptedCredentials?: (options: {
-    rpId: string;
-    userId: string;
-    allAcceptedCredentialIds: string[];
-  }) => Promise<void>;
-  signalUnknownCredential?: (options: {
-    rpId: string;
-    credentialId: string;
-  }) => Promise<void>;
-}
+import { signalUnknownPasskey } from "@/lib/passkeySignal";
 
 /** Thrown when the admin closes or cancels the browser passkey prompt. */
 export class PasskeyCancelledError extends Error {
@@ -31,51 +18,7 @@ export class PasskeyCancelledError extends Error {
   }
 }
 
-const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
-const AUTO_PASSKEY_KEY = "wt.autoPasskey";
-const DEVICE_PASSKEY_KEY = "wt.devicePasskey";
 const SECURITY_ERROR = "Passkeys need HTTPS (or localhost) and a valid domain name.";
-
-/** True when this device starts the passkey prompt automatically on the Login page. */
-export function isAutoPasskeyEnabled(): boolean {
-  return readStored(AUTO_PASSKEY_KEY) === "1";
-}
-
-/** Save or clear the automatic passkey prompt preference for this device. */
-export function setAutoPasskeyEnabled(enabled: boolean): void {
-  writeStored(AUTO_PASSKEY_KEY, enabled ? "1" : null);
-}
-
-/** React state synced with the local auto-passkey device preference. */
-export function useAutoPasskey(): [boolean, (enabled: boolean) => void] {
-  const [enabled, setEnabled] = useState(isAutoPasskeyEnabled);
-  function update(next: boolean) {
-    setAutoPasskeyEnabled(next);
-    setEnabled(next);
-  }
-  return [enabled, update];
-}
-
-/**
- * The credential ID of the passkey on this device, or null. The browser does not tell which
- * passkeys a device has, so this device keeps the ID of the last passkey that it made or used.
- */
-export function devicePasskeyId(): string | null {
-  return readStored(DEVICE_PASSKEY_KEY);
-}
-
-/**
- * Keep the ID of a passkey that was made or used on this device. A passkey on a phone or on a
- * security key ("cross-platform", or no attachment) is not on this device: it is ignored.
- */
-export function rememberDevicePasskey(credential: { id: string; authenticatorAttachment?: string | null }): void {
-  if (credential.authenticatorAttachment === "platform") writeStored(DEVICE_PASSKEY_KEY, credential.id);
-}
-
-/** True when `value` is a non-empty unpadded Base64URL text (required by Signal API). */
-export function isValidBase64Url(value: string): boolean {
-  return value.length > 0 && value.length % 4 !== 1 && BASE64URL_RE.test(value);
-}
 
 /** True when the browser has WebAuthn, with or without the JSON helpers. */
 function hasWebAuthn(): boolean {
@@ -197,43 +140,5 @@ export async function signInWithPasskey<T>(
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) await signalUnknownPasskey(options.rpId, credential.id);
     throw error;
-  }
-}
-
-function signalApi(): SignalPublicKeyCredential | null {
-  return hasWebAuthn() ? (PublicKeyCredential as unknown as SignalPublicKeyCredential) : null;
-}
-
-/** Sync the server's accepted credential IDs with the browser password manager. */
-export async function syncAcceptedPasskeys(
-  rpId: string | null,
-  userId: string,
-  credentialIds: string[],
-): Promise<void> {
-  const api = signalApi();
-  if (!api?.signalAllAcceptedCredentials || !rpId) return;
-  if (!isValidBase64Url(userId) || !credentialIds.every(isValidBase64Url)) {
-    console.warn("SignalAllAcceptedCredentials skipped: invalid Base64URL ID.");
-    return;
-  }
-  try {
-    await api.signalAllAcceptedCredentials({ rpId, userId, allAcceptedCredentialIds: credentialIds });
-  } catch (error) {
-    console.warn("SignalAllAcceptedCredentials warning:", error);
-  }
-}
-
-/** Tell the browser password manager that a credential ID is not on the server. */
-export async function signalUnknownPasskey(rpId: string, credentialId: string): Promise<void> {
-  const api = signalApi();
-  if (!api?.signalUnknownCredential) return;
-  if (!rpId || !isValidBase64Url(credentialId)) {
-    console.warn("SignalUnknownCredential skipped: invalid rpId or credentialId.");
-    return;
-  }
-  try {
-    await api.signalUnknownCredential({ rpId, credentialId });
-  } catch (error) {
-    console.warn("SignalUnknownCredential warning:", error);
   }
 }

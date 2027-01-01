@@ -3,8 +3,9 @@
 import { useState, type ReactNode, type SubmitEvent } from "react";
 
 import { ApiError } from "@/api/client";
+import { isTotpCode, TOTP_CODE_ERROR, TotpCodeField } from "@/components/shell/TotpCodeField";
 import { Button } from "@/components/ui/button";
-import { Field, isTotpCode, TOTP_CODE_ERROR, TotpCodeField } from "@/components/ui/Field";
+import { Field } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
 import { PasskeyCancelledError } from "@/lib/passkeys";
 import { plural } from "@/lib/utils";

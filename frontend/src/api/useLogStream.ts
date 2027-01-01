@@ -1,6 +1,5 @@
 // The log of a container as a buffer of lines: the live lines from the SSE, and older lines on
-// request. New lines go into the buffer once per animation frame, so that a fast log does not
-// render for each line.
+// request. New lines go into the buffer in batches, so that a fast log does not render for each line.
 import { useEffect, useState } from "react";
 
 import { api, unwrap } from "@/api/client";
@@ -9,10 +8,12 @@ import { appendLines, isAfter, type LogLine, MAX_LINES, OLDER_LINES, parseLine, 
 
 const STOPPED = "The log stream stopped.";
 const RETRY_MS = 3000;
+/** The time between two batches of new lines. The first batch does not wait. */
+const BATCH_MS = 100;
 const TAIL = 500;
 
 /** A time window: only the lines from `since` to `until`, with no follow and no older lines. */
-export interface LogWindow {
+interface LogWindow {
   since: string;
   until: string;
 }
@@ -64,26 +65,28 @@ export function useLogStream(
     let retry: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
     let pending: LogLine[] = [];
-    let frame: number | null = null;
+    let batch: ReturnType<typeof setTimeout> | undefined;
+    let batchDelay = 0;
     let nextId = 0;
     // The time of the newest line. A reconnect continues after it.
     let newest: string | null = null;
 
     function flush() {
-      const batch = pending;
+      const added = pending;
       pending = [];
-      frame = null;
+      batch = undefined;
+      batchDelay = BATCH_MS;
       update(({ lines, start }) => {
-        const all = appendLines(lines, batch);
-        const dropped = all.length < lines.length + batch.length;
+        const all = appendLines(lines, added);
+        const dropped = all.length < lines.length + added.length;
         return { lines: all, start: dropped && start === "end" ? "more" : start };
       });
     }
 
-    /** Show the lines that wait for their frame now. */
+    /** Show the lines that wait for their batch now. */
     function flushNow() {
-      if (frame === null) return;
-      cancelAnimationFrame(frame);
+      if (batch === undefined) return;
+      clearTimeout(batch);
       flush();
     }
 
@@ -121,7 +124,7 @@ export function useLogStream(
           nextId += 1;
           newest = line.time ?? newest;
           pending.push(line);
-          frame ??= requestAnimationFrame(flush);
+          batch ??= setTimeout(flush, batchDelay);
         },
         onError: (status) => {
           conn = null;
@@ -145,8 +148,8 @@ export function useLogStream(
     return () => {
       stopped = true;
       clearTimeout(retry);
+      clearTimeout(batch);
       conn?.close();
-      if (frame !== null) cancelAnimationFrame(frame);
     };
   }, [name, query, isWindow, streamKey]);
 

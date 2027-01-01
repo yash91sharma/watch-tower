@@ -10,7 +10,7 @@ const VARIANTS = {
   outline: "border-border text-muted-foreground",
 } as const;
 
-export type BadgeVariant = keyof typeof VARIANTS;
+type BadgeVariant = keyof typeof VARIANTS;
 
 export function Badge({
   className,

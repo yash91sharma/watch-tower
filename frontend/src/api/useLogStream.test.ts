@@ -7,27 +7,12 @@ import { logRecord } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { FakeSse } from "@/test/sse";
 
-let frames: FrameRequestCallback[] = [];
-
-// Run the animation frame callbacks only when the test says so.
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  frames = [];
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
-  vi.stubGlobal("cancelAnimationFrame", vi.fn());
 });
 afterEach(() => {
   vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
-
-function runFrames() {
-  act(() => {
-    const now = frames;
-    frames = [];
-    for (const callback of now) callback(0);
-  });
-}
 
 const at = (second: number) => `2026-11-02T06:00:${String(second).padStart(2, "0")}Z`;
 
@@ -37,12 +22,13 @@ function send(text: string, stream = "stdout", time: string | null = at(0)) {
   });
 }
 
-/** Wait for the batch of the lines, then show it. */
-async function showBatch() {
+const texts = (lines: { text: string }[]) => lines.map((item) => item.text);
+
+/** Wait until the hook shows these lines. */
+async function seeLines(result: { current: ReturnType<typeof useLogStream> }, expected: string[]) {
   await waitFor(() => {
-    expect(frames).toHaveLength(1);
+    expect(texts(result.current.lines)).toEqual(expected);
   });
-  runFrames();
 }
 
 /** The server closes the stream. The hook connects again after 3 s. */
@@ -57,8 +43,6 @@ async function reconnect() {
   });
 }
 
-const texts = (lines: { text: string }[]) => lines.map((item) => item.text);
-
 test("the hook opens the logs SSE with the tail size", async () => {
   renderHook(() => useLogStream("my app"));
 
@@ -68,23 +52,31 @@ test("the hook opens the logs SSE with the tail size", async () => {
   expect(FakeSse.last.url).toBe("/api/containers/my%20app/logs?tail=500");
 });
 
-test("new lines are added once per animation frame", async () => {
-  const { result } = renderHook(() => useLogStream("web"));
+test("the first lines show at once, and the next lines in batches", async () => {
+  let renders = 0;
+  const { result } = renderHook(() => {
+    renders += 1;
+    return useLogStream("web");
+  });
   await waitFor(() => {
     expect(FakeSse.instances).toHaveLength(1);
   });
-
   send("a");
-  send("b");
-  send("c", "stderr");
-  await waitFor(() => {
-    expect(frames).toHaveLength(1);
-  });
-  expect(result.current.lines).toEqual([]);
+  await seeLines(result, ["a"]);
+  const before = renders;
+  const start = performance.now();
 
-  runFrames();
-  expect(texts(result.current.lines)).toEqual(["a", "b", "c"]);
-  expect(result.current.lines[2]?.stream).toBe("stderr");
+  for (let n = 0; n < 50; n += 1) {
+    send(String(n), "stderr");
+    await act(() => vi.advanceTimersByTimeAsync(10));
+  }
+  await waitFor(() => {
+    expect(result.current.lines).toHaveLength(51);
+  });
+
+  expect(result.current.lines[50]?.stream).toBe("stderr");
+  // Each batch gives 1 render, and there is max 1 batch in 100 ms.
+  expect(renders - before).toBeLessThanOrEqual((performance.now() - start) / 100 + 1);
 });
 
 test("a reconnect continues after the newest line and keeps all lines", async () => {
@@ -94,12 +86,9 @@ test("a reconnect continues after the newest line and keeps all lines", async ()
   });
   send("a", "stdout", at(1));
   send("b", "stdout", at(2));
-  await showBatch();
-  // This line waits for its frame when the stream ends.
+  await seeLines(result, ["a", "b"]);
+  // This line waits for its batch when the stream ends.
   send("waits", "stdout", at(3));
-  await waitFor(() => {
-    expect(frames).toHaveLength(1);
-  });
 
   await reconnect();
   expect(FakeSse.last.url).toBe(`/api/containers/web/logs?tail=10000&since=${encodeURIComponent(at(3))}`);
@@ -107,10 +96,8 @@ test("a reconnect continues after the newest line and keeps all lines", async ()
   send("waits", "stdout", at(3));
   send("new", "stdout", at(4));
   send("no time", "stdout", null);
-  await act(() => vi.advanceTimersByTimeAsync(50));
-  await showBatch();
 
-  expect(texts(result.current.lines)).toEqual(["a", "b", "waits", "new", "no time"]);
+  await seeLines(result, ["a", "b", "waits", "new", "no time"]);
   const ids = result.current.lines.map((line) => line.id);
   expect(ids).toEqual([0, 1, 2, 3, 4]);
 });
@@ -136,7 +123,7 @@ test("a time window has no follow, no older lines and no reconnect", async () =>
     `/api/containers/web/logs?tail=10000&follow=false&since=${encodeURIComponent(at(0))}&until=${encodeURIComponent(at(9))}`,
   );
   send("a");
-  await showBatch();
+  await seeLines(result, ["a"]);
   expect(result.current.ended).toBe(false);
 
   act(() => {
@@ -162,7 +149,7 @@ async function openLive() {
     expect(FakeSse.instances).toHaveLength(1);
   });
   send("live", "stdout", at(5));
-  await showBatch();
+  await seeLines(result, ["live"]);
   return result;
 }
 
@@ -252,7 +239,7 @@ test("older lines of another container are not shown", async () => {
     expect(FakeSse.instances).toHaveLength(1);
   });
   send("live", "stdout", at(5));
-  await showBatch();
+  await seeLines(result, ["live"]);
   act(() => {
     result.current.loadOlder();
   });
@@ -262,7 +249,7 @@ test("older lines of another container are not shown", async () => {
     expect(FakeSse.instances).toHaveLength(2);
   });
   send("db line");
-  await showBatch();
+  await seeLines(result, ["db line"]);
   answer();
   await act(() => vi.advanceTimersByTimeAsync(50));
 
@@ -288,10 +275,9 @@ test("a full buffer loads no older lines. When it drops lines, older lines can c
 
   // 9,601 lines and 400 new ones: the buffer drops its oldest lines.
   for (let n = 0; n < 400; n += 1) FakeSse.last.emit("message", { time: at(6), stream: "stdout", text: "new" });
-  await act(() => vi.advanceTimersByTimeAsync(100));
-  await showBatch();
-
-  expect(result.current.lines).toHaveLength(9_000);
+  await waitFor(() => {
+    expect(result.current.lines).toHaveLength(9_000);
+  });
   expect(result.current.start).toBe("more");
   act(() => {
     result.current.loadOlder();
@@ -322,10 +308,7 @@ test("an error event as the first event of another container gives no old lines"
     expect(FakeSse.instances).toHaveLength(1);
   });
   send("old line");
-  await waitFor(() => {
-    expect(frames).toHaveLength(1);
-  });
-  runFrames();
+  await seeLines(result, ["old line"]);
 
   rerender({ name: "db" });
   await waitFor(() => {
@@ -386,10 +369,8 @@ test("after an error, retry continues after the newest line and keeps all lines"
   expect(FakeSse.last.url).toBe(`/api/containers/web/logs?tail=10000&since=${encodeURIComponent(at(5))}`);
   send("live", "stdout", at(5));
   send("new", "stdout", at(6));
-  await act(() => vi.advanceTimersByTimeAsync(50));
-  await showBatch();
 
-  expect(texts(result.current.lines)).toEqual(["live", "new"]);
+  await seeLines(result, ["live", "new"]);
 });
 
 test("after an error in a time window, retry reads the same window again", async () => {
@@ -400,19 +381,17 @@ test("after an error in a time window, retry reads the same window again", async
   });
   const { url } = FakeSse.last;
   send("a", "stdout", at(1));
-  await showBatch();
+  await seeLines(result, ["a"]);
 
   await stopAndRetry(result);
   expect(FakeSse.last.url).toBe(url);
   send("a", "stdout", at(1));
   send("b", "stdout", at(2));
-  await act(() => vi.advanceTimersByTimeAsync(50));
-  await showBatch();
 
-  expect(texts(result.current.lines)).toEqual(["a", "b"]);
+  await seeLines(result, ["a", "b"]);
 });
 
-test("an error keeps the lines that wait for their frame, and stays", async () => {
+test("an error keeps the lines that wait for their batch, and stays", async () => {
   const result = await openLive();
   expect(result.current.retry).toBeNull();
 
@@ -420,11 +399,10 @@ test("an error keeps the lines that wait for their frame, and stays", async () =
   act(() => {
     FakeSse.last.emit("error", "Docker is not connected");
   });
-  await waitFor(() => {
-    expect(texts(result.current.lines)).toEqual(["live", "last"]);
-  });
-  runFrames();
+  await seeLines(result, ["live", "last"]);
+  await act(() => vi.advanceTimersByTimeAsync(1000));
 
+  expect(texts(result.current.lines)).toEqual(["live", "last"]);
   expect(result.current.error).toBe("Docker is not connected");
 });
 
@@ -434,11 +412,7 @@ test("switching containers clears old lines before the new stream opens", async 
     expect(FakeSse.instances).toHaveLength(1);
   });
   send("old line");
-  await waitFor(() => {
-    expect(frames).toHaveLength(1);
-  });
-  runFrames();
-  expect(texts(result.current.lines)).toEqual(["old line"]);
+  await seeLines(result, ["old line"]);
 
   server.use(http.get("*/api/containers/db/logs", () => new HttpResponse(null, { status: 404 })));
   rerender({ name: "db" });
@@ -465,30 +439,19 @@ test("an HTTP 4xx error gives the stopped message and does not reconnect, while 
   expect(unauth.result.current.error).toBeNull();
 });
 
-test("unmount closes the stream and cancels a waiting frame", async () => {
-  const { unmount } = renderHook(() => useLogStream("web"));
+test("unmount closes the stream and stops a waiting batch", async () => {
+  const { result, unmount } = renderHook(() => useLogStream("web"));
   await waitFor(() => {
     expect(FakeSse.instances).toHaveLength(1);
   });
   const source = FakeSse.last;
   send("a");
-  await waitFor(() => {
-    expect(frames).toHaveLength(1);
-  });
+  await seeLines(result, ["a"]);
+  send("b");
+  await act(() => vi.advanceTimersByTimeAsync(50));
 
   unmount();
 
   expect(source.closed).toBe(true);
-  expect(cancelAnimationFrame).toHaveBeenCalledTimes(1);
-});
-
-test("unmount with no waiting frame cancels nothing", async () => {
-  const { unmount } = renderHook(() => useLogStream("web"));
-  await waitFor(() => {
-    expect(FakeSse.instances).toHaveLength(1);
-  });
-
-  unmount();
-
-  expect(cancelAnimationFrame).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
 });

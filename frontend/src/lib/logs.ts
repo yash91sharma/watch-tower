@@ -105,3 +105,23 @@ export function highlight(text: string, query: string): { text: string; match: b
   if (start < text.length || parts.length === 0) parts.push({ text: text.slice(start), match: false });
   return parts;
 }
+
+/** Count the records with an id above `id` in O(log N) because line ids always go up. */
+export function countAfter(groups: LogGroup[], id: number): number {
+  let low = 0;
+  let high = groups.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    const group = groups[mid];
+    if (group !== undefined && group.line.id <= id) low = mid + 1;
+    else high = mid;
+  }
+  return groups.length - low;
+}
+
+/** The closed part of a record that has the match: the stack trace, or the details (the original line). */
+export function hiddenMatch({ line, more }: LogGroup, query: string): "trace" | "details" | null {
+  if (more.some((part) => hasMatch(part.text, query))) return "trace";
+  if (hasMatch(line.message, query) || hasMatch(line.summary, query)) return null;
+  return hasMatch(line.text, query) ? "details" : null;
+}

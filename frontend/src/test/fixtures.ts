@@ -232,7 +232,7 @@ export function groupUsage(fields: Partial<GroupUsage> = {}): GroupUsage {
 }
 
 /** The current values of the Docker VM. */
-export function vmOut(fields: Partial<VmOut> = {}): VmOut {
+function vmOut(fields: Partial<VmOut> = {}): VmOut {
   return {
     cpu_percent: 25,
     cpu_label: "25% (2.8 cores)",

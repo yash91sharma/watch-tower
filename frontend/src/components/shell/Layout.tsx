@@ -13,7 +13,8 @@ import { MainNav } from "@/components/shell/MainNav";
 import { NotificationBell } from "@/components/shell/NotificationBell";
 import { Sidebar, useSidebar } from "@/components/shell/Sidebar";
 import { Button } from "@/components/ui/button";
-import { lockToLogin, markManualLogout, safeReturnPath, useSessionLock } from "@/lib/sessionLock";
+import { lockToLogin, markManualLogout, safeReturnPath } from "@/lib/session";
+import { useSessionLock } from "@/lib/sessionLock";
 import { version } from "../../../package.json";
 
 export function Layout() {
@@ -104,8 +105,7 @@ export function Layout() {
   );
 }
 
-// Opaque cover shown while the tab is hidden or verifying resume so app switchers capture no private data.
-/** Covers the page while the session locks, so that no data shows. */
+/** Covers the page while the tab is hidden or WT checks the session, so that an app switcher shows no data. */
 function PrivacyCover() {
   return (
     <div

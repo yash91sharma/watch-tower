@@ -2,9 +2,11 @@ import { expect, test } from "vitest";
 
 import {
   appendLines,
+  countAfter,
   countLevels,
   groupLines,
   hasMatch,
+  hiddenMatch,
   highlight,
   isAfter,
   LEVEL_GROUPS,
@@ -130,4 +132,27 @@ test.each([
   ["2026-01-01T00:00:02Z", "2026-01-01T00:00:02.5Z", false],
 ])("%s after %s is %s", (a, b, expected) => {
   expect(isAfter(a, b)).toBe(expected);
+});
+
+test("countAfter counts the records with a higher id", () => {
+  const groups = groupLines([line(-1), line(0), line(1), line(5)]);
+
+  expect(countAfter(groups, -2)).toBe(4);
+  expect(countAfter(groups, 1)).toBe(1);
+  expect(countAfter(groups, 5)).toBe(0);
+  expect(countAfter([], 0)).toBe(0);
+});
+
+test("hiddenMatch tells which closed part of a record has the match", () => {
+  const trace = logRecord({ text: "at main.py", continues: true });
+  const group = {
+    line: { ...logRecord({ text: "INFO started port=80", message: "started", summary: "port=80" }), id: 0 },
+    more: [{ ...trace, id: 1 }],
+  };
+
+  expect(hiddenMatch(group, "main.py")).toBe("trace");
+  expect(hiddenMatch(group, "started")).toBeNull();
+  expect(hiddenMatch(group, "port")).toBeNull();
+  expect(hiddenMatch(group, "INFO")).toBe("details");
+  expect(hiddenMatch(group, "other")).toBeNull();
 });

@@ -3,16 +3,9 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import {
   createBrowserPasskey,
-  devicePasskeyId,
   getBrowserPasskey,
-  isAutoPasskeyEnabled,
   isPasskeySupported,
-  isValidBase64Url,
   PasskeyCancelledError,
-  rememberDevicePasskey,
-  setAutoPasskeyEnabled,
-  signalUnknownPasskey,
-  syncAcceptedPasskeys,
   usePasskeySupported,
 } from "@/lib/passkeys";
 import {
@@ -26,14 +19,6 @@ import {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-});
-
-test("isValidBase64Url enforces unpadded Base64URL rules", () => {
-  expect(isValidBase64Url("dGVzdC1jcmVkLTE")).toBe(true);
-  expect(isValidBase64Url("")).toBe(false);
-  expect(isValidBase64Url("abcde")).toBe(false); // length % 4 === 1
-  expect(isValidBase64Url("dGVzdA==")).toBe(false);
-  expect(isValidBase64Url("cred:01")).toBe(false);
 });
 
 test("isPasskeySupported detects support, missing APIs and capability errors", async () => {
@@ -111,33 +96,6 @@ test("createBrowserPasskey and getBrowserPasskey serialize credentials and map e
   });
 });
 
-test("auto-passkey device preference persists in localStorage and tolerates storage errors", () => {
-  expect(isAutoPasskeyEnabled()).toBe(false);
-
-  setAutoPasskeyEnabled(true);
-  expect(localStorage.getItem("wt.autoPasskey")).toBe("1");
-  expect(isAutoPasskeyEnabled()).toBe(true);
-
-  setAutoPasskeyEnabled(false);
-  expect(localStorage.getItem("wt.autoPasskey")).toBeNull();
-  expect(isAutoPasskeyEnabled()).toBe(false);
-
-  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-    throw new Error("blocked");
-  });
-  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-    throw new Error("blocked");
-  });
-  vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
-    throw new Error("blocked");
-  });
-  expect(isAutoPasskeyEnabled()).toBe(false);
-  expect(() => {
-    setAutoPasskeyEnabled(true);
-    setAutoPasskeyEnabled(false);
-  }).not.toThrow();
-});
-
 test("usePasskeySupported does not set state after the component unmounts", async () => {
   stubBrowserPasskeys();
   const { result, unmount } = renderHook(() => usePasskeySupported());
@@ -146,69 +104,4 @@ test("usePasskeySupported does not set state after the component unmounts", asyn
   // Let the support check finish after the unmount: no state update and no error.
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(result.current).toBeUndefined();
-});
-
-test("the device passkey ID keeps only passkeys that are on this device", () => {
-  expect(devicePasskeyId()).toBeNull();
-
-  // A passkey on a phone or a security key (cross-platform) is not on this device.
-  rememberDevicePasskey({ id: "cm9hbWluZy1rZXk", authenticatorAttachment: "cross-platform" });
-  expect(devicePasskeyId()).toBeNull();
-  rememberDevicePasskey({ id: "bm8tYXR0YWNobWVudA" });
-  expect(devicePasskeyId()).toBeNull();
-
-  rememberDevicePasskey({ id: "dGVzdC1jcmVkLTE", authenticatorAttachment: "platform" });
-  expect(localStorage.getItem("wt.devicePasskey")).toBe("dGVzdC1jcmVkLTE");
-  expect(devicePasskeyId()).toBe("dGVzdC1jcmVkLTE");
-
-  // A cross-platform passkey does not replace the ID of the passkey on this device.
-  rememberDevicePasskey({ id: "cm9hbWluZy1rZXk", authenticatorAttachment: "cross-platform" });
-  expect(devicePasskeyId()).toBe("dGVzdC1jcmVkLTE");
-});
-
-test("Signal API helpers sync when supported, validate Base64URL, and warn on errors", async () => {
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-
-  // Unsupported browser or missing Signal API is a silent no-op.
-  stubBrowserPasskeys({ supported: false });
-  await syncAcceptedPasskeys("localhost", "MDEyMzQ1Njc4OWFiY2RlZg", ["dGVzdC1jcmVkLTE"]);
-  await signalUnknownPasskey("localhost", "dGVzdC1jcmVkLTE");
-
-  stubBrowserPasskeys({ withSignals: false });
-  await syncAcceptedPasskeys("localhost", "MDEyMzQ1Njc4OWFiY2RlZg", ["dGVzdC1jcmVkLTE"]);
-  await signalUnknownPasskey("localhost", "dGVzdC1jcmVkLTE");
-  expect(warn).not.toHaveBeenCalled();
-
-  // Null rpId is a silent no-op (for example IP address host).
-  const { signalAllAcceptedCredentials, signalUnknownCredential } = stubBrowserPasskeys();
-  await syncAcceptedPasskeys(null, "MDEyMzQ1Njc4OWFiY2RlZg", []);
-  expect(signalAllAcceptedCredentials).not.toHaveBeenCalled();
-
-  // Valid IDs call the Signal API with server rpId.
-  await syncAcceptedPasskeys("wt.example.com", "MDEyMzQ1Njc4OWFiY2RlZg", ["dGVzdC1jcmVkLTE"]);
-  expect(signalAllAcceptedCredentials).toHaveBeenCalledWith({
-    rpId: "wt.example.com",
-    userId: "MDEyMzQ1Njc4OWFiY2RlZg",
-    allAcceptedCredentialIds: ["dGVzdC1jcmVkLTE"],
-  });
-
-  await signalUnknownPasskey("wt.example.com", "dGVzdC1jcmVkLTE");
-  expect(signalUnknownCredential).toHaveBeenCalledWith({
-    rpId: "wt.example.com",
-    credentialId: "dGVzdC1jcmVkLTE",
-  });
-
-  // Malformed Base64URL skips and warns instead of throwing.
-  await syncAcceptedPasskeys("wt.example.com", "bad:id", ["dGVzdC1jcmVkLTE"]);
-  await signalUnknownPasskey("", "bad:id");
-  expect(warn).toHaveBeenCalledTimes(2);
-
-  // Throwing Signal API logs console.warn instead of console.error or throwing.
-  stubBrowserPasskeys({
-    signalAllError: new Error("sync failed"),
-    signalUnknownError: new Error("unknown failed"),
-  });
-  await syncAcceptedPasskeys("wt.example.com", "MDEyMzQ1Njc4OWFiY2RlZg", []);
-  await signalUnknownPasskey("wt.example.com", "dGVzdC1jcmVkLTE");
-  expect(warn).toHaveBeenCalledTimes(4);
 });

@@ -8,12 +8,13 @@ import { useState, type SubmitEvent } from "react";
 import { api, unwrap } from "@/api/client";
 import type { SetupBegin } from "@/api/types";
 import { AuthCard } from "@/components/shell/AuthCard";
+import { isTotpCode, TOTP_CODE_ERROR, TotpCodeField } from "@/components/shell/TotpCodeField";
 import { Button } from "@/components/ui/button";
-import { Field, isTotpCode, TOTP_CODE_ERROR, TotpCodeField } from "@/components/ui/Field";
+import { Field } from "@/components/ui/Field";
 import { FormError } from "@/components/ui/FormError";
 import { MutedText } from "@/components/ui/MutedText";
 import { usePageTitle } from "@/lib/pageTitle";
-import { saveLogin } from "@/lib/sessionLock";
+import { saveLogin } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 /** The result of step 1: the token (step 2 sends it again) and the new TOTP key. */

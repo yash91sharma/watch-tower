@@ -4,7 +4,7 @@ import { render } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 
 import { onUnauthorized } from "@/api/client";
-import { lockToLogin, safeReturnPath } from "@/lib/sessionLock";
+import { lockToLogin, safeReturnPath } from "@/lib/session";
 import { routes } from "@/routes";
 
 // Same 401 handler as in App.tsx.

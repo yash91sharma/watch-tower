@@ -146,3 +146,25 @@ test("connectSse handles network errors, CRLF lines, no-space fields and trailin
     expect(readErr).toHaveBeenCalledWith(null);
   });
 });
+
+test("an event that the caller cannot read ends the connection, so that it does not stay open", async () => {
+  let signal: AbortSignal | undefined;
+  server.use(
+    http.get("*/api/stream", ({ request }) => {
+      signal = request.signal;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("data: not JSON\n\n"));
+        },
+      });
+      return new HttpResponse(body, { headers: { "Content-Type": "text/event-stream" } });
+    }),
+  );
+  const errored = vi.fn();
+  connectSse("/api/stream", { onEvent: (_, data) => void JSON.parse(data), onError: errored });
+
+  await vi.waitFor(() => {
+    expect(errored).toHaveBeenCalledWith(null);
+  });
+  expect(signal?.aborted).toBe(true);
+});

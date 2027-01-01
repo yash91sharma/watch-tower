@@ -10,7 +10,7 @@ import { type LogGroup, matchingGroups } from "@/lib/logs";
 // A keyboard with composition (for example Japanese) can send Enter right after the composition ends.
 const COMPOSITION_END_MS = 50;
 
-export type LogSearchState = ReturnType<typeof useLogSearch>;
+type LogSearchState = ReturnType<typeof useLogSearch>;
 
 /**
  * The records with the query, and the current match. `newestFirst` (the live log): a search starts

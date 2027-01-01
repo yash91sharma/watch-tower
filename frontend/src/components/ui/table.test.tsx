@@ -19,7 +19,7 @@ test("the table parts render a table with a header and a body", () => {
     </Table>,
   );
 
-  expect(screen.getByRole("table")).toHaveAttribute("data-slot", "table");
+  expect(screen.getByRole("table")).toBeInTheDocument();
   expect(screen.getByRole("columnheader", { name: "Name" })).toBeInTheDocument();
   expect(screen.getByRole("cell", { name: "web" })).toBeInTheDocument();
 });

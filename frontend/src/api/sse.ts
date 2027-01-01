@@ -3,7 +3,7 @@
 import { triggerUnauthorized } from "@/api/client";
 import { authHeaders } from "@/api/tabToken";
 
-export interface SseOptions {
+interface SseOptions {
   onOpen?: () => void;
   onEvent: (event: string, data: string) => void;
   onError?: (status: number | null) => void;
@@ -92,11 +92,11 @@ export function connectSse(url: string, options: SseOptions): SseConnection {
       parser.push(decoder.decode());
       parser.end();
     } catch {
-      // The connection dropped. The caller connects again.
-    } finally {
-      reader.releaseLock();
+      // The connection dropped, or the caller cannot read an event. The caller connects again.
     }
     reportLost();
+    // Close a connection that is still open after an event that the caller cannot read.
+    controller.abort();
   }
 
   void run();

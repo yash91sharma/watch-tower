@@ -5,7 +5,7 @@ import { Navigate, useLocation } from "react-router";
 
 import { authStateQuery } from "@/api/queries";
 import { PageLoading } from "@/components/ui/PageLoading";
-import { isManualLogout, readLoginState, safeReturnPath } from "@/lib/sessionLock";
+import { isManualLogout, readLoginState, safeReturnPath } from "@/lib/session";
 
 type Area = "setup" | "login" | "app";
 

@@ -61,6 +61,32 @@ test("a container event refetches the containers", async () => {
   });
 });
 
+test("many events in a short time refetch the containers one time", async () => {
+  const { fetches } = await renderStream();
+
+  act(() => {
+    for (let n = 0; n < 30; n += 1) FakeSse.last.emit("container", { name: `app-${String(n)}` });
+  });
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+
+  expect(fetches).toEqual({ containers: 2, checks: 1, settings: 1 });
+});
+
+test("an unmount stops a refetch that waits", async () => {
+  const { unmount } = await renderStream();
+  const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+  act(() => {
+    FakeSse.last.emit("container", { name: "web" });
+  });
+  await act(() => vi.advanceTimersByTimeAsync(50));
+
+  unmount();
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+
+  expect(invalidate).not.toHaveBeenCalled();
+  invalidate.mockRestore();
+});
+
 test("a check event refetches the check status and the containers", async () => {
   const { fetches } = await renderStream();
 

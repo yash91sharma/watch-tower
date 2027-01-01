@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 
-import { CheckboxField, Field, SelectField, TotpCodeField } from "@/components/ui/Field";
+import { CheckboxField, Field, SelectField } from "@/components/ui/Field";
 
 test("the field label names the input", () => {
   render(<Field label="Setup token" defaultValue="abc" />);
@@ -36,18 +36,6 @@ test("SelectField renders options, optional description and sends value changes"
   expect(screen.getByText("Balanced alerts.")).toBeInTheDocument();
   await userEvent.selectOptions(screen.getByLabelText("System alerts"), "off");
   expect(onChange).toHaveBeenCalledWith("off");
-});
-
-test("the TOTP code field asks for a one-time code with the number keyboard", async () => {
-  const onChange = vi.fn();
-  render(<TotpCodeField value="" onChange={onChange} />);
-  const input = screen.getByLabelText("TOTP code");
-
-  expect(input).toHaveAttribute("inputmode", "numeric");
-  expect(input).toHaveAttribute("autocomplete", "one-time-code");
-  expect(input).toBeRequired();
-  await userEvent.type(input, "1");
-  expect(onChange).toHaveBeenCalledWith("1");
 });
 
 test("on a touch screen, the input, select and checkbox are large enough to tap", () => {

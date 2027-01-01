@@ -32,7 +32,7 @@ export async function downloadFile(url: string, fallbackName: string): Promise<v
 }
 
 /** The state of one download button: `start` it, show `pending` and `error`. */
-export interface Download {
+interface Download {
   start: () => void;
   pending: boolean;
   error: Error | null;

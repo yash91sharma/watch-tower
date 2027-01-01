@@ -1,6 +1,6 @@
 // Live updates from GET /api/stream. The events only name what changed, so the hook
 // refetches the matching queries. It also gives the WT and Docker connection state.
-import { type QueryKey, useQueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import {
@@ -15,6 +15,8 @@ import { connectSse, type SseConnection } from "@/api/sse";
 import type { DockerEvent, MetricsEvent } from "@/api/types";
 
 const RETRY_MS = 3000;
+// Docker sends many events when a Compose project starts. The events of this time give 1 refetch.
+const REFETCH_DELAY_MS = 200;
 
 /** The keys of the queries that an event makes old. */
 function changedKeys(event: string, data: string): QueryKey[] {
@@ -46,6 +48,15 @@ export function useEventStream(): { wt: boolean; docker: boolean } {
     let retry: ReturnType<typeof setTimeout> | undefined;
     let lost = false;
     let stopped = false;
+    // The queries to refetch, by the hash of their key.
+    const changed = new Map<string, QueryKey>();
+    let refetch: ReturnType<typeof setTimeout> | undefined;
+
+    function refetchChanged() {
+      refetch = undefined;
+      for (const queryKey of changed.values()) void queryClient.invalidateQueries({ queryKey });
+      changed.clear();
+    }
 
     function disconnect() {
       clearTimeout(retry);
@@ -66,7 +77,8 @@ export function useEventStream(): { wt: boolean; docker: boolean } {
         },
         onEvent: (event, data) => {
           if (event === "docker") setDocker((JSON.parse(data) as DockerEvent).connected);
-          for (const queryKey of changedKeys(event, data)) void queryClient.invalidateQueries({ queryKey });
+          for (const queryKey of changedKeys(event, data)) changed.set(hashKey(queryKey), queryKey);
+          if (changed.size > 0) refetch ??= setTimeout(refetchChanged, REFETCH_DELAY_MS);
         },
         onError: (status) => {
           conn = null;
@@ -92,6 +104,7 @@ export function useEventStream(): { wt: boolean; docker: boolean } {
     connect();
     return () => {
       stopped = true;
+      clearTimeout(refetch);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       disconnect();
     };
