@@ -80,6 +80,11 @@ class EventKind(StrEnum):
     CRASH_RECOVERED = "crash_recovered"
     # The kernel killed a process of the container. The container can continue to run.
     OUT_OF_MEMORY = "out_of_memory"
+    # The container ran before WT started, and it does not run some minutes after.
+    NOT_STARTED = "not_started"
+    # A crash, and Docker started the container again. Then the alert for many of them.
+    CRASH_RESTARTED = "crash_restarted"
+    CRASHED_OFTEN = "crashed_often"
     # The container runs a new image. The detail has the versions (for example 1.8.2 → 1.9.0).
     VERSION_CHANGED = "version_changed"
 
@@ -177,6 +182,9 @@ class Container(SQLModel, table=True):
     uptime_failures: int | None = None
     crash_alert: bool | None = None
     crash_wait_minutes: int | None = None
+    # True if the container ran when WT looked last. When WT starts, it finds the containers
+    # that ran before and do not run now. None: WT did not see it run yet.
+    was_running: bool | None = None
     # The image id that WT saw last: a new id is a new version (the update check).
     image_id: str | None = None
     # Traffic and log alerts. None: the Settings preset. A number replaces the limit of

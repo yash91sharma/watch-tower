@@ -7,6 +7,7 @@ from datetime import timedelta
 
 import pytest
 from sqlalchemy import Engine
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, col, select
 
 from tests.factories import make_info
@@ -16,8 +17,15 @@ from wt.clock import FakeClock
 from wt.config import Settings, save_settings
 from wt.db import LOCAL_HOST_ID
 from wt.db.models import Container, Event, EventKind
-from wt.docker.types import DockerEvent
-from wt.health.monitor import OOM_DETAIL, TICK_SECONDS, HealthMonitor, run_health
+from wt.docker.types import DockerEvent, EventAction
+from wt.health.monitor import (
+    CRASHED_OFTEN_DETAIL,
+    NOT_STARTED_DETAIL,
+    OOM_DETAIL,
+    TICK_SECONDS,
+    HealthMonitor,
+    run_health,
+)
 from wt.health.state import OOM_QUIET
 from wt.health.uptime import (
     DOWN_INTERVAL,
@@ -412,7 +420,12 @@ async def test_an_oom_with_a_fast_restart_gives_one_alert_at_once(
         await wait_until(lambda: len(changes.calls) > 0)
 
     assert changes.calls == [("web", EventKind.OUT_OF_MEMORY, OOM_DETAIL)]
-    assert event_rows(db_engine) == [("web", EventKind.OUT_OF_MEMORY)]
+    # WT also saves each crash, for the count of the day.
+    assert event_rows(db_engine) == [
+        ("web", EventKind.OUT_OF_MEMORY),
+        ("web", EventKind.CRASH_RESTARTED),
+        ("web", EventKind.CRASH_RESTARTED),
+    ]
 
 
 async def test_an_oom_of_a_child_process_gives_an_alert(
@@ -717,3 +730,327 @@ async def test_a_change_that_wt_cannot_save_is_still_sent(
         await wait_until(lambda: bool(sent))
 
     assert sent == [("web", EventKind.BECAME_UNHEALTHY)]
+
+
+# Containers that did not start again with WT (for example after a server restart).
+
+Change = tuple[str, EventKind, str | None]
+
+
+def sync_with(monitor: HealthMonitor, **states: str) -> None:
+    """A sync with these containers: name=state."""
+    monitor.on_sync(
+        [make_info(name, docker_id=name, state=state) for name, state in states.items()]
+    )
+
+
+async def ticks(
+    monitor: HealthMonitor, clock: FakeClock, minutes: float
+) -> list[Change]:
+    """Tick for this time, as the worker does. Give the changes that WT sends."""
+    changes: list[Change] = []
+    for _ in range(int(minutes * 60 / TICK_SECONDS)):
+        clock.advance(TICK_SECONDS)
+        await monitor.tick()
+    changes += queued(monitor)
+    return changes
+
+
+def queued(monitor: HealthMonitor) -> list[Change]:
+    outbox = monitor._outbox  # pyright: ignore[reportPrivateUsage]
+    return [outbox.get_nowait() for _ in range(outbox.qsize())]
+
+
+def new_monitor(engine: Engine, settings: Settings | None = None) -> HealthMonitor:
+    async def on_change(name: str, kind: EventKind, detail: str | None) -> None:
+        raise AssertionError("The test reads the queue")
+
+    return HealthMonitor(engine, settings or Settings(), on_change=on_change)
+
+
+async def stop_by_hand(monitor: HealthMonitor, clock: FakeClock, name: str) -> None:
+    steps: list[tuple[EventAction, int | None]] = [
+        ("kill", None),
+        ("die", 0),
+        ("stop", None),
+    ]
+    for action, code in steps:
+        await monitor.on_event(
+            DockerEvent(action, name, name, clock.now(), None, exit_code=code)
+        )
+
+
+async def run_before(
+    engine: Engine, clock: FakeClock, *names: str, settings: Settings | None = None
+) -> HealthMonitor:
+    """WT ran for some time with these running containers. Its monitor."""
+    for name in names:
+        add_container(engine, name)
+    monitor = new_monitor(engine, settings)
+    sync_with(monitor, **dict.fromkeys(names, "running"))
+    assert await ticks(monitor, clock, 1) == []
+    return monitor
+
+
+async def test_containers_that_did_not_start_give_one_message(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    await run_before(db_engine, clock, "db", "git", "web")
+    clock.advance(60)
+
+    after = new_monitor(db_engine)
+    sync_with(after, web="running", git="exited", db="exited")
+
+    assert await ticks(after, clock, 4.5) == []
+    assert await ticks(after, clock, 0.5) == [
+        ("db, git", EventKind.NOT_STARTED, NOT_STARTED_DETAIL)
+    ]
+    assert event_rows(db_engine) == [
+        ("db", EventKind.NOT_STARTED),
+        ("git", EventKind.NOT_STARTED),
+    ]
+    assert await ticks(after, clock, 30) == []
+
+
+async def test_the_next_wt_start_does_not_send_the_message_again(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    await run_before(db_engine, clock, "git")
+    second = new_monitor(db_engine)
+    sync_with(second, git="exited")
+    assert len(await ticks(second, clock, 10)) == 1
+
+    third = new_monitor(db_engine)
+    sync_with(third, git="exited")
+
+    assert await ticks(third, clock, 10) == []
+
+
+async def test_docker_stops_all_containers_some_seconds_before_wt(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    # A server restart: the events are the same as the events of a manual stop.
+    before = await run_before(db_engine, clock, "git")
+    await stop_by_hand(before, clock, "git")
+    await ticks(before, clock, 0.5)
+
+    after = new_monitor(db_engine)
+    sync_with(after, git="exited")
+
+    assert await ticks(after, clock, 5) == [
+        ("git", EventKind.NOT_STARTED, NOT_STARTED_DETAIL)
+    ]
+
+
+async def test_a_container_that_the_admin_stopped_gives_no_message(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    before = await run_before(db_engine, clock, "git")
+    await stop_by_hand(before, clock, "git")
+    await ticks(before, clock, 3)
+
+    after = new_monitor(db_engine)
+    sync_with(after, git="exited")
+
+    assert await ticks(after, clock, 10) == []
+
+
+async def test_a_container_that_starts_late_gives_no_message(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    await run_before(db_engine, clock, "git")
+    after = new_monitor(db_engine)
+    sync_with(after, git="created")
+    await ticks(after, clock, 2)
+    await after.on_event(DockerEvent("start", "git", "git", clock.now(), None))
+
+    # The admin stops it then. This is no start problem.
+    await stop_by_hand(after, clock, "git")
+
+    assert await ticks(after, clock, 10) == []
+
+
+async def test_a_container_that_the_admin_removes_gives_no_message(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    await run_before(db_engine, clock, "git")
+    after = new_monitor(db_engine)
+    sync_with(after, git="exited")
+    await after.on_event(DockerEvent("destroy", "git", "git", clock.now(), None))
+
+    assert await ticks(after, clock, 10) == []
+
+
+async def test_a_container_that_wt_did_not_see_run_gives_no_message(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    add_container(db_engine, "git")
+    monitor = new_monitor(db_engine)
+    sync_with(monitor, git="exited")
+
+    assert await ticks(monitor, clock, 10) == []
+
+
+async def test_the_crash_alert_switch_also_stops_the_start_message(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    await run_before(db_engine, clock, "git")
+    after = new_monitor(db_engine, Settings(crash_alert=False))
+    sync_with(after, git="exited")
+
+    assert await ticks(after, clock, 10) == []
+
+
+async def test_wt_restarts_before_the_crash_alert(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    before = await run_before(db_engine, clock, "git")
+    await before.on_event(
+        DockerEvent("die", "git", "git", clock.now(), None, exit_code=1)
+    )
+    # Longer than the 2 minutes of a manual stop, shorter than the crash wait.
+    assert await ticks(before, clock, 4) == []
+
+    after = new_monitor(db_engine)
+    sync_with(after, git="exited")
+
+    assert await ticks(after, clock, 5) == [
+        ("git", EventKind.NOT_STARTED, NOT_STARTED_DETAIL)
+    ]
+
+
+async def test_wt_restarts_after_the_crash_alert(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    before = await run_before(db_engine, clock, "git")
+    await before.on_event(
+        DockerEvent("die", "git", "git", clock.now(), None, exit_code=1)
+    )
+    assert len(await ticks(before, clock, 8)) == 1
+
+    after = new_monitor(db_engine)
+    sync_with(after, git="exited")
+
+    assert await ticks(after, clock, 10) == []
+
+
+async def test_a_new_docker_connection_is_no_wt_start(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor = await run_before(db_engine, clock, "git")
+    sync_with(monitor, git="exited")
+
+    assert await ticks(monitor, clock, 10) == []
+
+
+async def test_a_run_state_that_wt_cannot_save_does_not_stop_the_tick(
+    db_engine: Engine,
+    clock: FakeClock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def full(*_: object) -> None:
+        raise OperationalError("UPDATE", {}, Exception("disk is full"))
+
+    monkeypatch.setattr("wt.health.monitor.save_running", full)
+
+    await run_before(db_engine, clock, "git")
+
+    assert "Cannot save which containers run" in caplog.text
+
+
+# Many crashes in a day, with a restart by Docker after each one.
+
+
+async def crash_and_restart(
+    monitor: HealthMonitor, clock: FakeClock, times: int, minutes: float
+) -> list[Change]:
+    """A crash each `minutes`. Docker starts the container again at once."""
+    for _ in range(times):
+        await crash(monitor, clock)
+        clock.advance(1)
+        await monitor.on_event(DockerEvent("start", "id-1", "web", clock.now(), None))
+        clock.advance(minutes * 60 - 1)
+        await monitor.tick()
+    return queued(monitor)
+
+
+OFTEN = ("web", EventKind.CRASHED_OFTEN, CRASHED_OFTEN_DETAIL)
+
+
+async def test_five_crashes_in_a_day_give_one_message(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    add_container(db_engine)
+    monitor = new_monitor(db_engine)
+
+    assert await crash_and_restart(monitor, clock, 4, 60) == []
+    assert await crash_and_restart(monitor, clock, 1, 60) == [OFTEN]
+    assert event_rows(db_engine) == [
+        *[("web", EventKind.CRASH_RESTARTED)] * 5,
+        ("web", EventKind.CRASHED_OFTEN),
+    ]
+
+
+async def test_a_crash_each_six_minutes_gives_one_message_a_day(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    add_container(db_engine)
+    monitor = new_monitor(db_engine)
+
+    assert await crash_and_restart(monitor, clock, 240, 6) == [OFTEN]
+    assert await crash_and_restart(monitor, clock, 240, 6) == [OFTEN]
+    # WT saves only the crashes up to the message.
+    assert len(event_rows(db_engine)) == 2 * 6
+
+
+async def test_four_crashes_a_day_give_no_message(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    add_container(db_engine)
+
+    assert await crash_and_restart(new_monitor(db_engine), clock, 12, 6 * 60) == []
+
+
+async def test_a_wt_restart_keeps_the_crash_count(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    add_container(db_engine)
+    await crash_and_restart(new_monitor(db_engine), clock, 3, 60)
+
+    assert await crash_and_restart(new_monitor(db_engine), clock, 2, 60) == [OFTEN]
+
+
+async def test_the_crash_alert_switch_also_stops_the_count(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    add_container(db_engine)
+    monitor = new_monitor(db_engine, Settings(crash_alert=False))
+
+    assert await crash_and_restart(monitor, clock, 6, 60) == []
+    assert event_rows(db_engine) == []
+
+
+async def test_a_crash_of_a_container_with_no_row_is_not_counted(
+    db_engine: Engine, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The row goes between the two reads.
+    async def on(self: HealthMonitor, name: str) -> bool:
+        return True
+
+    monkeypatch.setattr(HealthMonitor, "_crash_alert_on", on)
+
+    assert await crash_and_restart(new_monitor(db_engine), clock, 6, 60) == []
+
+
+async def test_a_crash_that_wt_cannot_save_is_logged(
+    db_engine: Engine,
+    clock: FakeClock,
+    request: pytest.FixtureRequest,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    add_container(db_engine)
+    request.getfixturevalue("full_disk")
+
+    assert await crash_and_restart(new_monitor(db_engine), clock, 5, 60) == []
+    assert "Cannot save the crash of web" in caplog.text

@@ -24,6 +24,8 @@ MIN_SIGMA_CORES = 0.05
 MIN_SIGMA_MEMORY = 1.0
 
 DISK_CRITICAL_PERCENT = 90.0
+# An open disk alert sends one more message when the disk reaches each of these levels.
+DISK_LEVELS = (DISK_CRITICAL_PERCENT, 95.0)
 SWAP_CRITICAL_PERCENT = 80.0
 ANOMALY_RECOVERY_FACTOR = 0.5
 # Container CPU with no baseline yet: alert only at this many times the cores limit.
@@ -265,6 +267,23 @@ def eval_vm_disk(points: Sequence[VmPoint], rules: PresetRules) -> SignalEval:
             recovered=False,
         )
     return SignalEval(triggered=None, recovered=latest < rules.vm_disk_recover)
+
+
+def disk_level_reached(points: Sequence[VmPoint], rules: PresetRules) -> bool:
+    """True if the newest value is the first one at or above a level of `DISK_LEVELS` since
+    the disk was last below the recovery limit.
+    """
+    latest = points[-1].disk_percent if points else None
+    if latest is None:
+        return False
+    peak = 0.0
+    for point in reversed(points[:-1]):
+        if point.disk_percent is None:
+            continue
+        if point.disk_percent < rules.vm_disk_recover:
+            break
+        peak = max(peak, point.disk_percent)
+    return any(peak < level <= latest for level in DISK_LEVELS)
 
 
 def _eval_threshold(

@@ -5067,6 +5067,9 @@
           "crashed",
           "crash_recovered",
           "out_of_memory",
+          "not_started",
+          "crash_restarted",
+          "crashed_often",
           "version_changed"
         ],
         "title": "EventKind",

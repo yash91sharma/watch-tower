@@ -102,6 +102,8 @@ async def test_unhealthy_and_restart_loop_give_the_changes(
     assert kinds == [
         ("wt_test_unhealthy", EventKind.BECAME_UNHEALTHY),
         ("wt_test_unhealthy", EventKind.RECOVERED_HEALTH),
+        ("wt_test_restart", EventKind.CRASH_RESTARTED),
+        ("wt_test_restart", EventKind.CRASH_RESTARTED),
         ("wt_test_restart", EventKind.RESTART_LOOP),
         ("wt_test_restart", EventKind.RECOVERED_LOOP),
     ]
@@ -148,6 +150,8 @@ async def test_an_oom_kill_gives_one_alert_with_no_crash(
         await asyncio.gather(task, return_exceptions=True)
 
     assert restart_count() - before == restarts
+    # WT counts the stop of the app as a crash, but sends only the out-of-memory alert.
     assert [(row_name, kind) for row_name, kind, _ in rows(db_engine)] == [
-        (name, EventKind.OUT_OF_MEMORY)
+        (name, EventKind.OUT_OF_MEMORY),
+        *[(name, EventKind.CRASH_RESTARTED)] * restarts,
     ]

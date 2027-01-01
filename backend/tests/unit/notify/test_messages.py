@@ -13,6 +13,7 @@ from wt.notify.messages import (
     crash_detail,
     digest_message,
     health_message,
+    join_names,
     push_test_message,
     update_message,
 )
@@ -87,6 +88,8 @@ def test_digest_with_no_critical_update() -> None:
         (EventKind.CRASHED, "web crashed", "high"),
         (EventKind.CRASH_RECOVERED, "web runs again", "default"),
         (EventKind.OUT_OF_MEMORY, "web ran out of memory", "high"),
+        (EventKind.NOT_STARTED, "web did not start", "high"),
+        (EventKind.CRASHED_OFTEN, "web crashes often", "high"),
     ],
 )
 def test_health_messages(kind: EventKind, title: str, priority: Priority) -> None:
@@ -109,6 +112,28 @@ def test_a_health_message_with_a_detail_has_it_as_the_body() -> None:
         path="/containers/web",
         priority="high",
     )
+
+
+def test_a_health_message_of_two_containers_has_their_names() -> None:
+    message = health_message(
+        join_names(["forgejo", "immich-ml"]), EventKind.NOT_STARTED, "Detail."
+    )
+
+    assert message == Message(
+        title="2 containers did not start: forgejo, immich-ml",
+        body="Detail.",
+        path="/apps",
+        priority="high",
+    )
+
+
+def test_a_health_message_of_many_containers_has_a_short_title() -> None:
+    names = [f"container-{number}" for number in range(30)]
+
+    message = health_message(join_names(names), EventKind.NOT_STARTED)
+
+    assert message.title.startswith("30 containers did not start: container-0, ")
+    assert len(message.title) == 120
 
 
 @pytest.mark.parametrize(

@@ -139,6 +139,27 @@ def save_alert(engine: Engine, row: ResourceAlert) -> int:
         return alert_id
 
 
+def raise_alert(engine: Engine, alert_id: int, row: ResourceAlert) -> int:
+    """An open alert became worse: it gets the severity and the texts of `row`. Its start
+    time stays. Gives its id.
+    """
+    with Session(engine) as session:
+        session.exec(
+            update(ResourceAlert)
+            .where(col(ResourceAlert.id) == alert_id)
+            .values(
+                severity=row.severity,
+                title=row.title,
+                message=row.message,
+                detail=row.detail,
+                llm_used=False,
+                notified_at=None,
+            )
+        )
+        session.commit()
+    return alert_id
+
+
 def mark_alerts_notified(
     engine: Engine, alert_ids: Sequence[int], now: datetime
 ) -> None:

@@ -1,5 +1,6 @@
 """Notification texts and input validation (pure). Messages carry a relative WT path."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
@@ -29,6 +30,8 @@ _HEALTH_TITLES = {
     EventKind.CRASHED: "{name} crashed",
     EventKind.CRASH_RECOVERED: "{name} runs again",
     EventKind.OUT_OF_MEMORY: "{name} ran out of memory",
+    EventKind.NOT_STARTED: "{name} did not start",
+    EventKind.CRASHED_OFTEN: "{name} crashes often",
 }
 _PROBLEMS = {
     EventKind.BECAME_UNHEALTHY,
@@ -36,7 +39,12 @@ _PROBLEMS = {
     EventKind.DOWN,
     EventKind.CRASHED,
     EventKind.OUT_OF_MEMORY,
+    EventKind.NOT_STARTED,
+    EventKind.CRASHED_OFTEN,
 }
+# Docker does not allow it in a container name.
+_NAME_SEPARATOR = ", "
+_MAX_TITLE = 120
 
 
 def push_path(value: str) -> str:
@@ -129,13 +137,32 @@ def digest_message(updates: list[UpdateInfo]) -> Message:
     )
 
 
+def join_names(names: Sequence[str]) -> str:
+    """The name of one health change of more than one container: "forgejo, immich-ml"."""
+    return _NAME_SEPARATOR.join(names)
+
+
+def split_names(name: str) -> list[str]:
+    """The container names of a health change (see `join_names`)."""
+    return name.split(_NAME_SEPARATOR)
+
+
 def health_message(name: str, kind: EventKind, detail: str | None = None) -> Message:
-    """A health change. The body is the detail (for example the HTTP error), else the title."""
-    text = _HEALTH_TITLES[kind].format(name=name)
+    """A health change. The body is the detail (for example the HTTP error), else the title.
+
+    More than one container (see `join_names`): the title has their number and names, and
+    the message opens the Apps page.
+    """
+    count = len(split_names(name))
+    if count == 1:
+        text, path = _HEALTH_TITLES[kind].format(name=name), container_path(name)
+    else:
+        text = _HEALTH_TITLES[kind].format(name=f"{count} containers") + f": {name}"
+        path = "/apps"
     return Message(
-        title=text,
+        title=_short(text, _MAX_TITLE),
         body=_short(detail or text),
-        path=container_path(name),
+        path=path,
         priority="high" if kind in _PROBLEMS else "default",
     )
 
@@ -184,5 +211,5 @@ def _updates_message(
     )
 
 
-def _short(text: str) -> str:
-    return text if len(text) <= MAX_BODY else text[: MAX_BODY - 3] + "..."
+def _short(text: str, limit: int = MAX_BODY) -> str:
+    return text if len(text) <= limit else text[: limit - 3] + "..."

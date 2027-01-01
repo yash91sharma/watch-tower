@@ -81,5 +81,9 @@ test("an out-of-memory kill sends one message, also when Docker starts the conta
   expect((await titles()).slice(before)).toEqual(["wt_test_e2e_restart ran out of memory"]);
   await page.goto("/containers/wt_test_e2e_restart");
   const events = page.getByRole("region", { name: "Events (last 30 days)" });
-  await expect(events.getByRole("listitem").first()).toHaveText(/Out of memory$/);
+  // WT also saves the 2 stops as crashes (newest first), with no message.
+  const items = events.getByRole("listitem");
+  await expect(items.nth(0)).toHaveText(/Crashed and started again$/);
+  await expect(items.nth(1)).toHaveText(/Crashed and started again$/);
+  await expect(items.nth(2)).toHaveText(/Out of memory$/);
 });

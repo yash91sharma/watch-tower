@@ -9,7 +9,7 @@ import pytest
 import respx
 from fakes.push.crypto import make_subscriber
 from sqlalchemy import Engine
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from tests.factories import make_info
 from tests.fake_docker import FakeDocker
@@ -26,6 +26,7 @@ from wt.db.models import (
     MetricTier,
     Notification,
     NotificationKind,
+    NotificationPriority,
     ResourceAlert,
     Severity,
     VmSample,
@@ -369,3 +370,43 @@ async def test_monitor_runs_llm_triage_with_container_logs(
     with Session(db_engine) as session:
         [note] = session.exec(select(Notification)).all()
     assert note.body == "immich_ml uses 75% CPU for clip inference."
+
+
+async def test_a_full_disk_gives_a_message_at_each_level(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    inventory = Inventory(db_engine)
+    fake_docker = FakeDocker()
+    fake_docker.add(make_info("wt", "wt:1.0", project="wt"))
+    await inventory.sync_all(fake_docker)
+    monitor = AlertMonitor(
+        db_engine,
+        ENV,
+        PushQueue(db_engine, ENV),
+        inventory,
+        Bus(),
+        lambda: fake_docker,
+        Settings(),
+    )
+    started = clock.now()
+
+    for percent in (84, 86, 88, 91, 93, 89, 92, 95, 99):
+        clock.advance(60)
+        add_vm_samples(db_engine, clock, 1, disk_used=percent * GIB)
+        await monitor.evaluate(cores=8)
+
+    with Session(db_engine) as session:
+        messages = session.exec(select(Notification).order_by(col(Notification.id)))
+        sent = [(item.body.split(".")[0], item.priority) for item in messages]
+        alerts = session.exec(select(ResourceAlert)).all()
+    assert sent == [
+        ("VM disk is 86% full", NotificationPriority.DEFAULT),
+        ("VM disk is 91% full", NotificationPriority.HIGH),
+        ("VM disk is 95% full", NotificationPriority.HIGH),
+    ]
+    # One alert: the newest text, and the time of the first one.
+    assert [(row.severity, row.detail) for row in alerts] == [
+        (Severity.CRITICAL, "VM disk is 95% full (limit 85%).")
+    ]
+    assert alerts[0].resolved_at is None
+    assert alerts[0].started_at == started + timedelta(minutes=2)

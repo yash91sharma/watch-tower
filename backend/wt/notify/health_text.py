@@ -17,6 +17,7 @@ from sqlmodel import Session, col, select
 
 from wt import clock
 from wt.alerts.triage import (
+    MAX_LOG_CONTAINERS,
     HealthFacts,
     fetch_container_logs,
     health_summary,
@@ -27,7 +28,7 @@ from wt.db.models import ContainerSample, Event, EventKind, LogSample, MetricTie
 from wt.docker.types import DockerApi
 from wt.llm.client import llm_target
 from wt.logs.counts import Counts, sample_counts
-from wt.notify.messages import health_message
+from wt.notify.messages import health_message, split_names
 
 _COUNTS_AGE = timedelta(minutes=10)
 _VERSION_AGE = timedelta(hours=1)
@@ -124,6 +125,20 @@ def _last_event(session: Session, container_id: int, kind: EventKind) -> Event |
     ).first()
 
 
+async def _logs(
+    docker_factory: Callable[[], DockerApi], name: str, now: datetime
+) -> list[str]:
+    """The last log lines. With more than one container, each line has its container."""
+    names = split_names(name)
+    if len(names) == 1:
+        return await fetch_container_logs(docker_factory, name, now)
+    return [
+        f"{item}: {line}"
+        for item in names[:MAX_LOG_CONTAINERS]
+        for line in await fetch_container_logs(docker_factory, item, now)
+    ]
+
+
 async def health_facts(
     engine: Engine,
     name: str,
@@ -136,7 +151,7 @@ async def health_facts(
     return HealthFacts(
         title=health_message(name, kind).title,
         detail=detail,
-        logs=await fetch_container_logs(docker_factory, name, now),
+        logs=await _logs(docker_factory, name, now),
         counts=facts.counts,
         memory=facts.memory,
         version=facts.version,

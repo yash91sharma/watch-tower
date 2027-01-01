@@ -89,6 +89,7 @@ MarkerKind = Literal[
 _EVENT_MARKERS: dict[EventKind, MarkerKind] = {
     EventKind.VERSION_CHANGED: "update",
     EventKind.CRASHED: "crash",
+    EventKind.CRASH_RESTARTED: "crash",
     EventKind.OUT_OF_MEMORY: "out_of_memory",
     EventKind.DOWN: "down",
     EventKind.RESTART_LOOP: "restart_loop",

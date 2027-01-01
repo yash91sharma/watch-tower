@@ -7,9 +7,11 @@ from hypothesis import strategies as st
 from wt.alerts.detect import (
     BASELINE_EXCLUDE_MINUTES,
     BASELINE_MIN_SAMPLES,
+    GAP_POINT,
     SignalFinding,
     VmPoint,
     alert_key,
+    disk_level_reached,
     eval_container_cpu,
     eval_container_memory,
     eval_vm_cpu,
@@ -188,6 +190,34 @@ def test_vm_disk_normal_critical_and_recovery() -> None:
 
     assert eval_vm_disk([_vm(disk=82.0)], MED).recovered is False
     assert eval_vm_disk([_vm(disk=79.0)], MED).recovered is True
+
+
+@pytest.mark.parametrize(
+    ("disk", "reached"),
+    [
+        ([], False),
+        ([86.0, 89.9], False),
+        ([86.0, 90.0], True),
+        ([86.0, 91.0, 92.0], False),
+        ([86.0, 91.0, 95.0], True),
+        ([86.0, 96.0], True),
+        ([96.0, 99.0], False),
+        # Up and down at a level gives no second message.
+        ([86.0, 90.5, 89.5, 90.5], False),
+        # After a recovery (below 80%), each level counts again.
+        ([96.0, 79.0, 86.0, 91.0], True),
+        # The first value after a stop of WT.
+        ([91.0], True),
+        # A gap in the rows.
+        ([91.0, None, 92.0], False),
+        ([86.0, None, 91.0], True),
+        ([86.0, None], False),
+    ],
+)
+def test_vm_disk_reaches_a_level(disk: list[float | None], reached: bool) -> None:
+    points = [GAP_POINT if value is None else _vm(disk=value) for value in disk]
+
+    assert disk_level_reached(points, MED) is reached
 
 
 def test_vm_swap_cap_critical_and_recovery() -> None:

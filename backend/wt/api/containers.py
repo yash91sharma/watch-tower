@@ -311,6 +311,9 @@ EVENT_LABELS = {
     EventKind.CRASHED: "Crashed",
     EventKind.CRASH_RECOVERED: "Runs again",
     EventKind.OUT_OF_MEMORY: "Out of memory",
+    EventKind.NOT_STARTED: "Did not start",
+    EventKind.CRASH_RESTARTED: "Crashed and started again",
+    EventKind.CRASHED_OFTEN: "Crashes often",
     EventKind.VERSION_CHANGED: "New version",
 }
 

@@ -278,8 +278,50 @@ def test_a_start_in_x_minutes_cancels_the_crash() -> None:
     state = HealthState()
     handle(state, die())
 
-    assert handle(state, event("start", timedelta(seconds=10))) == []
+    assert handle(state, event("start", timedelta(seconds=10))) == [
+        EventKind.CRASH_RESTARTED
+    ]
     assert crashes(state, X) == []
+
+
+def test_a_crash_in_a_restart_loop_gives_no_crash_restarted() -> None:
+    state = HealthState()
+    changes: list[EventKind] = []
+    for second in range(N + 1):
+        changes += handle(state, die(timedelta(seconds=second * 10)))
+        changes += handle(state, event("start", timedelta(seconds=second * 10 + 1)))
+
+    assert changes == [
+        EventKind.CRASH_RESTARTED,
+        EventKind.CRASH_RESTARTED,
+        EventKind.RESTART_LOOP,
+    ]
+
+
+@pytest.mark.parametrize("code", [0, 137, 143])
+def test_manual_restarts_are_no_loop_and_no_crash(code: int) -> None:
+    state = HealthState()
+    changes: list[EventKind] = []
+    for second in range(0, N * 20, 20):
+        changes += handle(state, event("kill", timedelta(seconds=second)))
+        changes += handle(state, die(timedelta(seconds=second + 1), code=code))
+        changes += handle(state, event("stop", timedelta(seconds=second + 1)))
+        changes += handle(state, event("start", timedelta(seconds=second + 2)))
+
+    assert changes == []
+
+
+def test_a_stopped_container_gives_no_recovered_loop() -> None:
+    # Docker stopped its tries, or the admin stopped the container.
+    state = HealthState()
+    restart_loop(state)
+    handle(state, die(timedelta(minutes=1)))
+
+    assert state.tick(T0 + timedelta(hours=1), M) == []
+
+    # The loop is closed. A start later gives no late message.
+    handle(state, event("start", timedelta(hours=2)))
+    assert state.tick(T0 + timedelta(hours=3), M) == []
 
 
 @pytest.mark.parametrize("code", [0, None])

@@ -237,3 +237,18 @@ async def test_notify_health_with_no_llm_uses_the_fixed_text(
     with Session(db_engine) as session:
         note = session.exec(select(Notification)).one()
     assert (note.title, note.body) == ("photos is up again", "photos is up again")
+
+
+async def test_the_facts_of_two_containers_have_the_logs_of_both(
+    db_engine: Engine, clock: FakeClock, docker: FakeDocker
+) -> None:
+    docker.add(make_info("db"))
+    docker.log_lines["db"] = [LogLine(clock.now(), "stderr", "disk full")]
+
+    facts = await health_facts(
+        db_engine, "db, photos", EventKind.NOT_STARTED, "Detail.", lambda: docker
+    )
+
+    assert facts.title == "2 containers did not start: db, photos"
+    assert facts.logs == ["db: disk full", "photos: ERROR: out of memory"]
+    assert facts.memory is None

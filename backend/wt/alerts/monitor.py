@@ -13,6 +13,7 @@ from wt.alerts.detect import (
     SignalEval,
     SignalFinding,
     alert_key,
+    disk_level_reached,
     eval_container_cpu,
     eval_container_memory,
     eval_vm_cpu,
@@ -26,6 +27,7 @@ from wt.alerts.snapshot import RESOURCE_KINDS, Snapshot, load_snapshot
 from wt.alerts.store import (
     AlertState,
     mark_alerts_notified,
+    raise_alert,
     resolve_alerts,
     save_alert,
     save_impacts,
@@ -60,7 +62,9 @@ from wt.notify.queue import PushQueue
 
 @dataclass(frozen=True)
 class _Opened:
-    """An alert that opened in this check. All alerts of a check go into 1 push."""
+    """An alert that opened or became worse in this check. All alerts of a check go into
+    1 push.
+    """
 
     alert_id: int
     severity: Severity
@@ -73,7 +77,8 @@ def _no_failed_logins(_name: str) -> list[FailedLogin]:
 
 class AlertMonitor:
     """Checks the resource and the traffic alerts each minute, opens and closes them,
-    and sends 1 push for all alerts that open in the same minute.
+    and sends 1 push for all alerts that open in the same minute. An open disk alert
+    sends a push again at each level of `DISK_LEVELS`.
     """
 
     def __init__(
@@ -136,14 +141,26 @@ class AlertMonitor:
             return []
         evals = _evaluate_signals(snapshot, rules)
         await self._resolve(snapshot.alerts, evals, now)
+        disk = snapshot.alerts.active.get(alert_key(AlertKind.VM_DISK))
+        worse = (
+            {disk.alert_key: disk.id}
+            if disk is not None and disk_level_reached(snapshot.vm_points, rules)
+            else {}
+        )
         findings = [
             item.triggered
             for key, item in evals.items()
             if item.triggered is not None
-            and snapshot.alerts.can_open(key, item.triggered.trigger, now)
+            and (
+                key in worse
+                or snapshot.alerts.can_open(key, item.triggered.trigger, now)
+            )
         ]
         return [
-            await self._open(_resource_alert(finding, attribution, now))
+            await self._open(
+                _resource_alert(finding, attribution, now),
+                open_id=worse.get(finding.alert_key),
+            )
             for finding, attribution in _attribute(findings, snapshot)
         ]
 
@@ -195,9 +212,12 @@ class AlertMonitor:
             self._bus.publish(Topic.NOTIFICATION)
 
     async def _open(
-        self, row: ResourceAlert, error_types: tuple[str, ...] = ()
+        self,
+        row: ResourceAlert,
+        error_types: tuple[str, ...] = (),
+        open_id: int | None = None,
     ) -> _Opened:
-        """Save a new alert."""
+        """Save a new alert, or the new values of the open alert `open_id`."""
         severity = row.severity
         text = AlertText(
             title=row.title,
@@ -206,7 +226,10 @@ class AlertMonitor:
             container_name=row.container_name,
             error_types=error_types,
         )
-        alert_id = await asyncio.to_thread(save_alert, self._engine, row)
+        if open_id is None:
+            alert_id = await asyncio.to_thread(save_alert, self._engine, row)
+        else:
+            alert_id = await asyncio.to_thread(raise_alert, self._engine, open_id, row)
         return _Opened(alert_id, severity, text)
 
     async def _notify(self, opened: list[_Opened], now: datetime) -> None:
