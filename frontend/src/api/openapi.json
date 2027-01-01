@@ -5070,6 +5070,7 @@
           "not_started",
           "crash_restarted",
           "crashed_often",
+          "cert_ends",
           "version_changed"
         ],
         "title": "EventKind",

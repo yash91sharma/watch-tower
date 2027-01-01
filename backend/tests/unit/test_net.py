@@ -17,6 +17,7 @@ from wt.net import (
     check_request_origin,
     format_origin,
     is_safe_outbound_url,
+    learn_docker_ips,
     parse_http_url,
     resolve_safe_ip,
     safe_async_transport,
@@ -338,6 +339,47 @@ def test_resolve_safe_ip_fails_closed_when_the_docker_host_does_not_resolve(
     monkeypatch.setattr(socket, "getaddrinfo", fake_resolve({}))
 
     assert resolve_safe_ip("10.0.0.5", "tcp://missing-proxy:2375") == "blocked"
+
+
+def test_a_stopped_docker_host_keeps_its_last_known_ips_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stopped socket proxy has no DNS name. WT must still send the push messages, and
+    the last known IP of the proxy stays blocked.
+    """
+    docker_host = "tcp://proxy-that-stops:2375"
+    monkeypatch.setattr(
+        socket, "getaddrinfo", fake_resolve({"proxy-that-stops": ["172.20.0.2"]})
+    )
+    learn_docker_ips(docker_host)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_resolve({"alias": ["172.20.0.2"]}))
+
+    assert resolve_safe_ip("10.0.0.5", docker_host) == IPv4Address("10.0.0.5")
+    assert resolve_safe_ip("172.20.0.2", docker_host) == "blocked"
+    assert resolve_safe_ip("alias", docker_host) == "blocked"
+    assert resolve_safe_ip("proxy-that-stops", docker_host) == "blocked"
+
+
+def test_the_docker_host_gets_its_new_ips(monkeypatch: pytest.MonkeyPatch) -> None:
+    docker_host = "tcp://proxy-that-moves:2375"
+    for ip in ("172.20.0.2", "172.20.0.9"):
+        monkeypatch.setattr(
+            socket, "getaddrinfo", fake_resolve({"proxy-that-moves": [ip]})
+        )
+        learn_docker_ips(docker_host)
+
+    assert resolve_safe_ip("172.20.0.9", docker_host) == "blocked"
+    assert resolve_safe_ip("172.20.0.2", docker_host) == IPv4Address("172.20.0.2")
+
+
+def test_a_docker_socket_has_no_ips_to_learn(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", fake_resolve({}))
+
+    learn_docker_ips(None)
+    learn_docker_ips("unix:///var/run/docker.sock")
+
+    assert resolve_safe_ip("10.0.0.5", None) == IPv4Address("10.0.0.5")
 
 
 def test_parse_http_url_allows_a_query_only_when_asked() -> None:

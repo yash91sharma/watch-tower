@@ -1,15 +1,17 @@
 """Tests for wt.notify.messages (text snapshots)."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 
 from wt.db.models import EventKind, Severity, SummaryStatus
 from wt.health.state import Crash
 from wt.notify.messages import (
+    DOCKER_CONNECTION,
     Message,
     Priority,
     UpdateInfo,
+    cert_detail,
     crash_detail,
     digest_message,
     health_message,
@@ -90,6 +92,7 @@ def test_digest_with_no_critical_update() -> None:
         (EventKind.OUT_OF_MEMORY, "web ran out of memory", "high"),
         (EventKind.NOT_STARTED, "web did not start", "high"),
         (EventKind.CRASHED_OFTEN, "web crashes often", "high"),
+        (EventKind.CERT_ENDS, "The certificate of web ends soon", "default"),
     ],
 )
 def test_health_messages(kind: EventKind, title: str, priority: Priority) -> None:
@@ -125,6 +128,21 @@ def test_a_health_message_of_two_containers_has_their_names() -> None:
         path="/apps",
         priority="high",
     )
+
+
+def test_a_message_of_the_docker_connection_opens_the_overview() -> None:
+    message = health_message(DOCKER_CONNECTION, EventKind.DOWN, "Detail.")
+
+    assert message == Message(
+        title="The Docker connection is down",
+        body="Detail.",
+        path="/",
+        priority="high",
+    )
+
+
+def test_the_certificate_detail_has_the_end_date() -> None:
+    assert cert_detail(date(2027, 1, 15)).startswith("End date: 2027-01-15. ")
 
 
 def test_a_health_message_of_many_containers_has_a_short_title() -> None:

@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import Engine
@@ -20,6 +20,7 @@ from wt.db.models import Container, Event, EventKind
 from wt.docker.types import DockerEvent, EventAction
 from wt.health.monitor import (
     CRASHED_OFTEN_DETAIL,
+    DOCKER_LOST_DETAIL,
     NOT_STARTED_DETAIL,
     OOM_DETAIL,
     TICK_SECONDS,
@@ -33,6 +34,7 @@ from wt.health.uptime import (
     START_GRACE,
     CheckResult,
 )
+from wt.notify.messages import DOCKER_CONNECTION, cert_detail
 
 pytestmark = pytest.mark.anyio
 
@@ -506,12 +508,15 @@ class FakeProbe:
     def __init__(self, clock: FakeClock) -> None:
         self.clock = clock
         self.ok = True
+        self.cert_end: datetime | None = None
         self.urls: list[str] = []
 
     async def __call__(self, url: str) -> CheckResult:
         self.urls.append(url)
         detail = "HTTP 200" if self.ok else "HTTP 502"
-        return CheckResult(ok=self.ok, detail=detail, time=self.clock.now())
+        return CheckResult(
+            ok=self.ok, detail=detail, time=self.clock.now(), cert_end=self.cert_end
+        )
 
 
 def set_url(engine: Engine, url: str | None, name: str = "web") -> None:
@@ -934,11 +939,70 @@ async def test_wt_restarts_after_the_crash_alert(
     assert await ticks(after, clock, 10) == []
 
 
-async def test_a_new_docker_connection_is_no_wt_start(
+async def test_a_container_that_stopped_while_wt_had_no_docker_gives_one_message(
     db_engine: Engine, clock: FakeClock
 ) -> None:
+    monitor = await run_before(db_engine, clock, "git", "web")
+    monitor.on_disconnect()
+    assert await ticks(monitor, clock, 4) == []
+    sync_with(monitor, git="exited", web="running")
+
+    assert await ticks(monitor, clock, 4.5) == []
+    assert await ticks(monitor, clock, 0.5) == [
+        ("git", EventKind.NOT_STARTED, NOT_STARTED_DETAIL)
+    ]
+    sync_with(monitor, git="exited", web="running")
+    assert await ticks(monitor, clock, 10) == []
+
+
+async def test_a_new_docker_connection_gives_no_message_for_an_old_stop(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor = await run_before(db_engine, clock, "git", "web")
+    await stop_by_hand(monitor, clock, "git")
+    sync_with(monitor, git="exited", web="running")
+
+    assert await ticks(monitor, clock, 10) == []
+
+
+async def test_a_stop_during_the_sync_is_no_missed_stop(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    # The event stream opens before the sync, so the events of the stop come after it.
     monitor = await run_before(db_engine, clock, "git")
     sync_with(monitor, git="exited")
+    await stop_by_hand(monitor, clock, "git")
+
+    assert await ticks(monitor, clock, 10) == []
+
+
+async def test_docker_that_does_not_answer_gives_one_message_and_its_end(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor = await run_before(db_engine, clock, "web")
+    monitor.on_disconnect()
+
+    assert await ticks(monitor, clock, 4.5) == []
+    monitor.on_disconnect()  # WT tried again.
+    assert await ticks(monitor, clock, 0.5) == [
+        (DOCKER_CONNECTION, EventKind.DOWN, DOCKER_LOST_DETAIL)
+    ]
+    assert await ticks(monitor, clock, 60) == []
+
+    sync_with(monitor, web="running")
+    assert queued(monitor) == [(DOCKER_CONNECTION, EventKind.UP, None)]
+    # It is no event of a container.
+    assert event_rows(db_engine) == []
+
+
+async def test_a_short_docker_fault_gives_no_message(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor = await run_before(db_engine, clock, "web")
+    for _ in range(3):
+        monitor.on_disconnect()
+        assert await ticks(monitor, clock, 4) == []
+        sync_with(monitor, web="running")
 
     assert await ticks(monitor, clock, 10) == []
 
@@ -1054,3 +1118,87 @@ async def test_a_crash_that_wt_cannot_save_is_logged(
 
     assert await crash_and_restart(new_monitor(db_engine), clock, 5, 60) == []
     assert "Cannot save the crash of web" in caplog.text
+
+
+# Certificates that end soon.
+
+
+async def https_monitor(
+    engine: Engine, clock: FakeClock, *names: str
+) -> tuple[HealthMonitor, FakeProbe]:
+    """A monitor with these running containers, each with its own URL."""
+    for name in names:
+        set_url(engine, f"https://{name}.example.com/", name)
+    fake = FakeProbe(clock)
+    monitor = HealthMonitor(
+        engine, Settings(uptime_interval_minutes=30), on_change=Changes(), probe=fake
+    )
+    sync_with(monitor, **dict.fromkeys(names, "running"))
+    return monitor, fake
+
+
+async def test_a_certificate_that_ends_soon_gives_one_message(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor, fake = await https_monitor(db_engine, clock, "git", "web")
+    fake.cert_end = clock.now() + timedelta(days=15)
+    assert await ticks(monitor, clock, 60) == []
+
+    clock.advance(timedelta(days=1).total_seconds())
+    day = fake.cert_end.date().isoformat()
+
+    # The 2 apps use the same certificate.
+    assert await ticks(monitor, clock, 60) == [
+        ("git, web", EventKind.CERT_ENDS, cert_detail(fake.cert_end.date()))
+    ]
+    with Session(db_engine) as session:
+        assert [row.detail for row in session.exec(select(Event))] == [day, day]
+    clock.advance(timedelta(days=5).total_seconds())
+    assert await ticks(monitor, clock, 60) == []
+
+
+async def test_a_wt_restart_does_not_send_the_certificate_message_again(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor, fake = await https_monitor(db_engine, clock, "web")
+    fake.cert_end = clock.now() + timedelta(days=10)
+    assert len(await ticks(monitor, clock, 5)) == 1
+
+    after, fake_after = await https_monitor(db_engine, clock, "web")
+    fake_after.cert_end = fake.cert_end
+    assert await ticks(after, clock, 60) == []
+
+    # The next certificate.
+    fake_after.cert_end = clock.now() + timedelta(days=90)
+    assert await ticks(after, clock, 60) == []
+    clock.advance(timedelta(days=80).total_seconds())
+    assert len(await ticks(after, clock, 60)) == 1
+
+
+async def test_check_now_also_finds_a_certificate_that_ends_soon(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    monitor, fake = await https_monitor(db_engine, clock, "web")
+    fake.cert_end = clock.now() + timedelta(days=3)
+
+    await monitor.check_now("web")
+
+    assert [change[:2] for change in queued(monitor)] == [("web", EventKind.CERT_ENDS)]
+
+
+async def test_a_certificate_event_that_wt_cannot_save_gives_no_message(
+    db_engine: Engine,
+    clock: FakeClock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # With no saved event, WT would send the message at each check.
+    def full(*_: object) -> None:
+        raise OperationalError("INSERT", {}, Exception("disk is full"))
+
+    monkeypatch.setattr("wt.health.monitor._save_cert_ends", full)
+    monitor, fake = await https_monitor(db_engine, clock, "web")
+    fake.cert_end = clock.now() + timedelta(days=3)
+
+    assert await ticks(monitor, clock, 5) == []
+    assert "Cannot save the end of a certificate" in caplog.text

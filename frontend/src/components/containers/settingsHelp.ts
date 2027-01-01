@@ -5,7 +5,7 @@ import type { Help } from "@/components/ui/HelpButton";
 
 export const HEALTH_HELP: Record<keyof HealthConfigIn, Help> = {
   uptime_url: {
-    what: "WT opens this URL at each interval. A status of 200 to 399 is up. Another status, an error or no answer in 10 s is a failure.",
+    what: "WT opens this URL at each interval. A status of 200 to 399 is up. Another status, an error or no answer in 10 s is a failure. With an https URL, WT also sends a message 14 days before the certificate ends.",
     when: "Enter a URL that WT can open from its container, for example http://app:8080/health. To use a container name, WT and the app must share a Docker network. Clear the URL to stop the check.",
     why: "A container can run while the app in it does not answer. With a URL, WT shows the app as Up or Down and sends an alert when it goes down.",
   },
@@ -20,7 +20,7 @@ export const HEALTH_HELP: Record<keyof HealthConfigIn, Help> = {
     why: "1 failed check can be a short network problem. Many failures in a row show a real problem.",
   },
   crash_alert: {
-    what: "WT sends an alert when this container stops with an error (an exit code that is not 0) and does not start again in the wait time. A stop that you start is not a crash. WT also sends an alert at once when the kernel kills a process of this container because of too little memory, a maximum of 1 time in 1 hour. WT also sends an alert when this container crashes 5 times in 24 hours, and when this container ran before a restart of the server and does not start after it.",
+    what: "WT sends an alert when this container stops with an error (an exit code that is not 0) and does not start again in the wait time. A stop that you start is not a crash. WT also sends an alert at once when the kernel kills a process of this container because of too little memory, a maximum of 1 time in 1 hour. WT also sends an alert when this container crashes 5 times in 24 hours, and when this container ran before a restart of the server, or before WT lost the connection to Docker, and does not run after it.",
     when: "Select Off for a container that often stops with an error as a normal part of its work. Select Default to use the value of the Settings page.",
     why: "A crash can stop an app with no other sign. With Off, WT does not tell you about a crash of this container.",
   },

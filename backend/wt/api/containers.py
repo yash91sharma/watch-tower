@@ -314,6 +314,7 @@ EVENT_LABELS = {
     EventKind.NOT_STARTED: "Did not start",
     EventKind.CRASH_RESTARTED: "Crashed and started again",
     EventKind.CRASHED_OFTEN: "Crashes often",
+    EventKind.CERT_ENDS: "Certificate ends",
     EventKind.VERSION_CHANGED: "New version",
 }
 

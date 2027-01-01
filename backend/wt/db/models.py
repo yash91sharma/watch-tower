@@ -85,6 +85,8 @@ class EventKind(StrEnum):
     # A crash, and Docker started the container again. Then the alert for many of them.
     CRASH_RESTARTED = "crash_restarted"
     CRASHED_OFTEN = "crashed_often"
+    # The certificate of the uptime URL ends soon. The detail has the date (2027-01-15).
+    CERT_ENDS = "cert_ends"
     # The container runs a new image. The detail has the versions (for example 1.8.2 → 1.9.0).
     VERSION_CHANGED = "version_changed"
 
@@ -256,7 +258,7 @@ class Event(SQLModel, table=True):
     )
     kind: EventKind = _enum(EventKind)
     time: datetime = _time()
-    # version_changed: the versions ("1.8.2 → 1.9.0").
+    # version_changed: the versions ("1.8.2 → 1.9.0"). cert_ends: the date ("2027-01-15").
     detail: str | None = None
     # version_changed: the update check result ("Errors 0.2% → 4.1%"). True if worse.
     impact_label: str | None = None

@@ -6,7 +6,7 @@ Watch Tower (WT) watches the Docker containers on your home-lab server. It shows
 
 ## Features
 
-- **Health:** the state of each container, Docker healthchecks and uptime checks. Alerts when an app crashes, runs out of memory, restarts in a loop, is down, or does not start after a server restart.
+- **Health:** the state of each container, Docker healthchecks and uptime checks. Alerts when an app crashes, runs out of memory, restarts in a loop, is down, or does not start after a server restart. Also when WT cannot connect to Docker, and 14 days before the HTTPS certificate of an uptime check ends.
 - **Updates:** new versions from GitHub releases or Docker Hub tags. Release notes with "security" or a CVE make an update critical. An optional LLM writes a short summary.
 - **Resources:** CPU, memory, disk and network of the Docker VM and of each container, for up to 30 days. Alerts when the use is not normal.
 - **Traffic:** the requests, server errors, response times and error log lines of each app, from the Traefik access log and the container logs. Alerts when they are not normal. The result of each update, for example `Errors 0.2% → 4.1%`.

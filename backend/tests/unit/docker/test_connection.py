@@ -115,6 +115,9 @@ async def test_listener_gets_the_infos_after_each_sync(
         def on_sync(self, infos: list[ContainerInfo]) -> None:
             synced.append([info.name for info in infos])
 
+        def on_disconnect(self) -> None:
+            return None
+
         async def on_event(self, event: DockerEvent) -> None:
             return None
 
@@ -131,6 +134,42 @@ async def test_listener_gets_the_infos_after_each_sync(
         await asyncio.gather(task, return_exceptions=True)
 
     assert synced == [["web"]]
+
+
+async def test_listener_gets_each_disconnect(
+    db_engine: Engine, clock: FakeClock
+) -> None:
+    fake = FakeDocker()
+    fake.add(WEB)
+    calls: list[str] = []
+
+    class Listener:
+        def on_sync(self, infos: list[ContainerInfo]) -> None:
+            calls.append("sync")
+
+        def on_disconnect(self) -> None:
+            calls.append("disconnect")
+
+        async def on_event(self, event: DockerEvent) -> None:
+            return None
+
+    inventory, bus, state = Inventory(db_engine), Bus(), DockerState()
+    subscription = bus.subscribe([Topic.DOCKER])
+    task = asyncio.create_task(
+        keep_connected(lambda: fake, inventory, bus, state, Listener())
+    )
+    try:
+        assert await next_docker_state(subscription) is False
+        assert await next_docker_state(subscription) is True
+        fake.end_stream()
+        assert await next_docker_state(subscription) is False
+        assert await next_docker_state(subscription) is True
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    # WT starts with no connection.
+    assert calls == ["disconnect", "sync", "disconnect", "sync"]
 
 
 async def test_each_connect_is_logged(
@@ -170,6 +209,9 @@ async def test_an_unexpected_error_sets_the_state_to_disconnected(
 
     class BrokenListener:
         def on_sync(self, infos: list[ContainerInfo]) -> None:
+            return None
+
+        def on_disconnect(self) -> None:
             return None
 
         async def on_event(self, event: DockerEvent) -> None:

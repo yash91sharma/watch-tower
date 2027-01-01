@@ -14,14 +14,21 @@ changes that still wait.
 Many crashes: WT saves each crash after which Docker started the container again.
 `CRASH_COUNT` of them in `CRASH_WINDOW` give one message, and then no more for that time.
 
-Start alert: at each tick, WT saves which containers run. `START_WAIT` after WT starts, it
-sends one message with all containers that ran before and do not run now.
+Start alert: at each tick, WT saves which containers run. `START_WAIT` after WT starts, or
+after it connects to Docker again, it sends one message with all containers that ran before
+and do not run now.
+
+Docker alert: with no connection to Docker, WT sees no crash. After `DOCKER_WAIT` it sends
+one message, and one more when Docker answers again.
+
+Certificates: an uptime check with HTTPS gives the end of the certificate. `CERT_WARN`
+before it, WT sends one message. The saved events show which end dates had a message.
 """
 
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -38,15 +45,30 @@ from wt.health.config import HealthConfig, load_health_configs
 from wt.health.probe import Probe, make_probe
 from wt.health.state import HealthState
 from wt.health.uptime import START_GRACE, UptimeCheck
-from wt.notify.messages import crash_detail, join_names
+from wt.notify.messages import (
+    DOCKER_CONNECTION,
+    cert_detail,
+    crash_detail,
+    join_names,
+)
 
 log = logging.getLogger(__name__)
 
 TICK_SECONDS = 30
-# The wait after WT starts, before it looks for the containers that did not start.
+# The wait after WT starts or connects again, before it looks for the containers that did
+# not start.
 START_WAIT = timedelta(minutes=5)
 # For one or more containers.
-NOT_STARTED_DETAIL = "Ran before the server or WT restarted, and does not run now."
+NOT_STARTED_DETAIL = (
+    "Ran before the server or WT restarted, or before WT lost the connection to Docker. "
+    "Does not run now."
+)
+DOCKER_WAIT = timedelta(minutes=5)
+DOCKER_LOST_DETAIL = (
+    "Docker did not answer for 5 minutes. WT cannot see if the apps run. Look at the "
+    "socket proxy container."
+)
+CERT_WARN = timedelta(days=14)
 CRASH_COUNT = 5
 CRASH_WINDOW = timedelta(hours=24)
 CRASHED_OFTEN_DETAIL = (
@@ -59,7 +81,8 @@ OOM_DETAIL = (
 )
 
 # (container name, change, detail). The detail is the notification body, or None. For
-# NOT_STARTED, the name can have more than one container (see `join_names`).
+# NOT_STARTED and CERT_ENDS, the name can have more than one container (see `join_names`).
+# It can also be DOCKER_CONNECTION.
 OnChange = Callable[[str, EventKind, str | None], Awaitable[None]]
 OnStop = Callable[[Sequence[tuple[str, EventKind, str | None]]], Awaitable[None]]
 
@@ -77,11 +100,16 @@ class HealthMonitor:
         self._state = HealthState()
         # The uptime check of each container with a URL, by name.
         self._uptime: dict[str, UptimeCheck] = {}
-        # The time of the first sync after WT started.
-        self._synced_at: datetime | None = None
-        # The containers that did not run at the first sync and had no start since then.
-        # Empty after the start check.
-        self._down_at_start: set[str] = set()
+        # False until the first sync after WT started.
+        self._synced = False
+        # The containers that possibly stopped while WT did not look, and had no event since
+        # then. Empty after the start check.
+        self._missed_stops: set[str] = set()
+        # The time of the next start check. None: nothing to check.
+        self._start_check_at: datetime | None = None
+        # The time when WT lost Docker. None: WT is connected.
+        self._docker_lost_at: datetime | None = None
+        self._docker_alerted = False
         self._probe = probe or make_probe(None)
         self.settings = settings
         # Called for each change, after it is saved (health notification).
@@ -96,21 +124,33 @@ class HealthMonitor:
         return timedelta(minutes=self.settings.restart_window_minutes)
 
     def on_sync(self, infos: list[ContainerInfo]) -> None:
-        """Set the baseline after a connect. No change."""
+        """Set the baseline after a connect. Find the containers that do not run now."""
         watched = [info for info in infos if not is_excluded(info.labels)]
+        ran = {info.name for info in watched if self._state.running(info.name)}
         self._state.baseline(watched)
-        if self._synced_at is None:
-            self._synced_at = clock.now()
-            self._down_at_start = {
-                info.name for info in watched if self._state.stopped(info.name)
-            }
+        stopped = {info.name for info in watched if self._state.stopped(info.name)}
+        # At the first sync, only the DB knows which of them ran before.
+        missed = stopped & ran if self._synced else stopped
+        self._synced = True
+        if missed:
+            self._missed_stops |= missed
+            self._start_check_at = clock.now() + START_WAIT
+        if self._docker_alerted:
+            self._send(DOCKER_CONNECTION, EventKind.UP, None)
+        self._docker_lost_at = None
+        self._docker_alerted = False
+
+    def on_disconnect(self) -> None:
+        """WT has no connection to Docker. Also for each new try that fails."""
+        self._docker_lost_at = self._docker_lost_at or clock.now()
 
     async def on_event(self, event: DockerEvent) -> None:
         """Apply one event. The events worker sends no events of excluded containers."""
-        if event.action == "start":
-            self._down_at_start.discard(event.name)
-            if check := self._uptime.get(event.name):
-                check.resume(event.time)
+        if event.action in ("start", "die"):
+            # WT sees this container again. After a die, the crash alert is for it.
+            self._missed_stops.discard(event.name)
+        if event.action == "start" and (check := self._uptime.get(event.name)):
+            check.resume(event.time)
         changes = self._state.handle(event, self.settings.restart_count, self._window)
         for kind in changes:
             if kind is EventKind.CRASH_RESTARTED:
@@ -149,6 +189,7 @@ class HealthMonitor:
 
     async def tick(self) -> None:
         now = clock.now()
+        self._check_docker(now)
         for name, kind in self._state.tick(now, self._window):
             await self._record(name, kind, now)
         configs = await asyncio.to_thread(
@@ -161,15 +202,24 @@ class HealthMonitor:
         await self._save_running(now)
         await self._run_uptime(configs, now)
 
+    def _check_docker(self, now: datetime) -> None:
+        """One message when WT has no connection to Docker for `DOCKER_WAIT`."""
+        lost_at = self._docker_lost_at
+        if lost_at is None or self._docker_alerted or now - lost_at < DOCKER_WAIT:
+            return
+        self._docker_alerted = True
+        self._send(DOCKER_CONNECTION, EventKind.DOWN, DOCKER_LOST_DETAIL)
+
     async def _check_start(
         self, waits: Mapping[str, timedelta | None], now: datetime
     ) -> None:
-        """Once, `START_WAIT` after WT starts: one message with the containers that ran
-        before and do not run now. Not if the crash alert of the container is off.
+        """`START_WAIT` after WT starts or connects again: one message with the containers
+        that ran before and do not run now. Not if the crash alert of the container is off.
         """
-        if self._synced_at is None or now - self._synced_at < START_WAIT:
+        if self._start_check_at is None or now < self._start_check_at:
             return
-        down, self._down_at_start = self._down_at_start, set()
+        self._start_check_at = None
+        down, self._missed_stops = self._missed_stops, set()
         down = {
             name
             for name in down
@@ -186,12 +236,12 @@ class HealthMonitor:
 
     async def _save_running(self, now: datetime) -> None:
         """Save which containers run. The start check must come first: it reads the old
-        values of the containers that did not run when WT started.
+        values of the containers in `_missed_stops`.
         """
         flags = {
             name: running
             for name, running in self._state.run_flags(now).items()
-            if name not in self._down_at_start
+            if name not in self._missed_stops
         }
         try:
             await asyncio.to_thread(save_running, self._engine, flags)
@@ -215,6 +265,7 @@ class HealthMonitor:
             return None
         check = self._uptime_check(name, config.uptime_url, clock.now())
         await self._check(name, check, config)
+        await self._warn_certificates({name: check}, clock.now())
         return check
 
     async def _run_uptime(
@@ -232,6 +283,7 @@ class HealthMonitor:
             if self._state.running(name) and check.due(now):
                 due.append((name, check, config))
         await asyncio.gather(*(self._check(*item) for item in due))
+        await self._warn_certificates({name: check for name, check, _ in due}, now)
 
     def _uptime_check(self, name: str, url: str, now: datetime) -> UptimeCheck:
         """The check of `name`. A new or changed URL gets a new check, due after the grace."""
@@ -245,6 +297,31 @@ class HealthMonitor:
         kind = check.apply(result, config.uptime_interval, config.uptime_failures)
         if kind is not None:
             await self._record(name, kind, result.time, f"{check.url}: {result.detail}")
+
+    async def _warn_certificates(
+        self, checks: Mapping[str, UptimeCheck], now: datetime
+    ) -> None:
+        """One message for the certificates of these checks that end soon. Each end date
+        gives one message: the apps often share a certificate.
+        """
+        ends = {
+            name: check.last.cert_end.date()
+            for name, check in checks.items()
+            if check.last is not None
+            and check.last.cert_end is not None
+            and check.last.cert_end - now <= CERT_WARN
+        }
+        if not ends:
+            return
+        try:
+            names = await asyncio.to_thread(_save_cert_ends, self._engine, ends, now)
+        except SQLAlchemyError as error:
+            # No message: with no saved event, WT would send it at each check.
+            log.error("Cannot save the end of a certificate: %s", error)
+            return
+        if names:
+            first = min(ends[name] for name in names)
+            self._send(join_names(names), EventKind.CERT_ENDS, cert_detail(first))
 
     async def _record(
         self, name: str, kind: EventKind, time: datetime, detail: str | None = None
@@ -323,6 +400,36 @@ def _save_crash(engine: Engine, name: str, time: datetime) -> bool:
         )
         session.commit()
     return len(kinds) + 1 >= CRASH_COUNT
+
+
+def _save_cert_ends(
+    engine: Engine, ends: Mapping[str, date], time: datetime
+) -> list[str]:
+    """Save an event for each container whose certificate end date has no event yet. Give
+    the names of these containers.
+    """
+    with Session(engine) as session:
+        known = set(
+            session.exec(
+                select(Event.detail).where(Event.kind == EventKind.CERT_ENDS)
+            ).all()
+        )
+        names: list[str] = []
+        for row in local_containers(session):
+            end = ends.get(row.name)
+            if row.id is None or end is None or end.isoformat() in known:
+                continue
+            names.append(row.name)
+            session.add(
+                Event(
+                    container_id=row.id,
+                    kind=EventKind.CERT_ENDS,
+                    time=time,
+                    detail=end.isoformat(),
+                )
+            )
+        session.commit()
+    return sorted(names)
 
 
 def _ran_before(engine: Engine) -> set[str]:

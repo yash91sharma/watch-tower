@@ -27,6 +27,9 @@ _DNS_THREADS = ThreadPoolExecutor(max_workers=100, thread_name_prefix="dns")
 _BAD_URL_CHAR = re.compile(r"[\s\x00-\x1f]")
 
 _IpAddress = IPv4Address | IPv6Address
+# The last known IPs of each Docker host name. A stopped socket proxy has no DNS name. Then
+# WT continues to block these IPs, and it can still send its push messages.
+_last_docker_ips: dict[str, set[_IpAddress]] = {}
 # Why a host gets no IP: the DNS gives no IP, or the SSRF rules block it.
 HostProblem = Literal["not_found", "blocked"]
 
@@ -242,12 +245,27 @@ def _docker_host_name(docker_host: str | None) -> str | None:
     return parsed.hostname.rstrip(".").lower()
 
 
+def learn_docker_ips(docker_host: str | None) -> None:
+    """Keep the IPs of the Docker host. The Docker client calls it after each connect."""
+    name = _docker_host_name(docker_host)
+    if name is not None:
+        _docker_ips(name)
+
+
+def _docker_ips(name: str) -> set[_IpAddress]:
+    """The IPs of the Docker host, or the last known ones if it does not resolve."""
+    ips = set(_resolve_ips(name))
+    if ips:
+        _last_docker_ips[name] = ips
+    return ips or _last_docker_ips.get(name, set())
+
+
 def _check_host(
     raw_host: str, docker_host: str | None, *, require_dns: bool
 ) -> _IpAddress | HostProblem:
     """The first safe IP of the host, or the problem.
 
-    `require_dns`: the Docker host must resolve, so that WT can compare the IPs.
+    `require_dns`: WT must know the IPs of the Docker host, so that it can compare them.
     """
     host = raw_host.rstrip(".").lower()
     if not host or host == "localhost" or host.endswith(".localhost"):
@@ -261,7 +279,7 @@ def _check_host(
     if any(_is_blocked_ip(ip) for ip in ips):
         return "blocked"
     if docker_name is not None:
-        docker_ips = set(_resolve_ips(docker_name))
+        docker_ips = _docker_ips(docker_name)
         if (require_dns and not docker_ips) or any(ip in docker_ips for ip in ips):
             return "blocked"
     return ips[0]

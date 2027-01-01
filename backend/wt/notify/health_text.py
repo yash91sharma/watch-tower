@@ -1,5 +1,5 @@
 """The LLM text of a health message (unhealthy, restart loop, down, crashed, out of
-memory, and the "OK again" messages).
+memory, certificate, Docker connection, and the "OK again" messages).
 
 WT gives the LLM the facts of the container: the event and its detail, the last log lines
 (error lines first), the counts of the last 10 minutes, the memory use and its limit, a
@@ -28,7 +28,7 @@ from wt.db.models import ContainerSample, Event, EventKind, LogSample, MetricTie
 from wt.docker.types import DockerApi
 from wt.llm.client import llm_target
 from wt.logs.counts import Counts, sample_counts
-from wt.notify.messages import health_message, split_names
+from wt.notify.messages import DOCKER_CONNECTION, health_message, split_names
 
 _COUNTS_AGE = timedelta(minutes=10)
 _VERSION_AGE = timedelta(hours=1)
@@ -129,6 +129,8 @@ async def _logs(
     docker_factory: Callable[[], DockerApi], name: str, now: datetime
 ) -> list[str]:
     """The last log lines. With more than one container, each line has its container."""
+    if name == DOCKER_CONNECTION:
+        return []
     names = split_names(name)
     if len(names) == 1:
         return await fetch_container_logs(docker_factory, name, now)

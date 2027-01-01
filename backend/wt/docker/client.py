@@ -30,6 +30,7 @@ from wt.docker.types import (
     container_stats,
     docker_event,
 )
+from wt.net import learn_docker_ips, run_in_dns_thread
 
 # A call that gets no answer in this time (seconds) is an error. Without a limit, 1
 # container that hangs stops the metrics and the alerts of all containers.
@@ -58,6 +59,7 @@ class DockerClient:
     """The real client. Make it in the event loop. Close it when done."""
 
     def __init__(self, docker_host: str | None) -> None:
+        self._docker_host = docker_host
         self._connector: aiohttp.TCPConnector | None = None
         if docker_host and docker_host.startswith(("tcp://", "http://")):
             self._connector = aiohttp.TCPConnector(socket_factory=_keepalive_socket)
@@ -72,6 +74,7 @@ class DockerClient:
         # The proxy allows GET /version. aiodocker has no ping call.
         with _errors():
             await self._docker.version()
+        await run_in_dns_thread(learn_docker_ips, self._docker_host)
 
     async def container_ids(self) -> list[str]:
         with _errors():

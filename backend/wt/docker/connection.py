@@ -55,8 +55,16 @@ async def keep_connected(
     state: DockerState,
     listener: DockerListener | None = None,
 ) -> None:
-    """Run until WT stops it (task cancel). The listener gets each sync and event."""
-    _set(state, bus, connected=False)
+    """Run until WT stops it (task cancel). The listener gets each sync, event and
+    disconnect (also the start of WT, and each try that fails).
+    """
+
+    def disconnected() -> None:
+        _set(state, bus, connected=False)
+        if listener is not None:
+            listener.on_disconnect()
+
+    disconnected()
     delay = FIRST_DELAY
     while True:
         client = make_client()
@@ -79,7 +87,7 @@ async def keep_connected(
             reason = f"Docker is not available: {error}"
         except Exception:
             # The worker stops. The UI must not show "connected" when the events stop.
-            _set(state, bus, connected=False)
+            disconnected()
             raise
         finally:
             await client.close()
@@ -89,7 +97,7 @@ async def keep_connected(
             log.debug("%s", reason)
             continue
         log.warning("%s", reason)
-        _set(state, bus, connected=False)
+        disconnected()
         await clock.sleep(delay)
         delay = min(delay * 2, MAX_DELAY)
 

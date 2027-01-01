@@ -1445,7 +1445,7 @@ export interface components {
          * @description A health state change of a container, or a new image version.
          * @enum {string}
          */
-        EventKind: "became_unhealthy" | "recovered_health" | "restart_loop" | "recovered_loop" | "down" | "up" | "crashed" | "crash_recovered" | "out_of_memory" | "not_started" | "crash_restarted" | "crashed_often" | "version_changed";
+        EventKind: "became_unhealthy" | "recovered_health" | "restart_loop" | "recovered_loop" | "down" | "up" | "crashed" | "crash_recovered" | "out_of_memory" | "not_started" | "crash_restarted" | "crashed_often" | "cert_ends" | "version_changed";
         /** EventOut */
         EventOut: {
             kind: components["schemas"]["EventKind"];

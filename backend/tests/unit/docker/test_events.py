@@ -128,6 +128,9 @@ class RecordingListener:
     def on_sync(self, infos: list[ContainerInfo]) -> None:
         self.synced.append(infos)
 
+    def on_disconnect(self) -> None:
+        return None
+
     async def on_event(self, event: DockerEvent) -> None:
         self.events.append(event)
 
@@ -198,6 +201,9 @@ async def test_the_listener_gets_the_events_of_a_container_that_docker_cannot_re
 
     class Listener:
         def on_sync(self, infos: list[ContainerInfo]) -> None:
+            return None
+
+        def on_disconnect(self) -> None:
             return None
 
         async def on_event(self, event: DockerEvent) -> None:

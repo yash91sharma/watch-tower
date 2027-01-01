@@ -25,7 +25,8 @@ def downgrade() -> None:
     op.execute(
         sa.text(
             "DELETE FROM event"
-            " WHERE kind IN ('not_started', 'crash_restarted', 'crashed_often')"
+            " WHERE kind IN"
+            " ('not_started', 'crash_restarted', 'crashed_often', 'cert_ends')"
         )
     )
     with op.batch_alter_table("container") as batch:

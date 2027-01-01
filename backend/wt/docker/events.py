@@ -27,9 +27,11 @@ INCOMPLETE_RETRY = 300.0
 
 
 class DockerListener(Protocol):
-    """Gets each sync and each event directly (the health monitor)."""
+    """Gets each sync, each event and each disconnect directly (the health monitor)."""
 
     def on_sync(self, infos: list[ContainerInfo]) -> None: ...
+
+    def on_disconnect(self) -> None: ...
 
     async def on_event(self, event: DockerEvent) -> None: ...
 

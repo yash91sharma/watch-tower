@@ -28,6 +28,7 @@ from wt.docker.inventory import Inventory
 from wt.docker.logs import LogLine
 from wt.notify.dispatch import notify_health
 from wt.notify.health_text import health_facts
+from wt.notify.messages import DOCKER_CONNECTION
 from wt.notify.queue import PushQueue
 
 pytestmark = pytest.mark.anyio
@@ -252,3 +253,17 @@ async def test_the_facts_of_two_containers_have_the_logs_of_both(
     assert facts.title == "2 containers did not start: db, photos"
     assert facts.logs == ["db: disk full", "photos: ERROR: out of memory"]
     assert facts.memory is None
+
+
+async def test_the_facts_of_the_docker_connection_have_no_logs(
+    db_engine: Engine, clock: FakeClock, docker: FakeDocker
+) -> None:
+    def no_client() -> FakeDocker:
+        raise AssertionError("It is no container, so it has no logs")
+
+    facts = await health_facts(
+        db_engine, DOCKER_CONNECTION, EventKind.DOWN, "Detail.", no_client
+    )
+
+    assert (facts.title, facts.detail) == ("The Docker connection is down", "Detail.")
+    assert facts.logs == []

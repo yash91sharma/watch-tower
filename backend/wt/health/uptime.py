@@ -28,6 +28,8 @@ class CheckResult:
     # A short text for the UI and the notification, for example "HTTP 502" or "Timeout".
     detail: str
     time: datetime
+    # The end of the certificate. None: no HTTPS, or no connection.
+    cert_end: datetime | None = None
 
 
 @dataclass

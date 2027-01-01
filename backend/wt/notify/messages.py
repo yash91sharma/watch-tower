@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -32,6 +33,7 @@ _HEALTH_TITLES = {
     EventKind.OUT_OF_MEMORY: "{name} ran out of memory",
     EventKind.NOT_STARTED: "{name} did not start",
     EventKind.CRASHED_OFTEN: "{name} crashes often",
+    EventKind.CERT_ENDS: "The certificate of {name} ends soon",
 }
 _PROBLEMS = {
     EventKind.BECAME_UNHEALTHY,
@@ -42,6 +44,9 @@ _PROBLEMS = {
     EventKind.NOT_STARTED,
     EventKind.CRASHED_OFTEN,
 }
+# The name of a health change of WT itself: it has no connection to Docker. Docker does not
+# allow a space in a container name.
+DOCKER_CONNECTION = "The Docker connection"
 # Docker does not allow it in a container name.
 _NAME_SEPARATOR = ", "
 _MAX_TITLE = 120
@@ -154,7 +159,9 @@ def health_message(name: str, kind: EventKind, detail: str | None = None) -> Mes
     the message opens the Apps page.
     """
     count = len(split_names(name))
-    if count == 1:
+    if name == DOCKER_CONNECTION:
+        text, path = _HEALTH_TITLES[kind].format(name=name), "/"
+    elif count == 1:
         text, path = _HEALTH_TITLES[kind].format(name=name), container_path(name)
     else:
         text = _HEALTH_TITLES[kind].format(name=f"{count} containers") + f": {name}"
@@ -172,6 +179,14 @@ def crash_detail(crash: Crash) -> str:
     wait = minutes_label(int(crash.wait.total_seconds() // 60))
     text = f"Exit code {crash.exit_code}. It did not start in {wait}."
     return text + " Out of memory." if crash.oom else text
+
+
+def cert_detail(end: date) -> str:
+    """The body of a `CERT_ENDS` message."""
+    return (
+        f"End date: {end.isoformat()}. A certificate usually renews before this time. "
+        "Look at the log of the reverse proxy."
+    )
 
 
 def resource_alert_message(
