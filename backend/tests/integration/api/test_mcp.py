@@ -408,17 +408,18 @@ async def test_mcp_auth_headers_methods_and_transport_guards(
     )
     assert huge.status_code == 413
 
-    # Malformed JSON -> 200 with JSON-RPC -32700 Parse error.
-    bad_json = await client.post(
-        "/mcp",
-        headers={
-            "Authorization": f"Bearer {secret}",
-            "Content-Type": "application/json",
-        },
-        content=b"{not-json",
-    )
-    assert bad_json.status_code == 200
-    assert bad_json.json()["error"]["code"] == -32700
+    # Malformed JSON, or too deep for the parser -> 200 with JSON-RPC -32700 Parse error.
+    for content in (b"{not-json", b"[" * 60_000):
+        bad_json = await client.post(
+            "/mcp",
+            headers={
+                "Authorization": f"Bearer {secret}",
+                "Content-Type": "application/json",
+            },
+            content=content,
+        )
+        assert bad_json.status_code == 200
+        assert bad_json.json()["error"]["code"] == -32700
 
     # Revoking token immediately rejects subsequent requests.
     assert delete_mcp_token(ctx.engine, item.id) is True

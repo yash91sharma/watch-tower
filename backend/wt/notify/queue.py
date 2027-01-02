@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from sqlalchemy import Engine
+from sqlalchemy.exc import SQLAlchemyError
 
 from wt import clock
 from wt.config import Env
@@ -226,7 +227,7 @@ class PushQueue:
                 if result.outcome == "sent" and not push.sent:
                     push.sent = True
                     if push.on_sent is not None:
-                        await push.on_sent()
+                        await _call_on_sent(push.on_sent)
 
     def _plan_retries(self, device: _Device, target: Target) -> None:
         dropped = device.plan_retries()
@@ -236,3 +237,13 @@ class PushQueue:
                 dropped,
                 target.id,
             )
+
+
+async def _call_on_sent(on_sent: OnSent) -> None:
+    """If the callback cannot save (for example the disk is full), the pushes to the other
+    devices must continue.
+    """
+    try:
+        await on_sent()
+    except SQLAlchemyError as error:
+        log.error("Cannot save that a push is sent: %s", error)

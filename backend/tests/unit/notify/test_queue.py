@@ -12,6 +12,7 @@ import pytest
 import respx
 from fakes.push.crypto import decrypt_aes128gcm, make_subscriber
 from sqlalchemy import Engine
+from sqlalchemy.exc import OperationalError
 
 from tests.wait import wait_until
 from wt.clock import FakeClock
@@ -373,6 +374,37 @@ async def test_on_sent_runs_one_time_when_the_first_device_gets_the_push(
         await queue.retry_due()
 
     assert calls == [1]
+
+
+async def test_a_failed_on_sent_does_not_stop_the_other_devices(
+    queue: PushQueue,
+    clock: FakeClock,
+    subscribe: Subscribe,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    subscribe(PHONE)
+    subscribe(LAPTOP)
+    failed = asyncio.Event()
+
+    async def on_sent() -> None:
+        failed.set()
+        raise OperationalError("UPDATE", {}, Exception("database or disk is full"))
+
+    async def slow_answer(_request: httpx.Request) -> httpx.Response:
+        # The laptop still waits for its answer when the callback of the phone fails.
+        await failed.wait()
+        return OK
+
+    with respx.mock:
+        phone = respx.post(PHONE).mock(return_value=OK)
+        laptop = respx.post(LAPTOP).mock(side_effect=slow_answer)
+
+        assert await queue.send(message("a"), on_sent=on_sent) == "sent"
+        clock.advance(MINUTE)
+        await queue.retry_due()
+
+    assert (phone.call_count, laptop.call_count) == (1, 1)
+    assert "disk is full" in caplog.text
 
 
 async def test_run_tries_the_due_messages_again(

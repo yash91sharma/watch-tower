@@ -27,7 +27,6 @@ class AccessLine:
     # The path with no query (the query can contain tokens).
     path: str
     client_ip: str
-    router: str
     # The bytes of the request body that the app read (RequestContentSize).
     upload_bytes: int
 
@@ -67,7 +66,6 @@ def parse_access_line(text: str, time: datetime) -> AccessLine | None:
         method=_text(fields, "RequestMethod"),
         path=_text(fields, "RequestPath", "/").split("?", 1)[0],
         client_ip=_text(fields, "ClientHost"),
-        router=_text(fields, "RouterName"),
         upload_bytes=_int(fields, "RequestContentSize") or 0,
     )
 

@@ -83,7 +83,8 @@ async def mcp_post(request: Request, ctx: Ctx) -> Response:
     raw = await _read_bounded_body(request)
     try:
         payload = json.loads(raw)
-    except ValueError:
+    except ValueError, RecursionError:
+        # Not JSON, or too deep for the parser.
         log.info(
             "MCP token=%s method=parse tool=- status=parse_error ms=0",
             token.token_prefix,

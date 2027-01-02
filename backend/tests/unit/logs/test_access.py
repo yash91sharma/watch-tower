@@ -44,7 +44,6 @@ def test_parse_an_access_line() -> None:
         method="GET",
         path="/api/ping",
         client_ip="192.168.1.20",
-        router="photos@docker",
         upload_bytes=0,
     )
 
