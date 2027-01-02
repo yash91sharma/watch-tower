@@ -70,30 +70,29 @@ async def fetch_container_logs(
     return lines
 
 
-def pick_log_lines(lines: Sequence[str]) -> list[str]:
-    """Max 40 lines: the newest error lines first, then the newest other lines."""
-    errors = [line for line in lines if is_error(line_level(line))][-MAX_LOG_LINES:]
-    room = MAX_LOG_LINES - len(errors)
-    others = [line for line in lines if not is_error(line_level(line))]
-    return errors + (others[-room:] if room else [])
-
-
-def trim_logs(lines: Sequence[str], limit: int = MAX_LOG_CHARS) -> str:
-    """Keep the first lines that fit in `limit` characters."""
-    kept: list[str] = []
-    used = 0
+def log_text(lines: Sequence[str], limit: int = MAX_LOG_CHARS) -> str:
+    """The log lines for the LLM: the error lines first, then the other lines, each in
+    time order. Max 40 lines and `limit` characters. The newest lines stay, because they
+    are the nearest to the problem.
+    """
+    errors: list[str] = []
+    others: list[str] = []
     for line in lines:
-        text = line.strip()
-        if not text:
-            continue
-        sep = 1 if kept else 0
-        if used + sep + len(text) > limit:
+        if text := line.strip():
+            (errors if is_error(line_level(line)) else others).append(text)
+    kept: list[str] = []
+    room = limit
+    for text in [*reversed(errors), *reversed(others)][:MAX_LOG_LINES]:
+        if len(text) > room:
             if not kept:
                 kept.append(text[:limit])
             break
         kept.append(text)
-        used += sep + len(text)
-    return "\n".join(kept)
+        # 1 more for the line break.
+        room -= len(text) + 1
+    # Back to the time order, in each group.
+    split = len(errors)
+    return "\n".join(kept[:split][::-1] + kept[split:][::-1])
 
 
 def _one_line(text: str, limit: int = MAX_MESSAGE_CHARS) -> str:
@@ -161,9 +160,7 @@ async def push_text(
     ]
     if fetch_logs is not None:
         for name in names:
-            text = trim_logs(
-                pick_log_lines(await fetch_logs(name)), MAX_LOG_CHARS // len(names)
-            )
+            text = log_text(await fetch_logs(name), MAX_LOG_CHARS // len(names))
             if text:
                 logs[name] = text
     reply = await complete_push(
@@ -209,7 +206,7 @@ def build_health_messages(facts: HealthFacts) -> list[dict[str, str]]:
         for text in (facts.duration, facts.counts, facts.memory, facts.version)
         if text
     ]
-    text = trim_logs(pick_log_lines(facts.logs))
+    text = log_text(facts.logs)
     if text:
         parts.append(f"Recent logs (error lines first):\n{text}")
     return [

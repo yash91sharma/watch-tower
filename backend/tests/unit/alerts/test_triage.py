@@ -19,9 +19,8 @@ from wt.alerts.triage import (
     build_push_messages,
     fetch_container_logs,
     health_summary,
-    pick_log_lines,
+    log_text,
     push_text,
-    trim_logs,
 )
 from wt.clock import FakeClock
 from wt.config import Settings
@@ -69,23 +68,39 @@ def llm_reply(content: dict[str, object] | str) -> httpx.Response:
     return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
 
 
-def test_trim_logs_keeps_the_first_lines_and_caps_a_long_line() -> None:
-    # The first lines are the most important (the error lines).
-    assert trim_logs(["a", " ", "b", "c"], limit=3) == "a\nb"
-    assert trim_logs(["x" * 10], limit=4) == "xxxx"
-
-
-def test_pick_log_lines_puts_the_error_lines_first() -> None:
+def test_log_text_puts_the_error_lines_first_and_keeps_max_40_lines() -> None:
     lines = [f"INFO step {index}" for index in range(50)]
     lines[10] = "ERROR: db down"
     lines[45] = "WARN slow"
 
-    picked = pick_log_lines(lines)
+    text = log_text(lines).split("\n")
 
-    assert len(picked) == 40
-    assert picked[0] == "ERROR: db down"
-    assert picked[-1] == "INFO step 49"
-    assert "WARN slow" in picked
+    assert len(text) == 40
+    assert text[0] == "ERROR: db down"
+    assert text[1] == "INFO step 11"
+    assert text[-1] == "INFO step 49"
+    assert "WARN slow" in text
+
+
+def test_log_text_keeps_the_newest_error_lines_in_time_order() -> None:
+    # The newest lines are the nearest to the problem.
+    lines = [f"ERROR {index:02d} {'x' * 290}" for index in range(40)]
+
+    text = log_text(lines).split("\n")
+
+    assert [line[:8] for line in text] == [f"ERROR {i}" for i in range(27, 40)]
+
+
+def test_log_text_fills_the_room_with_the_newest_other_lines() -> None:
+    lines = ["INFO a", "ERROR b", "INFO c", "INFO d"]
+
+    assert log_text(lines, limit=21) == "ERROR b\nINFO c\nINFO d"
+
+
+def test_log_text_drops_empty_lines_and_cuts_a_long_line() -> None:
+    assert log_text(["a", " ", "b"]) == "a\nb"
+    assert log_text(["old", "x" * 10], limit=4) == "xxxx"
+    assert log_text([]) == ""
 
 
 def test_build_push_messages_puts_the_data_in_the_user_message() -> None:
