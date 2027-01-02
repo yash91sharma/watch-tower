@@ -193,7 +193,45 @@ test("resume keepalive 401 keeps cover up and network error uncovers cleanly", a
   expect(second.result.current.covered).toBe(false);
 });
 
-test("periodic timer sends keepalive after earlier activity and pageshow verifies valid token", async () => {
+test("the cover stays when the tab hides again before the keepalive answer", async () => {
+  const answers: (() => void)[] = [];
+  server.use(
+    http.post("*/api/auth/keepalive", async () => {
+      await new Promise<void>((resolve) => {
+        answers.push(resolve);
+      });
+      return HttpResponse.json({ expires_at: "2026-01-01T00:05:00Z", idle_timeout_seconds: 300 });
+    }),
+  );
+  const { result } = renderHook(() => useSessionLock({ idleTimeoutSeconds: 300, onLock: vi.fn() }));
+  async function changeHidden(hidden: boolean) {
+    await act(async () => {
+      setHidden(hidden);
+      await vi.advanceTimersByTimeAsync(100);
+    });
+  }
+  async function answer(index: number) {
+    await act(async () => {
+      answers[index]?.();
+      await vi.advanceTimersByTimeAsync(100);
+    });
+  }
+
+  await changeHidden(true);
+  await changeHidden(false);
+  await changeHidden(true);
+  await answer(0);
+  expect(answers).toHaveLength(1);
+  expect(result.current.covered).toBe(true);
+
+  // The next return checks the session again and removes the cover.
+  await changeHidden(false);
+  await answer(1);
+  expect(answers).toHaveLength(2);
+  expect(result.current.covered).toBe(false);
+});
+
+test("periodic timer sends keepalive after earlier activity, and only a persisted pageshow locks", async () => {
   let keepalives = 0;
   server.use(
     http.post("*/api/auth/keepalive", () => {
@@ -211,14 +249,16 @@ test("periodic timer sends keepalive after earlier activity and pageshow verifie
   await act(() => vi.advanceTimersByTimeAsync(45_000));
   expect(keepalives).toBe(1);
 
-  // Non-persisted pageshow is ignored; persisted with valid token verifies and uncovers.
+  // A normal page load does nothing. A page from the bfcache always locks: pagehide ended its session.
   act(() => {
     window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }));
   });
-  await act(async () => {
-    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
-    await Promise.resolve();
-  });
-  expect(keepalives).toBe(2);
+  expect(onLock).not.toHaveBeenCalled();
   expect(result.current.covered).toBe(false);
+  act(() => {
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  expect(onLock).toHaveBeenCalledTimes(1);
+  expect(result.current.covered).toBe(true);
+  expect(keepalives).toBe(1);
 });

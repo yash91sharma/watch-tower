@@ -68,7 +68,8 @@ export function useSessionLock({ idleTimeoutSeconds, onLock }: SessionLockOption
 
     function verifyResume(): void {
       void sendKeepalive().then((ok) => {
-        if (!locked && ok) {
+        // Hidden again before the answer: keep the cover. The next return verifies again.
+        if (!locked && ok && !document.hidden) {
           lastActivityAt = Date.now();
           setCovered(false);
         }
@@ -103,12 +104,9 @@ export function useSessionLock({ idleTimeoutSeconds, onLock }: SessionLockOption
 
     function onPageShow(event: PageTransitionEvent): void {
       if (!event.persisted) return;
+      // pagehide logged out and cleared the token, so a page from the bfcache has no session.
       setCovered(true);
-      if (!getTabToken() || Date.now() - lastActivityAt >= idleMs) {
-        lockNow(false);
-        return;
-      }
-      verifyResume();
+      lockNow(false);
     }
 
     function onPageHide(): void {

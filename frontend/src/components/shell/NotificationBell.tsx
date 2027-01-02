@@ -31,7 +31,8 @@ export function NotificationBell() {
     mutationFn: async () => {
       unwrap(await api.POST("/api/notifications/read"));
     },
-    onSuccess: refetch,
+    // Also after an error: the open popover needs the current list.
+    onSettled: refetch,
   });
 
   const dismissOne = useMutation({
@@ -56,10 +57,9 @@ export function NotificationBell() {
     setOpen(next);
     if (next) {
       setNewIds(new Set(items.filter((item) => !item.read).map((item) => item.id)));
-      refetch();
-      if (unread > 0) {
-        markRead.mutate();
-      }
+      // markRead gets the list again when it ends.
+      if (unread > 0) markRead.mutate();
+      else refetch();
     }
   }
 

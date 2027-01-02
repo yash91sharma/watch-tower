@@ -182,4 +182,48 @@ describe("NotificationBell", () => {
     await user.click(screen.getByRole("button", { name: "Notifications" }));
     expect(rows()).toEqual([false, false]);
   });
+
+  it.each([
+    { name: "one time after the mark as read", status: 204 },
+    { name: "also when the mark as read fails", status: 500 },
+  ])("gets the list $name", async ({ status }) => {
+    const user = userEvent.setup();
+    const requests: string[] = [];
+    server.use(
+      http.get("*/api/notifications", () => {
+        requests.push("list");
+        return HttpResponse.json(notificationsOut({ unread_count: 1 }));
+      }),
+      http.post("*/api/notifications/read", () => {
+        requests.push("read");
+        return new HttpResponse(null, { status });
+      }),
+    );
+    renderBell(<NotificationBell />);
+
+    await user.click(await screen.findByRole("button", { name: "Notifications, 1 unread" }));
+    await waitFor(() => {
+      expect(requests).toEqual(["list", "read", "list"]);
+    });
+  });
+
+  it("gets the list when it opens with no unread notifications", async () => {
+    const user = userEvent.setup();
+    let lists = 0;
+    server.use(
+      http.get("*/api/notifications", () => {
+        lists += 1;
+        return HttpResponse.json(notificationsOut({ unread_count: 0 }));
+      }),
+    );
+    renderBell(<NotificationBell />);
+    await waitFor(() => {
+      expect(lists).toBe(1);
+    });
+
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await waitFor(() => {
+      expect(lists).toBe(2);
+    });
+  });
 });
