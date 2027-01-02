@@ -541,6 +541,40 @@ test("a manual passkey prompt replaces a pending auto-passkey prompt", async () 
   expect(get).toHaveBeenCalledTimes(1);
 });
 
+test("the form stays busy while a manual passkey prompt that replaced the auto prompt is open", async () => {
+  hasPasskeys = true;
+  localStorage.setItem("wt.autoPasskey", "1");
+  const { get } = stubBrowserPasskeys();
+  const aborted = vi.fn();
+  // The browser prompt stays open until WT stops it.
+  get.mockImplementation(
+    ({ signal }: { signal: AbortSignal }) =>
+      new Promise((_, reject) => {
+        signal.addEventListener("abort", () => {
+          aborted();
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      }),
+  );
+  server.use(http.post("*/api/auth/passkey/begin", () => HttpResponse.json(FAKE_LOGIN_OPTIONS)));
+
+  const user = userEvent.setup();
+  renderRoute("/login");
+  await waitFor(() => {
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+  // The auto prompt does not block the form.
+  expect(screen.getByRole("button", { name: "Log in" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Use a passkey" }));
+  await waitFor(() => {
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  expect(aborted).toHaveBeenCalledOnce();
+  expect(screen.getByRole("button", { name: "Log in" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Use a passkey" })).toBeDisabled();
+});
+
 async function passkeyLogIn(credential: typeof FAKE_AUTH_CREDENTIAL) {
   hasPasskeys = true;
   stubBrowserPasskeys({ getResult: credential });

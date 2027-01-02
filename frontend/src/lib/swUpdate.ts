@@ -27,11 +27,15 @@ export async function registerServiceWorker(
 ): Promise<void> {
   if (!container) return;
 
-  // On the first install no service worker controls the page: do not reload.
-  const hadController = container.controller !== null;
+  // On the first install no service worker controls the page: do not reload then, but reload after the next deploy.
+  let controlled = container.controller !== null;
   let reloading = false;
   container.addEventListener("controllerchange", () => {
-    if (!hadController || reloading) return;
+    if (!controlled) {
+      controlled = true;
+      return;
+    }
+    if (reloading) return;
     reloading = true;
     reload();
   });

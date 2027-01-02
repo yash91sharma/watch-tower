@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
@@ -127,4 +127,64 @@ test("confirms identity with a passkey, ignores cancel, and signals 404 unknown 
   // Cancel closes the dialog cleanly.
   await user.click(dialog.getByRole("button", { name: "Cancel" }));
   expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
+test.each(["password", "passkey"])("a dialog that closes before the %s answer does not confirm", async (method) => {
+  stubBrowserPasskeys();
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const requested = vi.fn();
+  const answered = vi.fn();
+  const finish = async () => {
+    requested();
+    await held;
+    answered();
+    return HttpResponse.json({ expires_at: "2026-01-01T00:05:00Z", verified_until: "2026-01-01T00:05:00Z" });
+  };
+  server.use(
+    http.get("*/api/auth/state", () =>
+      HttpResponse.json({
+        setup_required: false,
+        logged_in: true,
+        has_passkeys: true,
+        idle_timeout_seconds: 300,
+        expires_at: "2026-01-01T00:05:00Z",
+      }),
+    ),
+    http.post("*/api/auth/reauth/passkey/begin", () => HttpResponse.json(FAKE_LOGIN_OPTIONS)),
+    http.post("*/api/auth/reauth/passkey/finish", finish),
+    http.post("*/api/auth/reauth/password", finish),
+  );
+  const onConfirmed = vi.fn();
+  const user = userEvent.setup();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const dialogWith = (open: boolean) => (
+    <QueryClientProvider client={queryClient}>
+      <ReauthDialog open={open} onOpenChange={vi.fn()} onConfirmed={onConfirmed} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(dialogWith(true));
+
+  if (method === "passkey") {
+    await user.click(await screen.findByRole("button", { name: "Use a passkey" }));
+  } else {
+    await user.type(await screen.findByLabelText("Password"), "a long admin password");
+    await user.type(screen.getByLabelText("TOTP code"), "123456");
+    await user.click(screen.getByRole("button", { name: "Confirm" }));
+  }
+  await waitFor(() => {
+    expect(requested).toHaveBeenCalledOnce();
+  });
+  rerender(dialogWith(false));
+  answer();
+  await waitFor(() => {
+    expect(answered).toHaveBeenCalledOnce();
+  });
+  await waitFor(() => {
+    expect(queryClient.isMutating()).toBe(0);
+  });
+
+  expect(onConfirmed).not.toHaveBeenCalled();
 });

@@ -58,6 +58,17 @@ test("does not reload the page on the first install", async () => {
   expect(reload).not.toHaveBeenCalled();
 });
 
+test("reloads the page after a deploy when the page is open since the first install", async () => {
+  const { container, takeControl } = fakeContainer({ controlled: false });
+  const reload = vi.fn();
+
+  await registerServiceWorker(container, fakeDocument().doc, reload);
+  takeControl();
+  takeControl();
+
+  expect(reload).toHaveBeenCalledOnce();
+});
+
 test("checks for a new service worker each time the page becomes visible", async () => {
   const { container, update } = fakeContainer({ controlled: true });
   const { doc, show } = fakeDocument();

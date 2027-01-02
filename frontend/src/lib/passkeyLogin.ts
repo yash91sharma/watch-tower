@@ -1,9 +1,9 @@
 // The login with a passkey: the browser prompt, which can also start on its own.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import { api, unwrap } from "@/api/client";
-import type { AuthenticationCredentialIn } from "@/api/types";
+import type { AuthenticationCredentialIn, AuthSession } from "@/api/types";
 import { rememberDevicePasskey, setAutoPasskeyEnabled } from "@/lib/passkeyDevice";
 import { PasskeyCancelledError, signInWithPasskey } from "@/lib/passkeys";
 import { saveLogin } from "@/lib/session";
@@ -13,9 +13,10 @@ export function usePasskeyLogin(autoStart: boolean) {
   const queryClient = useQueryClient();
   const prompt = useRef<AbortController | null>(null);
   const autoStarted = useRef(false);
-  const [manual, setManual] = useState(false);
 
-  const { mutate, reset, error, isPending } = useMutation({
+  // The variable tells if the admin started the prompt. The hook shows only the last start, so the end of a
+  // prompt that a new one replaced changes nothing.
+  const { mutate, reset, error, isPending, variables: manual } = useMutation<AuthSession, Error, boolean>({
     mutationFn: async () => {
       prompt.current?.abort();
       const controller = new AbortController();
@@ -37,9 +38,6 @@ export function usePasskeyLogin(autoStart: boolean) {
       setAutoPasskeyEnabled(true);
       saveLogin(queryClient, result);
     },
-    onSettled: () => {
-      setManual(false);
-    },
   });
 
   // Close an open prompt when the admin leaves the page.
@@ -57,7 +55,7 @@ export function usePasskeyLogin(autoStart: boolean) {
       if (autoStarted.current || document.hidden) return;
       autoStarted.current = true;
       startedHere = true;
-      mutate();
+      mutate(false);
     }
 
     startWhenVisible();
@@ -77,8 +75,7 @@ export function usePasskeyLogin(autoStart: boolean) {
     /** The admin started the prompt. A prompt that started on its own does not block the form. */
     busy: isPending && manual,
     start: () => {
-      setManual(true);
-      mutate();
+      mutate(true);
     },
     /** Close an open prompt and forget its error. */
     cancel: () => {

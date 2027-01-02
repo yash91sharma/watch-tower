@@ -68,9 +68,10 @@ function ReauthForm({ onConfirmed }: { onConfirmed: () => void }) {
   const { data: authState } = useQuery(authStateQuery);
   const passkeySupported = usePasskeySupported();
 
+  // `onConfirmed` is an option of each `mutate` call, not of useMutation: then it does not run after the dialog
+  // closes, so a change that the admin cancelled does not run.
   const withPassword = useMutation({
     mutationFn: async (body: Credentials) => unwrap(await api.POST("/api/auth/reauth/password", { body })),
-    onSuccess: onConfirmed,
   });
   const withPasskey = useMutation({
     mutationFn: async () => {
@@ -79,7 +80,6 @@ function ReauthForm({ onConfirmed }: { onConfirmed: () => void }) {
         unwrap(await api.POST("/api/auth/reauth/passkey/finish", { body: credential })),
       );
     },
-    onSuccess: onConfirmed,
   });
   const busy = withPassword.isPending || withPasskey.isPending;
 
@@ -90,10 +90,12 @@ function ReauthForm({ onConfirmed }: { onConfirmed: () => void }) {
       error={withPasskey.error ?? withPassword.error}
       onPasskey={() => {
         withPassword.reset();
-        withPasskey.mutate();
+        withPasskey.mutate(undefined, { onSuccess: onConfirmed });
       }}
       onSubmitStart={withPasskey.reset}
-      onSubmit={withPassword.mutate}
+      onSubmit={(body) => {
+        withPassword.mutate(body, { onSuccess: onConfirmed });
+      }}
     >
       <div className="flex justify-end gap-2">
         <Dialog.Close asChild>
